@@ -4,7 +4,7 @@ import re
 
 from PySide6.QtCore import QMimeData
 from PySide6.QtGui import QTextCharFormat, QTextCursor, QTextDocument, QTextFormat
-from PySide6.QtWidgets import QPlainTextEdit, QWidget
+from PySide6.QtWidgets import QMessageBox, QPlainTextEdit, QWidget
 
 from utils.qt_clipboard import original_mime_text
 
@@ -97,8 +97,10 @@ class OriginalEditor(QPlainTextEdit):
 
     def insertFromMimeData(self, source: QMimeData) -> None:
         text = mime_text(source)
-        if text is not None:
-            self.insert_source(text)
+        if not text:
+            QMessageBox.warning(self, "Paste", "No text found on the clipboard.")
+            return
+        self.insert_source(text)
 
     def createMimeDataFromSelection(self) -> QMimeData:
         selected = QTextDocument()

@@ -319,10 +319,40 @@
           <addaction name="action_center"/>
           <addaction name="action_reset_size"/>
           <addaction name="action_highlight"/>
-          <addaction name="separator"/>
+         </widget>
+        </item>
+        <item>
+         <widget class="QToolBar" name="window_state_bar">
+          <property name="windowTitle">
+           <string>Window State</string>
+          </property>
+          <property name="accessibleName">
+           <string>Window State</string>
+          </property>
+          <property name="styleSheet">
+           <string>QToolBar { border: 0; padding: 0; }</string>
+          </property>
+          <property name="toolButtonStyle">
+           <enum>Qt::ToolButtonStyle::ToolButtonTextOnly</enum>
+          </property>
           <addaction name="action_minimize"/>
           <addaction name="action_close_window"/>
-          <addaction name="separator"/>
+         </widget>
+        </item>
+        <item>
+         <widget class="QToolBar" name="windows_options_bar">
+          <property name="windowTitle">
+           <string>Windows Options</string>
+          </property>
+          <property name="accessibleName">
+           <string>Windows Options</string>
+          </property>
+          <property name="styleSheet">
+           <string>QToolBar { border: 0; padding: 0; }</string>
+          </property>
+          <property name="toolButtonStyle">
+           <enum>Qt::ToolButtonStyle::ToolButtonTextOnly</enum>
+          </property>
           <addaction name="action_always_on_top"/>
           <addaction name="action_opacity"/>
           <addaction name="action_click_through"/>

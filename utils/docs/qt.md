@@ -34,18 +34,18 @@ object so callbacks retain their state when PySide recreates a Python wrapper.
 | Use | API |
 | --- | --- |
 | Semantic widget text | `set_text_style(widget, color, bold=False)` accepts red, brown, blue, cyan, green, magenta, orange or gray. Pass `None` to restore the default. |
-| Emphasized push or tool button | `set_button_style(button, color)` supports blue, red, green, orange and magenta. Reserve colored fills for actions that produce or copy a result. Ordinary emphasis uses `set_bold(widget)` from `utils.qt_widgets` and inherits native colors. Accent buttons have bold white text, a brighter hover fill and a darker checked or pressed fill. The focus border is navy in light mode and pale blue in dark mode. Checked or pressed buttons use pale blue against their darker fill in both modes. Disabled buttons use Qt's native disabled appearance and keep their bold caption. |
-| Custom QSS | `text_stylesheet(color, bold=False)` and `button_stylesheet(color)` return a stylesheet for the current theme. The live setters above own the widget's local stylesheet and refresh it on light/dark transitions. |
+| Emphasized push or tool button | `set_button_style(button, color, tone="dark")` supports blue, red, green, orange and magenta. The default dark tone pairs saturated fills with white text. Use `tone="light"` for pastel fills with dark text. Both tones follow the window theme, brighten on hover and darken when checked or pressed. Light-tone buttons have a thin palette-colored outline that takes on a darker shade of the button color when checked or pressed. Keyboard focus adds a wider blue border and preserves the state-specific fill. Dark-tone buttons use navy focus borders in a light window and pale blue in a dark window or when checked or pressed. Disabled buttons use Qt's native appearance and keep their bold caption. Reserve colored fills for actions that produce or copy a result. For ordinary emphasis use `set_bold(widget)` from `utils.qt_widgets`. |
+| Custom QSS | `text_stylesheet(color, bold=False)` and `button_stylesheet(color, tone="dark")` return a stylesheet for the current theme. The live setters above own the widget's local stylesheet and refresh it on light/dark transitions. |
 | Model or delegate colors | `theme_text_color(color)` returns a QColor. `theme_tint(color, selected=False)` provides a matching background. Use `on_theme_change(view, bound_method)` to update stored brushes in an open view. |
 | User-selected document or plot color | `color_swatch_icon(color)` displays the selected QColor on a button whose caption inherits the theme. |
 
 Native tools can import [gui_colors.py](../gui_colors.py) without loading Qt.
-`text_hex(color, dark=...)` and `button_fills(color, dark=...)` share the Qt color
+`text_hex(color, dark=...)` and `button_fills(color, dark=..., tone="dark")` share the Qt color
 choices. Windows Tk tools can call `windows_apps_use_dark_theme()`; Cocoa views
 use their effective appearance. Each toolkit owns its rendering and theme updates.
 
 Run `conda run -n base python test/qt-style-preview.py` from the repository root
-to compare all eight text colors, five accent buttons and inherited or monospaced
+to compare all eight text colors, both tones of the five accent colors and inherited or monospaced
 fonts. The preview starts in the system theme. Use its switch to compare modes
 in place and compare accent styles with the Default and Bold button samples.
 
@@ -78,9 +78,10 @@ For file-manager drops, pass the event's `mimeData().urls()` to
 the same native path decoding as the clipboard reader without accessing the clipboard.
 
 For verbatim text inspection, `original_mime_text(mime)` returns plain text or
-`None` for non-text content. On the Windows Qt platform it reads external
-clipboard Unicode text directly to preserve CRLF. Drag data and application-owned
-MIME data use the supplied Qt payload.
+`None` for missing data or formats without explicit plain text (including
+file-only selections). Empty strings and whitespace are preserved. On the Windows
+Qt platform it reads external clipboard Unicode text directly to preserve CRLF.
+Drag data and application-owned MIME data use the supplied Qt payload.
 
 ## Image operations
 

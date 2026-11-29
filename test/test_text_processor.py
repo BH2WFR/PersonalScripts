@@ -177,7 +177,9 @@ class WindowTests(unittest.TestCase):
         first, second = (str(Path("/tmp") / name) for name in ("一 a", "b c"))
         for payload, expected in ((text, text.text()), (files, f"{first}\n{second}"), (unsupported, "")):
             clipboard.setMimeData(payload)
-            window = TextProcessor(from_clipboard=True)
+            with patch("text_processor.window.QMessageBox.warning") as warning:
+                window = TextProcessor(from_clipboard=True)
+                self.assertEqual(warning.call_count, int(payload is unsupported))
             try:
                 self.assertEqual(window.source.toPlainText(), expected)
                 self.assertEqual(window.result.toPlainText(), expected)
@@ -339,6 +341,29 @@ class WindowTests(unittest.TestCase):
             warning.assert_not_called()
             self.assertEqual(self.window.source.toPlainText(), "  重试成功 \n")
             self.assertEqual(self.window.result.toPlainText(), "  重试成功 \n")
+
+    def test_editor_paste_of_empty_text_keeps_selection_and_result(self) -> None:
+        source = self.window.source
+        source.setPlainText("selected input")
+        source.selectAll()
+        self.window.result.setPlainText("previous result")
+        clipboard = QApplication.clipboard()
+        self.addCleanup(clipboard.clear)
+        clipboard.setText("")
+        with patch("text_processor.editor.QMessageBox.warning") as warning:
+            source.paste()
+            warning.assert_called_once()
+            files = QMimeData()
+            files.setUrls([QUrl.fromLocalFile("/example")])
+            clipboard.setMimeData(files)
+            source.paste()
+            self.assertEqual(warning.call_count, 2)
+        self.assertEqual(source.textCursor().selectedText(), "selected input")
+        self.assertEqual(self.window.result.toPlainText(), "previous result")
+        clipboard.setText("new input")
+        source.paste()
+        self.assertEqual(source.toPlainText(), "new input")
+        self.assertEqual(self.window.result.toPlainText(), "new input")
 
     @patch("utils.qt_clipboard.sys", platform="win32")
     def test_get_paths_preserves_native_separators_in_both_editors(self, _platform: Mock) -> None:

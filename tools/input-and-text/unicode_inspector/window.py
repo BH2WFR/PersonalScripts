@@ -6,7 +6,7 @@ from typing import cast
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPersistentModelIndex, Qt
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
-from PySide6.QtWidgets import QApplication, QHeaderView, QWidget
+from PySide6.QtWidgets import QApplication, QHeaderView, QMessageBox, QWidget
 
 from utils import System, UnicodeReport, UnicodeText
 from utils.gui_colors import TextColor
@@ -119,10 +119,10 @@ class UnicodeInspector(QWidget, Ui_UnicodeInspector):
     def paste(self) -> None:
         """Replace the source with clipboard text if a text format is available."""
         text = mime_text(QApplication.clipboard().mimeData())
-        if text is None:
-            self.status.setText("Clipboard has no readable text. Enter or paste text manually.")
-        else:
-            self.set_text(text)
+        if not text:
+            QMessageBox.warning(self, "Paste", "No text found on the clipboard.")
+            return
+        self.set_text(text)
 
     def _copy(self, text: str) -> None:
         QApplication.clipboard().setMimeData(text_mime(text))
@@ -156,7 +156,7 @@ def run(text: str, clipboard: bool) -> int:
     app = existing if isinstance(existing, QApplication) else QApplication([sys.argv[0]])
     configure_qt_application(app)
     window = UnicodeInspector(text)
+    window.show()
     if clipboard:
         window.paste()
-    window.show()
     return app.exec()

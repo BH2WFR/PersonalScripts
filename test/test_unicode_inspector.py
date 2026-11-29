@@ -104,9 +104,19 @@ class GuiTests(unittest.TestCase):
             self.window.paste()
             self.assertEqual(self.window.model.report.text, " \t\r\n ")
             data.clear()
-            self.window.paste()
-            self.assertIn("no readable text", self.window.status.text())
-            self.assertEqual(self.window.original.original_text(), " \t\r\n ")
+            editor = self.window.original
+            editor.insert_source("pending edits")
+            pending = editor.original_text()
+            editor.selectAll()
+            with patch("unicode_inspector.window.QMessageBox.warning") as warning:
+                self.window.paste_button.click()
+                data.setText("")
+                self.window.paste_button.click()
+                editor.insertFromMimeData(data)
+                self.assertEqual(warning.call_count, 3)
+                self.assertEqual(editor.original_text(), pending)
+                self.assertTrue(editor.textCursor().hasSelection())
+                self.assertEqual(self.window.model.report.text, " \t\r\n ")
 
     def test_copy_and_reanalysis(self) -> None:
         from PySide6.QtCore import QItemSelectionModel, Qt

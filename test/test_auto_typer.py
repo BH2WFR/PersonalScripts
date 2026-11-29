@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools/input-and-text"))
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QMimeData, QTimer, QUrl
 from PySide6.QtWidgets import QApplication, QDialog, QPlainTextEdit
 from auto_typer.panel import TypingPanel
 from auto_typer.strokes import ascii_key
@@ -76,7 +76,7 @@ class MacPanelTests(unittest.TestCase):
             from unittest.mock import patch
             sys.path.insert(0, "tools/input-and-text")
             from auto_typer import macos
-            from PySide6.QtCore import QTimer
+            from PySide6.QtCore import QMimeData, QTimer
             from PySide6.QtWidgets import QApplication
 
             show_panel = macos.show_panel
@@ -87,7 +87,9 @@ class MacPanelTests(unittest.TestCase):
                 return panel, host
 
             with patch.object(macos, "show_panel", show_and_close), patch.object(QApplication, "clipboard") as clipboard:
-                clipboard.return_value.text.return_value = ""
+                mime = QMimeData()
+                mime.setText("example")
+                clipboard.return_value.mimeData.return_value = mime
                 sys.exit(macos.run_macos())
         """)
         subprocess.run([sys.executable, "-c", script], cwd=ROOT, check=True, timeout=10,
@@ -102,9 +104,10 @@ class PanelTests(unittest.TestCase):
     def setUp(self) -> None:
         self.sender = Mock()
         self.sender.target.return_value = 42
-        self.clipboard = Mock()
-        self.clipboard.text.return_value = "A\r\n\t中😀\r"
-        self.enterContext(patch.object(QApplication, "clipboard", return_value=self.clipboard))
+        self.mime = QMimeData()
+        self.mime.setText("A\r\n\t中😀\r")
+        clipboard = self.enterContext(patch.object(QApplication, "clipboard"))
+        clipboard.return_value.mimeData.return_value = self.mime
         self.panel = TypingPanel(self.sender)
         self.addCleanup(self.panel.deleteLater)
         self.addCleanup(self.panel.timer.stop)
@@ -117,7 +120,7 @@ class PanelTests(unittest.TestCase):
             self.panel._type_next()
         self.assertEqual("".join(c.args[0] for c in self.sender.send.call_args_list), text)
         self.assertFalse(self.panel.timer.isActive())
-        self.clipboard.text.return_value = "again"
+        self.mime.setText("again")
         self.panel.paste.click()
         self.panel.start.click()
         self.panel._type_next()
@@ -125,6 +128,28 @@ class PanelTests(unittest.TestCase):
         self.assertFalse(self.panel.timer.isActive())
         self.assertEqual(self.panel.sent, 1)
         self.assertTrue(self.panel.edit.isEnabled())
+
+    def test_failed_paste_preserves_preview_and_typing_state(self) -> None:
+        self.panel._set_text("pending")
+        self.mime.clear()
+        self.mime.setUrls([QUrl.fromLocalFile("/example")])
+        with patch("auto_typer.panel.QMessageBox.warning") as warning:
+            self.panel.paste.click()
+            self.mime.clear()
+            self.mime.setText("")
+            self.panel.paste.click()
+            self.assertEqual(warning.call_count, 2)
+            self.assertEqual(self.panel.text, "pending")
+            self.assertEqual(self.panel.preview.toPlainText(), "pending")
+            self.assertTrue(self.panel.start.isEnabled())
+            empty_panel = TypingPanel(self.sender)
+            self.addCleanup(empty_panel.deleteLater)
+            self.assertEqual(warning.call_count, 3)
+            self.assertFalse(empty_panel.start.isEnabled())
+            self.mime.setText(" \t")
+            self.panel.paste.click()
+            self.assertEqual(self.panel.text, " \t")
+            self.assertEqual(warning.call_count, 3)
 
     def test_refuses_invalid_input_and_stops_before_changed_target(self) -> None:
         self.panel._set_text("ok\x00")
@@ -150,7 +175,7 @@ class PanelTests(unittest.TestCase):
         for _ in self.panel.text:
             self.panel._type_next()
         self.assertEqual(self.sender.send.call_args_list, [call(char) for char in "A\n\t\n"])
-        self.clipboard.text.return_value = "é中😀"
+        self.mime.setText("é中😀")
         self.panel.paste.click()
         self.assertFalse(self.panel.start.isEnabled())
         self.panel.ascii_only.click()

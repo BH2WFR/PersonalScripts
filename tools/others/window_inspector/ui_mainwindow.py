@@ -216,6 +216,18 @@ class Ui_Inspector(object):
 
         self.window_row.addWidget(self.window_bar)
 
+        self.window_state_bar = QToolBar(self.actions_group)
+        self.window_state_bar.setObjectName(u"window_state_bar")
+        self.window_state_bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+
+        self.window_row.addWidget(self.window_state_bar)
+
+        self.windows_options_bar = QToolBar(self.actions_group)
+        self.windows_options_bar.setObjectName(u"windows_options_bar")
+        self.windows_options_bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+
+        self.window_row.addWidget(self.windows_options_bar)
+
         self.window_stretch = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
         self.window_row.addItem(self.window_stretch)
@@ -371,17 +383,15 @@ class Ui_Inspector(object):
         self.window_bar.addAction(self.action_center)
         self.window_bar.addAction(self.action_reset_size)
         self.window_bar.addAction(self.action_highlight)
-        self.window_bar.addSeparator()
-        self.window_bar.addAction(self.action_minimize)
-        self.window_bar.addAction(self.action_close_window)
-        self.window_bar.addSeparator()
-        self.window_bar.addAction(self.action_always_on_top)
-        self.window_bar.addAction(self.action_opacity)
-        self.window_bar.addAction(self.action_click_through)
-        self.window_bar.addSeparator()
-        self.window_bar.addAction(self.action_enable_controls)
-        self.window_bar.addAction(self.action_show_controls)
-        self.window_bar.addAction(self.action_enable_menus)
+        self.window_state_bar.addAction(self.action_minimize)
+        self.window_state_bar.addAction(self.action_close_window)
+        self.windows_options_bar.addAction(self.action_always_on_top)
+        self.windows_options_bar.addAction(self.action_opacity)
+        self.windows_options_bar.addAction(self.action_click_through)
+        self.windows_options_bar.addSeparator()
+        self.windows_options_bar.addAction(self.action_enable_controls)
+        self.windows_options_bar.addAction(self.action_show_controls)
+        self.windows_options_bar.addAction(self.action_enable_menus)
 
         self.retranslateUi(Inspector)
 
@@ -508,6 +518,16 @@ class Ui_Inspector(object):
         self.window_bar.setAccessibleName(QCoreApplication.translate("Inspector", u"Window", None))
 #endif // QT_CONFIG(accessibility)
         self.window_bar.setStyleSheet(QCoreApplication.translate("Inspector", u"QToolBar { border: 0; padding: 0; }", None))
+        self.window_state_bar.setWindowTitle(QCoreApplication.translate("Inspector", u"Window State", None))
+#if QT_CONFIG(accessibility)
+        self.window_state_bar.setAccessibleName(QCoreApplication.translate("Inspector", u"Window State", None))
+#endif // QT_CONFIG(accessibility)
+        self.window_state_bar.setStyleSheet(QCoreApplication.translate("Inspector", u"QToolBar { border: 0; padding: 0; }", None))
+        self.windows_options_bar.setWindowTitle(QCoreApplication.translate("Inspector", u"Windows Options", None))
+#if QT_CONFIG(accessibility)
+        self.windows_options_bar.setAccessibleName(QCoreApplication.translate("Inspector", u"Windows Options", None))
+#endif // QT_CONFIG(accessibility)
+        self.windows_options_bar.setStyleSheet(QCoreApplication.translate("Inspector", u"QToolBar { border: 0; padding: 0; }", None))
         self.details_group.setTitle(QCoreApplication.translate("Inspector", u"Window details", None))
         self.title_field_label.setText(QCoreApplication.translate("Inspector", u"Title", None))
         self.title_field.setStyleSheet(QCoreApplication.translate("Inspector", u"max-height: 1.2em;", None))

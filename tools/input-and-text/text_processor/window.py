@@ -10,7 +10,7 @@ from PySide6.QtGui import QDropEvent, QTextCursor
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox, QPlainTextEdit, QStyle, QWidget
 
 from utils import ConfigStore, path_text as paths, text_transforms as transforms
-from utils.qt_clipboard import local_file_paths, read_clipboard_paths
+from utils.qt_clipboard import local_file_paths, original_mime_text, read_clipboard_paths
 from utils.qt_styles import set_button_style
 from utils.qt_widgets import configure_qt_application, monospace_ui_font
 from .ui_mainwindow import Ui_TextProcessor
@@ -34,7 +34,7 @@ class RegexDialog(QDialog, Ui_RegexDialog):
         super().__init__(window)
         self.processor = window
         self.setupUi(self)
-        set_button_style(self.buttons.button(QDialogButtonBox.StandardButton.Ok), "orange")
+        set_button_style(self.buttons.button(QDialogButtonBox.StandardButton.Ok), "green", tone="light")
         self.buttons.accepted.connect(self._replace)
         self.buttons.rejected.connect(self.reject)
         self.pattern.textChanged.connect(self.error.clear)
@@ -82,11 +82,11 @@ class TextProcessor(QWidget, Ui_TextProcessor):
             self.to_tilde, self.to_home_variable, self.shorten_variable,
             self.clean_pdf, self.apply_text_action, self.style_letters, self.extract_hostnames,
             self.trim_lines, self.remove_blank_lines, self.indent_lines, self.expand_tabs,
-            self.regex_button,
+            self.regex_button, self.reset_result,
         ):
-            set_button_style(button, "orange")
-        for button in (self.to_absolute, self.expand_variable, self.plain_letters, self.unindent_lines, self.reset_result):
-            set_button_style(button, "green")
+            set_button_style(button, "green", tone="light")
+        for button in (self.to_absolute, self.expand_variable, self.plain_letters, self.unindent_lines, self.apply_result):
+            set_button_style(button, "orange", tone="light")
         set_button_style(self.copy_result, "blue")
         self._configure_paths()
         self._configure_text()
@@ -100,10 +100,14 @@ class TextProcessor(QWidget, Ui_TextProcessor):
             try:
                 text, native_paths = read_clipboard_paths(parse_text_paths=False)
             except (OSError, RuntimeError) as exc:
-                print(f"Could not load clipboard: {exc}", file=sys.stderr)
+                QMessageBox.warning(self, "Load from clipboard", f"Could not load clipboard: {exc}")
             else:
-                self.source.setPlainText("\n".join(native_paths) if native_paths else text)
-                self._sync_result_from_input()
+                content = "\n".join(native_paths) if native_paths else text
+                if content:
+                    self.source.setPlainText(content)
+                    self._sync_result_from_input()
+                else:
+                    QMessageBox.warning(self, "Load from clipboard", "No text or file paths found on the clipboard.")
         self.source.setFocus()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
@@ -176,15 +180,12 @@ class TextProcessor(QWidget, Ui_TextProcessor):
         self.result.setPlainText(_raw(self.source))
 
     def _load_clipboard_text(self) -> None:
-        mime = QApplication.clipboard().mimeData()
-        # Qt also synthesizes text from file URLs when no plain text was copied.
-        if mime is not None and any(fmt.partition(";")[0] == "text/plain" for fmt in mime.formats()):
-            text = mime.text()
-            if text.strip():
-                self.source.insertPlainText(text)
-                self._sync_result_from_input()
-                return
-        QMessageBox.warning(self, "Load text from clipboard", "No non-blank text found on the clipboard.")
+        text = original_mime_text(QApplication.clipboard().mimeData())
+        if not text or not text.strip():
+            QMessageBox.warning(self, "Load text from clipboard", "No non-blank text found on the clipboard.")
+            return
+        self.source.insertPlainText(text)
+        self._sync_result_from_input()
 
     def _get_clipboard_paths(self) -> None:
         _, copied = read_clipboard_paths(preserve_text_separators=True)

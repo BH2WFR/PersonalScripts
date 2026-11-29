@@ -1,15 +1,13 @@
 """Inspect and export in a serial worker. Only its private pipe carries passwords."""
 
 from collections.abc import Callable
-from contextlib import redirect_stdout
-import json
 from pathlib import Path
-import sys
 from typing import cast
 
 from utils import *
 from ..common.protocol import Json
-from ..common.task_control import Cancelled, TaskControl
+from ..common.task_control import TaskControl
+from ..common.worker_io import serve
 from .engine import Property, apply_edits, common_values, identity, read_properties
 
 
@@ -60,18 +58,4 @@ def run(request: dict[str, Json], progress: Callable[[dict[str, Json]], None]) -
 
 def main() -> int:
     """Serve the GUI until its private pipe closes."""
-    stream = sys.stdout
-
-    def send(reply: dict[str, Json]) -> None:
-        print(json.dumps(reply, ensure_ascii=True), file=stream, flush=True)
-
-    for line in sys.stdin:
-        try:
-            with redirect_stdout(sys.stderr):
-                reply: dict[str, Json] = run(json.loads(line), send)
-        except Cancelled as exc:
-            reply = {"kind": "cancelled", "message": str(exc)}
-        except Exception as exc:
-            reply = {"kind": "error", "message": str(exc)}
-        send(reply)
-    return 0
+    return serve(run)

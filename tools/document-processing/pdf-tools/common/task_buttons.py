@@ -11,6 +11,7 @@ class TaskControls(QtWidgets.QWidget):
     """Keep button state tied to the runner, including pending pauses and errors."""
 
     def bind_runner(self, runner: JobRunner, *, with_progress: bool = False,
+                    progress_bar: QtWidgets.QProgressBar | None = None,
                     external_pause: Callable[[], None] | None = None,
                     external_stop: Callable[[], None] | None = None) -> None:
         """Initialize the controls once the window's worker is available."""
@@ -20,10 +21,12 @@ class TaskControls(QtWidgets.QWidget):
         self._external_active = self._external_pausable = self._external_pause_requested = False
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.progress_bar = QtWidgets.QProgressBar() if with_progress else None
-        if self.progress_bar is not None:
+        self.progress_bar = progress_bar
+        if with_progress and self.progress_bar is None:
+            self.progress_bar = QtWidgets.QProgressBar()
             self.progress_bar.setFixedWidth(120)
             layout.addWidget(self.progress_bar)
+        if self.progress_bar is not None:
             runner.progress.connect(self._progress)
             runner.busyChanged.connect(self._busy_changed)
             self._busy_changed(runner.busy)
@@ -78,6 +81,8 @@ class TaskControls(QtWidgets.QWidget):
         total, done = message.get("total"), message.get("done")
         if isinstance(total, int) and total > 0:
             self.progress_bar.setRange(0, total)
+        elif message.get("indeterminate") is True:
+            self.progress_bar.setRange(0, 0)
         if isinstance(done, int):
             self.progress_bar.setValue(done)
 

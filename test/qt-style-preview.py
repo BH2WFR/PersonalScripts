@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 HELP = """QT STYLE PREVIEW
 
-Compare text, buttons and fonts in light and dark themes on standard Qt controls.
+Compare both accent button tones, text colors and fonts in light and dark themes.
 
 Requirements:
   PySide6 6.5+.
@@ -31,9 +31,9 @@ def build_preview() -> QWidget:
     from PySide6.QtCore import QSize, Qt
     from PySide6.QtGui import QColor, QPalette
     from PySide6.QtWidgets import (
-        QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
+        QGridLayout, QGroupBox, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
     )
-    from utils.gui_colors import BUTTON_COLORS, TEXT_COLORS, ButtonColor
+    from utils.gui_colors import BUTTON_COLORS, TEXT_COLORS, ButtonColor, ButtonTone
     from utils.qt_styles import (
         is_dark_theme, on_theme_change, set_button_style, set_text_style, set_window_theme_palette,
         theme_text_color, theme_tint,
@@ -66,12 +66,12 @@ def build_preview() -> QWidget:
     layout.addWidget(toggle, alignment=Qt.AlignmentFlag.AlignRight)
     update_toggle()
     on_theme_change(window, update_toggle)
-    colors = QHBoxLayout()
+    colors = QGridLayout()
     layout.addLayout(colors)
 
     text_group = QGroupBox("Text colors")
     text_grid = QGridLayout(text_group)
-    colors.addWidget(text_group)
+    colors.addWidget(text_group, 0, 0, 2, 1)
     for column, title in enumerate(("Regular", "Bold", "Tinted")):
         text_grid.addWidget(QLabel(title), 0, column)
     badges: list[QLabel] = []
@@ -95,26 +95,29 @@ def build_preview() -> QWidget:
     update_badges()
     on_theme_change(text_group, update_badges)
 
-    button_group = QGroupBox("Result buttons")
-    button_grid = QGridLayout(button_group)
-    colors.addWidget(button_group)
-    for column, title in enumerate(("Enabled", "Checked", "Disabled")):
-        button_grid.addWidget(QLabel(title), 0, column)
-    samples: list[tuple[str, ButtonColor | None]] = [(accent.title(), accent) for accent in BUTTON_COLORS]
-    samples.extend((("Default", None), ("Bold", None)))
-    for row, (name, accent) in enumerate(samples, 1):
-        for column in range(3):
-            button = QPushButton(name)
-            if column == 1:
-                button.setCheckable(True)
-                button.setChecked(True)
-            button.setEnabled(column != 2)
-            if accent is not None:
-                set_button_style(button, accent)
-            elif name == "Bold":
-                set_bold(button)
-            button_grid.addWidget(button, row, column)
-    button_grid.setRowStretch(button_grid.rowCount(), 1)
+    def button_samples(title: str, samples: list[tuple[str, ButtonColor | None]], *, tone: ButtonTone = "dark") -> QGroupBox:
+        group = QGroupBox(title)
+        grid = QGridLayout(group)
+        for column, state in enumerate(("Enabled", "Checked", "Disabled")):
+            grid.addWidget(QLabel(state), 0, column)
+        for row, (name, accent) in enumerate(samples, 1):
+            for column in range(3):
+                button = QPushButton(name)
+                if column == 1:
+                    button.setCheckable(True)
+                    button.setChecked(True)
+                button.setEnabled(column != 2)
+                if accent is not None:
+                    set_button_style(button, accent, tone=tone)
+                elif name == "Bold":
+                    set_bold(button)
+                grid.addWidget(button, row, column)
+        return group
+
+    accents: list[tuple[str, ButtonColor | None]] = [(accent.title(), accent) for accent in BUTTON_COLORS]
+    colors.addWidget(button_samples("Dark-tone buttons", accents), 0, 1)
+    colors.addWidget(button_samples("Light-tone buttons", accents, tone="light"), 0, 2)
+    colors.addWidget(button_samples("Native buttons", [("Default", None), ("Bold", None)]), 1, 1, 1, 2)
 
     font_group = QGroupBox("Fonts")
     font_grid = QGridLayout(font_group)

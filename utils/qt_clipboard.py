@@ -50,9 +50,10 @@ def _windows_unicode_text() -> str | None:
         user.CloseClipboard()
 
 
-def original_mime_text(mime: QMimeData) -> str | None:
+def original_mime_text(mime: QMimeData | None) -> str | None:
     """Read plain text, retaining native Windows clipboard line endings when available."""
-    if not mime.hasText():
+    # Qt also synthesizes text for URL lists, including copied files.
+    if mime is None or not any(fmt.partition(";")[0] == "text/plain" for fmt in mime.formats()):
         return None
     if sys.platform == "win32" and QGuiApplication.platformName() == "windows":
         clipboard = QGuiApplication.clipboard()

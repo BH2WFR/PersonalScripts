@@ -5,8 +5,9 @@ import sys
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCloseEvent
-from PySide6.QtWidgets import QApplication, QDialog, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
+from utils.qt_clipboard import original_mime_text
 from utils.qt_styles import set_text_style
 from utils.qt_widgets import configure_qt_application
 from .strokes import Sender, validate_text
@@ -27,7 +28,6 @@ class TypingPanel(QWidget, Ui_TypingPanel):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setupUi(self)
         self._key_sender: Sender = sender
-        self.text = ""
         self.recipient = 0
         self.sent = 0
         self.timer = QTimer(self)
@@ -43,6 +43,7 @@ class TypingPanel(QWidget, Ui_TypingPanel):
         self.start.clicked.connect(self._start)
         self.stop.clicked.connect(self._stop)
         set_text_style(self.ime_notice, "red", bold=True)
+        self._set_text("")
         self._paste()
 
     def _ascii_only_toggled(self, checked: bool) -> None:
@@ -59,7 +60,13 @@ class TypingPanel(QWidget, Ui_TypingPanel):
         self.status.setText(_READY if self.text else "No text to type.")
 
     def _paste(self) -> None:
-        self._set_text(QApplication.clipboard().text())
+        text = original_mime_text(QApplication.clipboard().mimeData())
+        if not text:
+            previous = self._key_sender.target()
+            QMessageBox.warning(self, "Paste from Clipboard", "No text found on the clipboard.")
+            self._key_sender.restore(previous)
+            return
+        self._set_text(text)
 
     def _edit(self) -> None:
         previous = self._key_sender.target()

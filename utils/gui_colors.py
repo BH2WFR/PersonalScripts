@@ -4,6 +4,8 @@ from typing import Literal
 
 type TextColor = Literal["red", "brown", "blue", "cyan", "green", "magenta", "orange", "gray"]
 type ButtonColor = Literal["blue", "red", "green", "orange", "magenta"]
+type ButtonTone = Literal["dark", "light"]
+type _ThemeFills = tuple[tuple[str, str, str], tuple[str, str, str]]
 
 _TEXT: dict[TextColor, tuple[str, str]] = {
     "red": ("#bc1431", "#ff8296"), "brown": ("#80471c", "#e4aa73"),
@@ -12,8 +14,8 @@ _TEXT: dict[TextColor, tuple[str, str]] = {
     "orange": ("#a04700", "#ffab58"), "gray": ("#565e67", "#b9c1cb"),
 }
 
-# Enabled, hovered and pressed fills; all three carry white text.
-_BUTTON: dict[ButtonColor, tuple[tuple[str, str, str], tuple[str, str, str]]] = {
+# Each tone has normal, hover and pressed fills for light and dark windows.
+_DARK_BUTTON: dict[ButtonColor, _ThemeFills] = {
     "blue": (("#116fc3", "#1985de", "#093c70"), ("#2277c9", "#318ce6", "#123f70")),
     "red": (("#c52f45", "#e24958", "#7d172a"), ("#ce3b50", "#ec5263", "#811f32")),
     "green": (("#137c48", "#169357", "#104d2e"), ("#208353", "#299962", "#145435")),
@@ -21,9 +23,16 @@ _BUTTON: dict[ButtonColor, tuple[tuple[str, str, str], tuple[str, str, str]]] = 
     "magenta": (("#b52e96", "#d547b2", "#72195e"), ("#be39a0", "#de50be", "#7c2068")),
 }
 
+_LIGHT_BUTTON: dict[ButtonColor, _ThemeFills] = {
+    "blue": (("#a9d3ff", "#c4e3ff", "#79b5f0"), ("#92bde8", "#add3fa", "#70a3d7")),
+    "red": (("#ffb3bd", "#ffccd2", "#ef8c9c"), ("#eaa1ad", "#f8b9c3", "#d58090")),
+    "green": (("#a1e3bc", "#bff0d2", "#76c99a"), ("#90cda9", "#a9e0be", "#71b68d")),
+    "orange": (("#ffc392", "#ffd7b3", "#eda365"), ("#e9b083", "#f6c79e", "#d29464")),
+    "magenta": (("#efb3e5", "#f7cef0", "#db8bce"), ("#d6a0cc", "#e9b9df", "#c283b7")),
+}
 
 TEXT_COLORS: tuple[TextColor, ...] = tuple(_TEXT)
-BUTTON_COLORS: tuple[ButtonColor, ...] = tuple(_BUTTON)
+BUTTON_COLORS: tuple[ButtonColor, ...] = tuple(_DARK_BUTTON)
 
 
 def windows_apps_use_dark_theme() -> bool:
@@ -44,6 +53,7 @@ def text_hex(color: TextColor, *, dark: bool) -> str:
     return _TEXT[color][dark]
 
 
-def button_fills(color: ButtonColor, *, dark: bool) -> tuple[str, str, str]:
-    """Return normal, hover and pressed backgrounds for white button text."""
-    return _BUTTON[color][dark]
+def button_fills(color: ButtonColor, *, dark: bool, tone: ButtonTone = "dark") -> tuple[str, str, str]:
+    """Return normal, hover and pressed fills for the button tone and window theme."""
+    palette = _LIGHT_BUTTON if tone == "light" else _DARK_BUTTON
+    return palette[color][dark]

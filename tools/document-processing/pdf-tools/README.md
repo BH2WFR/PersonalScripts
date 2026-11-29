@@ -7,6 +7,7 @@ Open the tool's main window form in Qt Creator. The settings panels and larger d
 | Tool | Main window | Other forms |
 | --- | --- | --- |
 | Binarizer | [mainwindow.ui](binarize/mainwindow.ui) | [Profile settings](binarize/settings.ui), [output settings](binarize/output.ui) |
+| Compressor | [mainwindow.ui](compress/mainwindow.ui) | |
 | Bookmark editor | [mainwindow.ui](bookmarks/mainwindow.ui) | [Shared API settings](common/api_form.ui) |
 | Font replacer | [mainwindow.ui](font_replace/mainwindow.ui) | [Replacement rules](font_replace/settings.ui) |
 | Metadata editor | [mainwindow.ui](metadata/mainwindow.ui) | [Properties](metadata/properties.ui), [output settings](metadata/output_options.ui), [multilingual titles](metadata/titles.ui) |
@@ -47,6 +48,45 @@ Pause waits for the current HTTP request; Stop aborts it and retains completed p
 During a recognition pause, Pages/Bookmarks remain navigable while structural
 editing stays locked; browsing never changes the recognition queue's position.
 The command-line compression/decryption tools are unchanged.
+
+`../pdf-compressor.py [INPUT.pdf ...]` compresses a batch of PDFs. Detect max DPI
+scans selected files, or the whole list when nothing is selected. Compression
+can start directly. The engine resizes 8-bit gray/RGB image XObjects (including
+compatible ICC profiles) using the largest placement of the same pixels.
+Lower-resolution images keep their original pixel dimensions. JPEGs use the
+chosen quality. For raw/Flate images with more than 256 colors or 16 gray
+levels, **Allow JPEG for lossless images** (on by default) tries JPEG at
+qualities below 100. Turning it off retains lossless encoding at the target
+resolution. JPEG must save at least 20% over both
+the source stream and the new lossless encoding. Images with fewer colors and
+lossless inputs at quality 100 retain lossless encoding. Inline,
+masked, bitonal and unsupported images keep their original encoding. Scan results
+include inline images and use the larger of the two effective DPI axes.
+The optional per-file merge compares SHA-256 hashes and rendering properties.
+It reuses compatible page/Form resource references, including across pages.
+Filename checkboxes define the selection. Select all and Deselect all change
+every checkbox. Clicking a filename or moving keyboard focus preserves the checks.
+Compress selected processes the checked rows. Compress all processes the
+full list. The progress bar tracks the current file's processing stage.
+The context menu can compress or remove selected rows. Open original and Open
+compressed open the clicked row's source or last saved output in the default
+viewer. Copy original path and Copy compressed path copy checked files in list
+order, one path per line, or use the clicked row when nothing is checked. Only
+existing saved outputs are included when copying compressed paths.
+Removing rows only changes the list. The single-file save dialog starts
+in the source PDF's folder. Batch folder selection starts in the remembered
+output directory when available. Conflicts offer Rename,
+Replace and Skip, with Apply to all for the current batch. Rename uses
+`name_compressed.pdf`, then `name_compressed_2.pdf` and higher available numbers.
+For a single file, Rename opens the save dialog with that suggestion so the
+name and folder can be edited. A batch uses the suggestion automatically.
+Rows retain their original input paths, selection and measured DPI across runs.
+Each new attempt reads the original PDF with the current settings. The size and
+ratio columns show the last successfully saved result.
+Only smaller results are published, and listed input files are protected.
+**Compress non-image data** (on by default) enables lossless stream
+compression for eligible page content and object-level XML metadata, including
+in text-only files. The standard PDF output policy applies.
 
 `../pdf-metadata-editor.py [INPUT.pdf]` edits document Info properties and XMP.
 Common fields fall back to XMP when Info text is absent. Editing them also updates

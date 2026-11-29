@@ -10,6 +10,16 @@ from utils import *
 from .preferences import dialog_directory, remember_directory
 
 
+def select_pdf_path(parent: QtWidgets.QWidget, suggested: Path) -> Path | None:
+    """Choose a PDF filename; the caller handles collisions and publication."""
+    selected, _ = QtWidgets.QFileDialog.getSaveFileName(parent, "Export PDF", str(suggested),
+        "PDF (*.pdf)", options=QtWidgets.QFileDialog.Option.DontConfirmOverwrite)
+    if not selected:
+        return None
+    output = Path(selected)
+    return output if output.suffix.lower() == ".pdf" else output.with_suffix(".pdf")
+
+
 def choose_pdf_output(parent: QtWidgets.QWidget, source: Path, default: Path) -> tuple[Path, bool] | None:
     """Choose an output and return its path plus explicit overwrite permission.
 
@@ -24,13 +34,9 @@ def choose_pdf_output(parent: QtWidgets.QWidget, source: Path, default: Path) ->
     No file is created or removed. A worker must still reject new collisions.
     """
     suggested = Paths.available_path(Path(dialog_directory(parent, "save-pdf", default.parent)) / default.name)
-    selected, _ = QtWidgets.QFileDialog.getSaveFileName(parent, "Export PDF", str(suggested),
-        "PDF (*.pdf)", options=QtWidgets.QFileDialog.Option.DontConfirmOverwrite)
-    if not selected:
+    output = select_pdf_path(parent, suggested)
+    if output is None:
         return None
-    output = Path(selected)
-    if output.suffix.lower() != ".pdf":
-        output = output.with_suffix(".pdf")
     if output.resolve() == source.resolve() or output.exists() and os.path.samefile(output, source):
         QtWidgets.QMessageBox.warning(parent, "Source PDF", "Choose a destination other than the source PDF.")
         return None

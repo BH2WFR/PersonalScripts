@@ -1,6 +1,7 @@
 """Verify shared wheel protection and keyboard/popup behavior with offscreen Qt."""
 
 import os
+from itertools import product
 from pathlib import Path
 import runpy
 import sys
@@ -10,7 +11,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
-from utils.gui_colors import BUTTON_COLORS, button_fills, text_hex
+from utils.gui_colors import BUTTON_COLORS, ButtonTone, button_fills, text_hex
 from utils.qt_styles import button_stylesheet, is_dark_theme, set_button_style, set_text_style, text_stylesheet
 from utils.qt_widgets import (
     NoWheelComboBox, NoWheelSpinBox, NoWheelDoubleSpinBox, install_no_wheel_controls,
@@ -60,11 +61,25 @@ class QtWidgetTests(unittest.TestCase):
             self.assertEqual(is_dark_theme(), dark)
             self.assertEqual(label.styleSheet(), text_stylesheet("red"))
             self.assertIn(text_hex("red", dark=dark), label.styleSheet())
-            for accent in BUTTON_COLORS:
-                set_button_style(action, accent)
-                self.assertEqual(action.styleSheet(), button_stylesheet(accent))
-                normal, hover, pressed = button_fills(accent, dark=dark)
-                self.assertEqual(action.grab().toImage().pixelColor(8, 18).name(), normal)
+            tones: tuple[ButtonTone, ...] = ("dark", "light")
+            for accent, tone in product(BUTTON_COLORS, tones):
+                set_button_style(action, accent, tone=tone)
+                self.assertEqual(action.styleSheet(), button_stylesheet(accent, tone=tone))
+                normal, hover, pressed = button_fills(accent, dark=dark, tone=tone)
+                caption = action.palette().color(role.ButtonText).name()
+                self.assertEqual(caption, "#182332" if tone == "light" else "#ffffff")
+                resting = action.grab().toImage()
+                self.assertEqual(resting.pixelColor(8, 18).name(), normal)
+                if tone == "light":
+                    edge_y = round(resting.devicePixelRatio())
+                    edge_x = resting.width() // 2
+                    self.assertEqual(resting.pixelColor(edge_x, edge_y).name(), action.palette().color(role.Mid).name())
+                    action.setCheckable(True)
+                    action.setChecked(True)
+                    checked = action.grab().toImage()
+                    self.assertEqual(checked.pixelColor(edge_x, edge_y).name(), QtGui.QColor(pressed).darker(160).name())
+                    action.setChecked(False)
+                    action.setCheckable(False)
                 option = QtWidgets.QStyleOptionButton()
                 action.initStyleOption(option)
                 option.state |= QtWidgets.QStyle.StateFlag.State_MouseOver | QtWidgets.QStyle.StateFlag.State_HasFocus
@@ -73,14 +88,15 @@ class QtWidgetTests(unittest.TestCase):
                 action.style().drawControl(QtWidgets.QStyle.ControlElement.CE_PushButton, option, painter, action)
                 painter.end()
                 self.assertEqual(pixmap.toImage().pixelColor(8, 18).name(), hover)
-                self.assertEqual(pixmap.toImage().pixelColor(60, 0).name(), "#a6cfff" if dark else "#071a37")
+                expected_border = "#134875" if tone == "light" else ("#a6cfff" if dark else "#071a37")
+                self.assertEqual(pixmap.toImage().pixelColor(60, 0).name(), expected_border)
                 self.assertGreater(QtGui.qGray(QtGui.QColor(hover).rgb()), QtGui.qGray(QtGui.QColor(normal).rgb()))
                 option.state |= QtWidgets.QStyle.StateFlag.State_On
                 painter = QtGui.QPainter(pixmap)
                 action.style().drawControl(QtWidgets.QStyle.ControlElement.CE_PushButton, option, painter, action)
                 painter.end()
                 self.assertEqual(pixmap.toImage().pixelColor(8, 18).name(), pressed)
-                self.assertEqual(pixmap.toImage().pixelColor(60, 0).name(), "#a6cfff")
+                self.assertEqual(pixmap.toImage().pixelColor(60, 0).name(), "#a6cfff" if tone == "dark" else "#134875")
                 self.assertLess(QtGui.qGray(QtGui.QColor(pressed).rgb()), QtGui.qGray(QtGui.QColor(normal).rgb()))
                 action.setDown(True)
                 self.assertEqual(action.grab().toImage().pixelColor(8, 18).name(), pressed)
@@ -134,7 +150,7 @@ class QtWidgetTests(unittest.TestCase):
         self.addCleanup(window.close)
         buttons = window.findChildren(QtWidgets.QPushButton)
         switch = next(b for b in buttons if b.text() == "Switch to dark mode")
-        blue = next(b for b in buttons if b.text() == "Blue" and b.isEnabled() and not b.isCheckable())
+        blue, light_blue = [b for b in buttons if b.text() == "Blue" and b.isEnabled() and not b.isCheckable()]
         disabled = next(b for b in buttons if b.text() == "Blue" and not b.isEnabled())
         reference = QtWidgets.QPushButton(disabled.text(), window)
         set_bold(reference)
@@ -148,6 +164,7 @@ class QtWidgetTests(unittest.TestCase):
             self.assertFalse(is_dark_theme(other))
             self.assertEqual(switch.text(), "Switch to light mode" if dark else "Switch to dark mode")
             self.assertEqual(blue.styleSheet(), button_stylesheet("blue", window))
+            self.assertEqual(light_blue.styleSheet(), button_stylesheet("blue", window, tone="light"))
             self.assertEqual(blue.grab().toImage().pixelColor(8, blue.height() // 2).name(),
                              button_fills("blue", dark=dark)[0])
             switch.setFocus()

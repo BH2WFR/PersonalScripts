@@ -53,6 +53,15 @@ def _codec(document: pymupdf.Document, xref: int) -> str:
     return "Uncompressed" if filters == "null" else "Unknown"
 
 
+def placement_dpi(width: int, height: int, matrix: tuple[float, ...]) -> tuple[float, float] | None:
+    """Return effective DPI along each image axis, including rotated placements."""
+    axis_x = math.hypot(matrix[0], matrix[1])
+    axis_y = math.hypot(matrix[2], matrix[3])
+    if not axis_x or not axis_y:
+        return None
+    return width * 72 / axis_x, height * 72 / axis_y
+
+
 def inspect_images(page: pymupdf.Page) -> tuple[ImageElement, ...]:
     """Report each visible image placement, including repeated and nested images.
 
@@ -65,10 +74,8 @@ def inspect_images(page: pymupdf.Page) -> tuple[ImageElement, ...]:
     visible = page.rect
     elements: list[ImageElement] = []
     for info in page.get_image_info(xrefs=True):
-        matrix = info["transform"]
-        axis_x = math.hypot(matrix[0], matrix[1])
-        axis_y = math.hypot(matrix[2], matrix[3])
-        if not axis_x or not axis_y:
+        dpi = placement_dpi(info["width"], info["height"], info["transform"])
+        if dpi is None:
             continue
         bbox = pymupdf.Rect(info["bbox"]) & visible
         if bbox.is_empty:
@@ -77,7 +84,7 @@ def inspect_images(page: pymupdf.Page) -> tuple[ImageElement, ...]:
         x1, y1 = bbox.x1 - visible.x0, bbox.y1 - visible.y0
         elements.append(ImageElement(
             _codec(document, info["xref"]), info["width"], info["height"],
-            info["width"] * 72 / axis_x, info["height"] * 72 / axis_y,
+            *dpi,
             (x0, y0, x1, y1),
             (x0 / visible.width, y0 / visible.height, x1 / visible.width, y1 / visible.height)))
     return tuple(elements)

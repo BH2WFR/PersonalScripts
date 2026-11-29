@@ -133,6 +133,7 @@ class Inspector(QWidget, Ui_Inspector):
         """Connect supported native actions and choose the platform's priority editor."""
         self.priority: NoWheelComboBox | NoWheelSpinBox
         self.windows_priority.setVisible(IS_WINDOWS)
+        self.windows_options_bar.setVisible(IS_WINDOWS)
         self.nice_priority.setVisible(not IS_WINDOWS)
         self.toggles: dict[str, QAction] = {}
         actions: dict[QAction, Callable[[], None]] = {
@@ -166,15 +167,13 @@ class Inspector(QWidget, Ui_Inspector):
             self.priority.setRange(-20, 19)
             self.priority.setKeyboardTracking(False)
             self.priority.valueChanged.connect(lambda: self.guard(self._set_priority))
-            for action in self.window_bar.actions():
-                if not action.isSeparator() and action not in actions:
-                    self.window_bar.removeAction(action)
         self.priority_label.setBuddy(self.priority)
         self.target_controls.append(self.priority)
         for action, callback in actions.items():
             action.triggered.connect(lambda checked=False, fn=callback: self.guard(fn))
         self.target_controls.extend(actions)
-        self.window_controls.extend(action for action in self.window_bar.actions() if not action.isSeparator())
+        for bar in (self.window_bar, self.window_state_bar, self.windows_options_bar):
+            self.window_controls.extend(action for action in bar.actions() if action in actions)
 
     def guard(self, action: Callable[[], None]) -> None:
         """Native objects may disappear between any two GUI events."""

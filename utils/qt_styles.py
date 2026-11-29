@@ -5,7 +5,7 @@ from typing import cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from .gui_colors import ButtonColor, TextColor, button_fills, text_hex
+from .gui_colors import ButtonColor, ButtonTone, TextColor, button_fills, text_hex
 from .qt_widgets import set_bold
 
 
@@ -55,22 +55,33 @@ def text_stylesheet(color: TextColor, widget: QtWidgets.QWidget | None = None, *
     return f"*:enabled {{ color: {theme_text_color(color, widget).name()};{weight} }}"
 
 
-def button_stylesheet(color: ButtonColor, widget: QtWidgets.QWidget | None = None) -> str:
+def button_stylesheet(color: ButtonColor, widget: QtWidgets.QWidget | None = None, *, tone: ButtonTone = "dark") -> str:
     """Return emphasis styling for push/tool buttons, including focus and checked states."""
     dark = is_dark_theme(widget)
-    normal, hover, pressed = button_fills(color, dark=dark)
-    pale_blue = "#a6cfff"
-    focus_border = pale_blue if dark else "#071a37"
+    normal, hover, pressed = button_fills(color, dark=dark, tone=tone)
+    if tone == "light":
+        caption = "#182332"
+        # Reserve one extra pixel for the wider keyboard focus ring.
+        border = "margin: 1px; border: 1px solid palette(mid);"
+        down_border = f"border-color: {QtGui.QColor(pressed).darker(160).name()};"
+        pressed_focus = "#134875"
+        focus = f"margin: 0; border: 2px solid {pressed_focus};"
+    else:
+        caption = "white"
+        border = "border: 2px solid transparent;"
+        down_border = ""
+        pressed_focus = "#a6cfff"
+        focus = f"border-color: {pressed_focus if dark else '#071a37'};"
     return (
         "QAbstractButton { font-weight: bold; }"
-        f"QAbstractButton:enabled {{ background-color: {normal}; color: white;"
-        " border: 2px solid transparent; border-radius: 3px; padding: 0.2em 0.6em; }"
+        f"QAbstractButton:enabled {{ background-color: {normal}; color: {caption};"
+        f" {border} border-radius: 3px; padding: 0.2em 0.6em; }}"
         f"QAbstractButton:enabled:hover {{ background-color: {hover}; }}"
-        f"QAbstractButton:enabled:checked {{ background-color: {pressed}; }}"
-        f"QAbstractButton:enabled:pressed {{ background-color: {pressed}; }}"
-        f"QAbstractButton:enabled:focus {{ border-color: {focus_border}; outline: none; }}"
+        "QAbstractButton:enabled:checked, QAbstractButton:enabled:pressed"
+        f" {{ background-color: {pressed}; {down_border} }}"
+        f"QAbstractButton:enabled:focus {{ {focus} outline: none; }}"
         "QAbstractButton:enabled:focus:checked, QAbstractButton:enabled:focus:pressed"
-        f" {{ border-color: {pale_blue}; }}"
+        f" {{ border-color: {pressed_focus}; }}"
     )
 
 
@@ -138,6 +149,7 @@ class _WidgetStyle(QtCore.QObject):
         super().__init__(widget)
         self.text: TextColor | None = None
         self.button: ButtonColor | None = None
+        self.tone: ButtonTone = "dark"
         self.original_font: QtGui.QFont | None = None
         self.bold = False
         widget.installEventFilter(self)
@@ -153,7 +165,7 @@ class _WidgetStyle(QtCore.QObject):
         widget = cast(QtWidgets.QWidget, self.parent())
         if self.button is not None:
             # Native painting also inherits a custom window's disabled palette on theme changes.
-            sheet = button_stylesheet(self.button, widget) if widget.isEnabled() else ""
+            sheet = button_stylesheet(self.button, widget, tone=self.tone) if widget.isEnabled() else ""
         elif self.text is not None:
             sheet = text_stylesheet(self.text, widget, bold=self.bold)
         else:
@@ -177,14 +189,15 @@ def set_text_style(widget: QtWidgets.QWidget, color: TextColor | None, *, bold: 
     binding.refresh()
 
 
-def set_button_style(button: QtWidgets.QAbstractButton, color: ButtonColor) -> None:
-    """Apply a theme-aware accent fill and bold white caption to a result action."""
+def set_button_style(button: QtWidgets.QAbstractButton, color: ButtonColor, *, tone: ButtonTone = "dark") -> None:
+    """Apply an accent to a result action, keeping the selected tone across theme changes."""
     binding = _binding(button)
     if binding.button is None:
         button.setStyleSheet("")
         binding.original_font = button.font()
         set_bold(button)
     binding.button = color
+    binding.tone = tone
     binding.refresh()
 
 

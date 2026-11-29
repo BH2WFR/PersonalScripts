@@ -642,7 +642,7 @@ class Pdf:
     @staticmethod
     def save_new(document: "pymupdf.Document", output_path: str | Path, *, compact: bool = True,
                  overwrite: bool = False, preserve_pdfa: bool = False,
-                 protection: PdfProtection | None = None) -> None:
+                 protection: PdfProtection | None = None, deflate: bool = True) -> None:
         """Save a separate PDF with optional identification and output protection.
 
         Args:
@@ -656,6 +656,7 @@ class Pdf:
             preserve_pdfa: Keep identification properties currently in the XMP.
             protection: Apply AES-256 passwords and permissions to the output.
                 Defaults to unencrypted. Marked output cannot be encrypted.
+            deflate: Apply lossless compression to eligible uncompressed streams on save.
 
         Raises:
             FileExistsError: The destination exists and overwrite is False.
@@ -678,7 +679,7 @@ class Pdf:
             with tempfile.TemporaryDirectory(prefix=".pdf-save-", dir=path.parent) as directory:
                 staged = Path(directory) / "result.pdf"
                 Pdf.save_new(document, staged, compact=compact, preserve_pdfa=preserve_pdfa,
-                             protection=protection)
+                             protection=protection, deflate=deflate)
                 os.replace(staged, path)
             return
         with path.open("xb") as destination:
@@ -687,7 +688,7 @@ class Pdf:
                     Pdf.remove_pdfa_identification(document)
                 elif protection and Pdf.has_pdfa_identification(document):
                     raise ValueError("Remove PDF/A identification before applying encryption.")
-                document.save(_OutputStream(destination), garbage=3 if compact else 1, deflate=True,
+                document.save(_OutputStream(destination), garbage=3 if compact else 1, deflate=deflate,
                               encryption=PDF_ENCRYPT_AES_256 if protection else PDF_ENCRYPT_NONE,
                               owner_pw=(protection.owner_password or protection.user_password) if protection else None,
                               user_pw=protection.user_password if protection else None,

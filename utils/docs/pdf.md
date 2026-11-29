@@ -35,6 +35,10 @@ command arguments.
 With `interactive=False`, `PdfPasswordRequired` (a `ValueError` subclass)
 lets GUI callers request or retry a password independently of other input errors.
 
+The compressor can use `deflate=False` to disable the writer's automatic
+compression of unfiltered streams when the user selects image-only compression.
+Other callers retain the default `deflate=True`.
+
 By default, saving final output through `Pdf.save_new()` removes encryption, permission
 restrictions and PDF/A identification while retaining unrelated metadata.
 Preserve the source and use exclusive output creation by default. Explicitly

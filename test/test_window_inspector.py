@@ -367,7 +367,13 @@ class InspectorTests(unittest.TestCase):
         self.ui.show()
         self.app.processEvents()
         bars = {bar.windowTitle(): bar for bar in self.ui.findChildren(QToolBar)}
-        self.assertEqual(set(bars), {"Process", "Window"})
+        self.assertEqual(set(bars), {"Process", "Window", "Window State", "Windows Options"})
+        self.assertEqual([action.text() for action in bars["Window"].actions()],
+                         ["Activate", "Center", "Reset Size", "Highlight"])
+        self.assertEqual([action.text() for action in bars["Window State"].actions()], ["Minimize", "Close Window"])
+        self.assertTrue(bars["Window"].isVisible())
+        self.assertTrue(bars["Window State"].isVisible())
+        self.assertEqual(bars["Windows Options"].isVisible(), sys.platform == "win32")
         self.assertTrue(all(button.toolTip() for button in self.ui.findChildren(QPushButton)))
         for bar in bars.values():
             for action in bar.actions():
@@ -427,7 +433,7 @@ class InspectorTests(unittest.TestCase):
     def test_opacity_dialog_edits_the_selected_window(self) -> None:
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
-        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QSpinBox, QToolBar
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QSpinBox
 
         snapshot = Snapshot(self.first, [], opacity=73)
         self.backend.snapshot.side_effect = None
@@ -435,8 +441,7 @@ class InspectorTests(unittest.TestCase):
         self.backend.act.side_effect = lambda w, action, value: setattr(snapshot, "opacity", value)
         self.ui.load(self.first)
         self.ui.show()
-        bar = next(bar for bar in self.ui.findChildren(QToolBar) if bar.windowTitle() == "Window")
-        actions = bar.actions()
+        actions = self.ui.windows_options_bar.actions()
         index = next(i for i, action in enumerate(actions) if action.text() == "Always on Top")
         opacity = actions[index + 1]
         self.assertEqual(opacity.text(), "Opacity")
