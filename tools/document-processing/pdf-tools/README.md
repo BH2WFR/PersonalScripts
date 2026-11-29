@@ -7,7 +7,7 @@ Open the tool's main window form in Qt Creator. The settings panels and larger d
 | Tool | Main window | Other forms |
 | --- | --- | --- |
 | Binarizer | [mainwindow.ui](binarize/mainwindow.ui) | [Profile settings](binarize/settings.ui), [output settings](binarize/output.ui) |
-| Compressor | [mainwindow.ui](compress/mainwindow.ui) | |
+| Compressor and decryptor | [batch_window.ui](common/batch_window.ui) | |
 | Bookmark editor | [mainwindow.ui](bookmarks/mainwindow.ui) | [Shared API settings](common/api_form.ui) |
 | Font replacer | [mainwindow.ui](font_replace/mainwindow.ui) | [Replacement rules](font_replace/settings.ui) |
 | Metadata editor | [mainwindow.ui](metadata/mainwindow.ui) | [Properties](metadata/properties.ui), [output settings](metadata/output_options.ui), [multilingual titles](metadata/titles.ui) |
@@ -47,7 +47,15 @@ The bookmark recognition queue uses the same footer buttons as PDF export:
 Pause waits for the current HTTP request; Stop aborts it and retains completed pages.
 During a recognition pause, Pages/Bookmarks remain navigable while structural
 editing stays locked; browsing never changes the recognition queue's position.
-The command-line compression/decryption tools are unchanged.
+
+`../pdf-decryptor.py [INPUT.pdf ...]` uses the same batch list, context menu
+and destination rules as the compressor. It inspects each original for PDF/A
+identification, encryption (including permission-only protection), and opening
+password requirements. Locked metadata shows as unknown until authentication.
+On export, enter the opening password or cancel to skip that file and continue.
+An incorrect password reopens the prompt. Ordinary PDFs need no output.
+Copies use the `_decrypted` suffix. The single-file console interface is
+available with `--cli` or `-o OUTPUT.pdf`.
 
 `../pdf-compressor.py [INPUT.pdf ...]` compresses a batch of PDFs. Detect max DPI
 scans selected files, or the whole list when nothing is selected. Compression
@@ -64,6 +72,10 @@ masked, bitonal and unsupported images keep their original encoding. Scan result
 include inline images and use the larger of the two effective DPI axes.
 The optional per-file merge compares SHA-256 hashes and rendering properties.
 It reuses compatible page/Form resource references, including across pages.
+Both batch tools add newly opened or dropped files to the list together. The
+decryptor finishes inspecting the new PDFs before showing their rows. Drag the
+header dividers to resize columns. When the window is resized, File takes the
+remaining width and stays wider than the other visible columns.
 Filename checkboxes define the selection. Select all and Deselect all change
 every checkbox. Clicking a filename or moving keyboard focus preserves the checks.
 Compress selected processes the checked rows. Compress all processes the

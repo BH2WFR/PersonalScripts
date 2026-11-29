@@ -42,6 +42,11 @@ def _title_text(node: minidom.Element) -> str:
     return "".join(child.data for child in node.childNodes if isinstance(child, minidom.Text))
 
 
+def _title_language(item: minidom.Element) -> str:
+    """Treat an untagged title alternative as the default without guessing a language."""
+    return item.getAttributeNS(XML, "lang") or "x-default"
+
+
 class Packet:
     """Edit the main RDF subject. Local declarations preserve existing namespace prefixes."""
 
@@ -92,13 +97,13 @@ class Packet:
             else:
                 groups = _children(prop, RDF, "Alt")
                 if groups:
-                    entries = [(item.getAttributeNS(XML, "lang"), _title_text(item))
+                    entries = [(_title_language(item), _title_text(item))
                                for group in groups for item in _children(group, RDF, "li")]
                 else:
                     entries = [(prop.getAttributeNS(XML, "lang") or "x-default", _title_text(prop))]
             for tag, title in entries:
-                if not tag or tag.lower() in seen:
-                    raise ValueError("Resolve missing or duplicate title language tags in the XMP tab.")
+                if tag.lower() in seen:
+                    raise ValueError("Multiple titles map to the same language. Set distinct xml:lang tags in the XMP tab.")
                 seen.add(tag.lower())
                 result["x-default" if tag.lower() == "x-default" else tag] = title
         return result
@@ -115,10 +120,13 @@ class Packet:
                     if target is None:
                         target = group
                     for item in _children(group, RDF, "li"):
-                        entry = pending.pop(item.getAttributeNS(XML, "lang").lower(), None)
+                        entry = pending.pop(_title_language(item).lower(), None)
                         if entry is None:
                             group.removeChild(item)
-                        elif _title_text(item) != entry[1]:
+                            continue
+                        if not item.getAttributeNS(XML, "lang"):
+                            item.setAttributeNS(XML, "xml:lang", "x-default")
+                        if _title_text(item) != entry[1]:
                             for child in list(item.childNodes):
                                 if isinstance(child, minidom.Text):
                                     item.removeChild(child)
@@ -145,7 +153,17 @@ class Packet:
         if groups:
             items = _children(groups[0], RDF, "li")
             if container == "Alt":
-                items = [item for item in items if item.getAttributeNS(XML, "lang") == "x-default"]
+                defaults = [item for item in items if item.getAttributeNS(XML, "lang").lower() == "x-default"]
+                if not defaults and prop.namespaceURI == DC and prop.localName == "title":
+                    untagged = [item for item in items if not item.getAttributeNS(XML, "lang")]
+                    if len(untagged) == 1:
+                        item = untagged[0]
+                        if create:
+                            item.setAttributeNS(XML, "xml:lang", "x-default")
+                        return item
+                    if untagged and create:
+                        raise ValueError("Set distinct xml:lang tags for the untagged titles in the XMP tab.")
+                items = defaults
             if items:
                 return items[0]
             if not create:

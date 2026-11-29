@@ -39,9 +39,9 @@ Most tools run on the command line. Some have a graphical interface.
 >   - Recursive cleanup tool for files such as `Thumbs.db` and `.DS_Store`
 >   - Find which processes are using a file or directory
 > - **Document tools**
->   - PDF decryption and editing-restriction removal
+>   - **PDF decryption and editing-restriction removal**
 >   - **PDF table-of-contents (bookmark) injector** that uses a vision LLM to read a book's table of contents and adds the resulting entries to the PDF
->   - PDF compression using Ghostscript
+>   - **PDF compressor** (compresses embedded images using the specified DPI and JPEG quality)
 >   - **Scanned PDF binarization tool** (can further reduce file size)
 >   - **PDF page-label editor**
 >   - Batch PDF font replacement
@@ -256,7 +256,7 @@ editing restrictions, or PDF/A identification. Source files are retained.
 | [`tools/document-processing/image-to-text-and-formula.py`](tools/document-processing/image-to-text-and-formula.py) | **(GUI) Image to Text and Formula**<br />Run offline OCR on text or individual formulas in local files and clipboard images, singly or in batches. A vision API can transcribe screenshots containing text and formulas to Markdown or LaTeX, with separate conversations for text and formula recognition. | **Python pkgs:** `PySide6`, `Pillow`, `PyMuPDF`, `rapidocr`, `onnxruntime`, `numpy`, `opencv-python`, `litellm`, `openai`, `httpx`, `truststore`, `markdown-it-py`<br />**Optional Python pkgs:** `paddlepaddle` (CPU) and `tokenizers` (offline LaTeX)<br />**Optional components:** `LaTeX_OCR_rec` model (offline LaTeX), Qt WebEngine and local MathJax 2 assets (preview) |
 | [`tools/document-processing/pdf-ocr.py`](tools/document-processing/pdf-ocr.py) | **(GUI) Local OCR for scanned PDFs** adds selectable, highlightable text while preserving the original page content. It uses lightweight local PaddleOCR models and supports downloadable language models. | **Python pkgs:** `PySide6`, `PyMuPDF`, `fonttools`, `rapidocr>=3.10,<4`, `onnxruntime`, `numpy`, OpenCV; extension languages require model downloads. |
 | [`tools/document-processing/pdf-binarizer.py`](tools/document-processing/pdf-binarizer.py) | **(GUI) Scanned PDF binarization and compression**<br />Apply adaptive thresholding to embedded images and choose how to process detected illustrations, text on dark backgrounds and vector elements. | **Python pkgs:** `PySide6`, `PyMuPDF`, `pypdf`, `Pillow` (with libtiff), `numpy`, `opencv-python`, `tqdm` |
-| [`tools/document-processing/pdf-decryptor.py`](tools/document-processing/pdf-decryptor.py) | **PDF protection and PDF/A identification removal:**<br />Removes encryption, permission restrictions, and PDF/A identification while retaining document structure and other metadata. | **Python pkg:** `PyMuPDF` |
+| [`tools/document-processing/pdf-decryptor.py`](tools/document-processing/pdf-decryptor.py) | **(GUI) Batch PDF decryptor**<br />Remove encryption, editing restrictions and PDF/A identification from PDFs. | **Python pkgs:** `PyMuPDF`, `PySide6`, `PyYAML` |
 | [`tools/document-processing/pdf-metadata-editor.py`](tools/document-processing/pdf-metadata-editor.py) | **(GUI) PDF properties, custom fields and XMP metadata editor**<br />Save a copy with optional PDF/A identification, permission restrictions or an opening password. | **Python pkgs:** `PySide6`, `PyMuPDF`, `PyYAML` |
 | [`tools/document-processing/pdf-bookmark-editor.py`](tools/document-processing/pdf-bookmark-editor.py) | **(GUI) Scanned PDF table-of-contents recognition, bookmark and page-label editor**<br />Select a table-of-contents region and use a cloud or local vision model to read it page by page and add the entries as PDF bookmarks. Edit **page labels** and the bookmark tree. | **Python pkgs:** `PySide6`, `PyMuPDF`, `PyYAML` |
 | [`tools/document-processing/pdf-page-splitter.py`](tools/document-processing/pdf-page-splitter.py) | **(GUI) Scanned PDF page splitter**<br />Split double-page scans into individual pages. | **Python pkgs:** `PySide6`, `PyMuPDF`, `tqdm` |

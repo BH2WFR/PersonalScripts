@@ -238,6 +238,36 @@ class MetadataTests(unittest.TestCase):
             if xml:
                 self.assertIn('d:format="application/pdf"', packet.dom.toxml())
 
+    def test_untagged_title_round_trip(self) -> None:
+        xml = PACKET.replace('xml:lang="x-default"', 'dc:format="text/plain"')
+        packet = xmp.Packet(xml)
+        original = packet.dom.toxml()
+        self.assertEqual(packet.read("Title"), "Original")
+        self.assertEqual(packet.titles(), {"x-default": "Original", "fr": "Livre"})
+        self.assertEqual(packet.dom.toxml(), original)
+
+        packet.set_titles({**packet.titles(), "zh-Hans": "中文标题"})
+        saved = xmp.Packet(packet.dom.toxml())
+        item = saved.dom.getElementsByTagNameNS(xmp.RDF, "li")[0]
+        self.assertEqual(item.getAttributeNS(xmp.XML, "lang"), "x-default")
+        self.assertEqual(item.getAttributeNS(xmp.DC, "format"), "text/plain")
+        self.assertEqual(saved.titles(), {"x-default": "Original", "fr": "Livre", "zh-Hans": "中文标题"})
+
+        for title in ("Edited", ""):
+            packet = xmp.Packet(xml)
+            packet.update("Title", title)
+            expected = {"fr": "Livre"}
+            if title:
+                expected["x-default"] = title
+                self.assertIn('xml:lang="x-default"', packet.dom.toxml())
+            self.assertEqual(packet.titles(), expected)
+
+    def test_ambiguous_title_languages_require_manual_edit(self) -> None:
+        for other in ("", 'xml:lang="X-DEFAULT"'):
+            xml = PACKET.replace('xml:lang="x-default"', "").replace('xml:lang="fr"', other)
+            with self.subTest(other=other), self.assertRaisesRegex(ValueError, "distinct xml:lang"):
+                xmp.Packet(xml).titles()
+
     def test_multilingual_title_dialog_through_export(self) -> None:
         application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         self.enterContext(patch.object(app, "remember_directory"))

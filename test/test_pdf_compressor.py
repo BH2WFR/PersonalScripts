@@ -23,10 +23,11 @@ sys.path[:0] = [str(TOOLS), str(ROOT)]
 importlib.import_module("pdf-ocr").load_app("compress.app")
 from personal_pdf_tools.common.task_control import TaskControl
 from personal_pdf_tools.compress.app import Column, CompressorWindow
-from personal_pdf_tools.compress.destinations import ConflictAction, renamed_output
+from personal_pdf_tools.common.batch_destinations import ConflictAction, renamed_output
 from personal_pdf_tools.compress.engine import compress_object_metadata, max_dpi, optimize
 from personal_pdf_tools.compress.worker import run
 from utils import Console, Pdf
+from utils.qt_styles import theme_text_color
 from utils.qt_widgets import configure_qt_application
 
 
@@ -235,7 +236,7 @@ class CompressorTests(unittest.TestCase):
         self.addCleanup(window.close)
         second = self.folder / "second.pdf"
         second.write_bytes(self.source.read_bytes())
-        with patch("personal_pdf_tools.compress.app.remember_directory"):
+        with patch("personal_pdf_tools.common.batch_window.remember_directory"):
             window.add_path(self.source)
             window.add_path(second)
         with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=("", "")), \
@@ -277,17 +278,41 @@ class CompressorTests(unittest.TestCase):
         modifiers = QtCore.Qt.KeyboardModifier.NoModifier
         mouse = QtCore.Qt.MouseButton.LeftButton
         action = QtCore.Qt.DropAction.CopyAction
-        with patch("personal_pdf_tools.compress.app.remember_directory"):
+        insertions = []
+        window.ui.files.model().rowsInserted.connect(lambda _, first, last: insertions.append((first, last)))
+        with patch("personal_pdf_tools.common.batch_window.remember_directory"):
             for event in (QtGui.QDragEnterEvent(point, action, mime, mouse, modifiers),
                           QtGui.QDropEvent(QtCore.QPointF(point), action, mime, mouse, modifiers)):
                 application.sendEvent(window.ui.files.viewport(), event)
                 self.assertTrue(event.isAccepted())
+        self.assertEqual(insertions, [(0, 1)])
         self.assertTrue(window.ui.deduplicate.isChecked())
         self.assertTrue(window.ui.jpeg_for_lossless.isChecked())
         self.assertTrue(window.ui.compress_non_images.isChecked())
         self.assertEqual(len(window.rows), 2)
         tree = window.ui.files
+        header = tree.header()
+        self.assertTrue(all(header.sectionResizeMode(i) == QtWidgets.QHeaderView.ResizeMode.Interactive
+                            for i in range(header.count())))
+        original_width = header.sectionSize(Column.FILE)
+        edge = QtCore.QPoint(original_width - 1, header.height() // 2)
+        end = edge + QtCore.QPoint(18, 0)
+        QtTest.QTest.mousePress(header.viewport(), mouse, modifiers, edge)
+        QtTest.QTest.mouseMove(header.viewport(), end)
+        QtTest.QTest.mouseRelease(header.viewport(), mouse, modifiers, end)
+        self.assertGreater(header.sectionSize(Column.FILE), original_width)
+        header.resizeSection(Column.FILE, header.minimumSectionSize())
+        self.assertGreater(header.sectionSize(Column.FILE), max(header.sectionSize(i) for i in range(1, header.count())))
+        header.resizeSection(Column.ORIGINAL, original_width)
+        self.assertGreater(header.sectionSize(Column.FILE), original_width)
         ordered = [self.source, second]
+        other_widths = [header.sectionSize(i) for i in range(1, header.count())]
+        starting_size = window.size()
+        for width in (starting_size.width() + sum(other_widths), starting_size.width()):
+            window.resize(width, starting_size.height())
+            application.processEvents()
+            self.assertEqual([header.sectionSize(i) for i in range(1, header.count())], other_widths)
+            self.assertEqual(header.sectionSize(Column.FILE), max(header.width() - sum(other_widths), max(other_widths) + 1))
         checked = QtCore.Qt.CheckState.Checked
         unchecked = QtCore.Qt.CheckState.Unchecked
         self.assertEqual([window.rows[path].checkState(Column.FILE) for path in ordered], [unchecked, unchecked])
@@ -316,8 +341,8 @@ class CompressorTests(unittest.TestCase):
             self.assertEqual(window._selected(), [second])
             self.assertFalse(tree.selectedItems())
         window.ui.deselect_all.click()
-        self.assertFalse(window.ui.compress_selected.isEnabled())
-        self.assertTrue(window.ui.compress.isEnabled())
+        self.assertFalse(window.ui.export_selected.isEnabled())
+        self.assertTrue(window.ui.export_all.isEnabled())
         self.assertTrue(all(widget.isVisible() for widget in (window.ui.dpi, window.ui.quality,
                             window.ui.jpeg_for_lossless, window.ui.compress_non_images, window.ui.deduplicate)))
         toolbar_offset = window.ui.settingsToolbar.geometry().center().y() - window.ui.optionsToolbar.geometry().center().y()
@@ -332,7 +357,7 @@ class CompressorTests(unittest.TestCase):
             self.assertIsNone(window.current)
 
         click_checkbox(self.source)
-        self.assertTrue(window.ui.compress_selected.isEnabled())
+        self.assertTrue(window.ui.export_selected.isEnabled())
         window.ui.scan.click()
         wait_until_idle()
         self.assertEqual(row.text(Column.DPI), "512.0")
@@ -343,11 +368,11 @@ class CompressorTests(unittest.TestCase):
         window.runner.progress.connect(lambda _: stage_progress.append((window.ui.progress.value(),
                                                                        window.ui.progress.maximum())))
         with patch.object(QtWidgets.QFileDialog, "getExistingDirectory", return_value=str(self.folder)) as choose_folder, \
-                patch("personal_pdf_tools.compress.destinations.remember_directory"):
-            window.ui.compress.click()
+                patch("personal_pdf_tools.common.batch_destinations.remember_directory"):
+            window.ui.export_all.click()
         choose_folder.assert_called_once()
         self.assertFalse(window.ui.jpeg_for_lossless.isEnabled())
-        self.assertFalse(window.ui.compress_selected.isEnabled())
+        self.assertFalse(window.ui.export_selected.isEnabled())
         self.assertTrue(window.ui.progress.isEnabled())
         wait_until_idle()
         self.assertTrue(any(0 < value <= total for value, total in stage_progress))
@@ -355,6 +380,8 @@ class CompressorTests(unittest.TestCase):
         self.assertFalse(window.ui.progress.isEnabled())
         for source, row in window.rows.items():
             self.assertEqual(row.text(Column.STATUS), "Saved", row.toolTip(Column.STATUS))
+            self.assertEqual(row.foreground(Column.STATUS).color(), theme_text_color("green", window.ui.files))
+            self.assertFalse(window.ui.files.isColumnHidden(Column.OUTPUT))
             original_size = source.stat().st_size
             compressed_size = Path(row.toolTip(Column.OUTPUT)).stat().st_size
             self.assertEqual(row.text(Column.ORIGINAL), Console.format_size(original_size))
@@ -367,14 +394,15 @@ class CompressorTests(unittest.TestCase):
         for action in (ConflictAction.RENAME, ConflictAction.SKIP, ConflictAction.REPLACE):
             with self.subTest(action=action), \
                     patch.object(QtWidgets.QFileDialog, "getExistingDirectory", return_value=str(self.folder)), \
-                    patch("personal_pdf_tools.compress.destinations.remember_directory"), \
-                    patch("personal_pdf_tools.compress.app.ask_conflict", return_value=(action, True)) as ask:
-                window.ui.compress.click()
+                    patch("personal_pdf_tools.common.batch_destinations.remember_directory"), \
+                    patch("personal_pdf_tools.common.batch_window.ask_conflict", return_value=(action, True)) as ask:
+                window.ui.export_all.click()
                 wait_until_idle()
                 ask.assert_called_once()
                 for path, item in window.rows.items():
                     if action == ConflictAction.SKIP:
                         self.assertEqual(item.text(Column.STATUS), "Skipped")
+                        self.assertEqual(item.foreground(Column.STATUS).color(), theme_text_color("gray", window.ui.files))
                     else:
                         label = "_2" if action == ConflictAction.RENAME else ""
                         self.assertEqual(Path(item.toolTip(Column.OUTPUT)).name, f"{path.stem}_compressed{label}.pdf")
@@ -398,10 +426,10 @@ class CompressorTests(unittest.TestCase):
         window.ui.dpi.setValue(72)
         with patch.object(QtWidgets.QFileDialog, "getSaveFileName",
                           side_effect=[(str(custom), ""), (str(self.source), ""), (str(manual), "")]) as save, \
-                patch("personal_pdf_tools.compress.destinations.dialog_directory", return_value=str(self.folder.parent)), \
-                patch("personal_pdf_tools.compress.destinations.remember_directory"), \
-                patch("personal_pdf_tools.compress.app.remember_directory"), \
-                patch("personal_pdf_tools.compress.app.ask_conflict", return_value=(ConflictAction.RENAME, False)) as ask:
+                patch("personal_pdf_tools.common.batch_destinations.dialog_directory", return_value=str(self.folder.parent)), \
+                patch("personal_pdf_tools.common.batch_destinations.remember_directory"), \
+                patch("personal_pdf_tools.common.batch_window.remember_directory"), \
+                patch("personal_pdf_tools.common.batch_window.ask_conflict", return_value=(ConflictAction.RENAME, False)) as ask:
             QtCore.QTimer.singleShot(0, lambda: choose_action(0))
             window._context_menu(point)
             wait_until_idle()
@@ -417,7 +445,7 @@ class CompressorTests(unittest.TestCase):
         click_checkbox(self.source)
         with Pdf.open_document(manual) as (doc, _):
             self.assertEqual(doc[0].get_images()[0][2:4], (144, 144))
-        self.assertEqual(renamed_output(self.folder / "input_compressed.pdf").name, "input_compressed_3.pdf")
+        self.assertEqual(renamed_output(self.folder / "input_compressed.pdf", "compressed").name, "input_compressed_3.pdf")
 
         # Cancelling Rename preserves the prior result; the retry reads the original
         # pixels, allowing a higher-resolution output without re-adding the input.
@@ -427,14 +455,14 @@ class CompressorTests(unittest.TestCase):
         window.ui.dpi.setValue(96)
         with patch.object(QtWidgets.QFileDialog, "getSaveFileName",
                           side_effect=[(str(custom), ""), ("", ""), (str(retry), "")]), \
-                patch("personal_pdf_tools.compress.destinations.remember_directory"), \
-                patch("personal_pdf_tools.compress.app.ask_conflict", return_value=(ConflictAction.RENAME, False)):
-            window.ui.compress_selected.click()
+                patch("personal_pdf_tools.common.batch_destinations.remember_directory"), \
+                patch("personal_pdf_tools.common.batch_window.ask_conflict", return_value=(ConflictAction.RENAME, False)):
+            window.ui.export_selected.click()
             self.assertIsNone(window.current)
             self.assertEqual(first_row.text(Column.OUTPUT), first_size)
             self.assertEqual(first_row.text(Column.RATIO), first_ratio)
             self.assertEqual(Path(first_row.toolTip(Column.OUTPUT)), manual)
-            window.ui.compress_selected.click()
+            window.ui.export_selected.click()
             wait_until_idle()
         with Pdf.open_document(retry) as (doc, _):
             self.assertEqual(doc[0].get_images()[0][2:4], (192, 192))
@@ -448,7 +476,7 @@ class CompressorTests(unittest.TestCase):
         window._context_menu(point)
         self.assertEqual(seen_actions[0], "Compress selected")
         self.assertFalse(window.rows)
-        with patch("personal_pdf_tools.compress.app.remember_directory"):
+        with patch("personal_pdf_tools.common.batch_window.remember_directory"):
             window.add_path(self.source)
             window.add_path(second)
         window.ui.remove_all.click()
@@ -462,7 +490,7 @@ class CompressorTests(unittest.TestCase):
         self.addCleanup(window.close)
         other = self.folder / "checked.pdf"
         other.write_bytes(self.source.read_bytes())
-        with patch("personal_pdf_tools.compress.app.remember_directory"):
+        with patch("personal_pdf_tools.common.batch_window.remember_directory"):
             window.add_path(self.source)
             window.add_path(other)
         window.rows[other].setCheckState(Column.FILE, QtCore.Qt.CheckState.Checked)

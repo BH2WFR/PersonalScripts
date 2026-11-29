@@ -132,8 +132,3 @@ def apply_edits(document: pymupdf.Document, extras: list[Property], common: dict
         updated = packet.dom.toxml()
         Packet(updated)  # Reject XML-invalid input such as embedded control characters.
         document.set_xml_metadata(updated)
-
-
-def identity(stat: os.stat_result) -> str:
-    """Encode the input identity without passing unsigned OS integers through Qt."""
-    return f"{stat.st_dev}:{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}"

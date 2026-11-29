@@ -457,6 +457,12 @@ class Pdf:
         raise ValueError(f"Expected a dictionary for object {xref}/{key}.")
 
     @staticmethod
+    def is_protected(document: "pymupdf.Document") -> bool:
+        """Detect source encryption, including permission-only protection, after opening."""
+        # is_encrypted is cleared on authentication, but the trailer retains Encrypt.
+        return document.xref_get_key(-1, "Encrypt")[0] != "null"
+
+    @staticmethod
     def has_pdfa_identification(document: "pymupdf.Document") -> bool:
         """Check for PDF/A identification independently of encryption or permissions.
 

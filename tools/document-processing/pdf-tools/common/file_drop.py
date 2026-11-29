@@ -12,6 +12,7 @@ class FileDropFilter(QtCore.QObject):
         window: Owning top-level tool window; dialogs are deliberately excluded.
         open_path: Callback invoked for each accepted path in drop order.
         multiple: Accept batches when every URL is a supported local file.
+        open_batch: Accept a whole drop in order with one callback.
         enabled: Predicate that prevents file changes during a running PDF task.
         suffixes: Accepted filename suffixes; defaults to PDF and project JSON.
 
@@ -21,13 +22,14 @@ class FileDropFilter(QtCore.QObject):
 
     def __init__(self, window: QtWidgets.QWidget, open_path: Callable[[Path], None],
                  enabled: Callable[[], bool], *, suffixes: tuple[str, ...] = (".pdf", ".json"),
-                 multiple: bool = False) -> None:
+                 multiple: bool = False, open_batch: Callable[[list[Path]], None] | None = None) -> None:
         super().__init__(window)
         self.window = window
         self.open_path = open_path
         self.enabled = enabled
         self.suffixes = suffixes
-        self.multiple = multiple
+        self.multiple = multiple or open_batch is not None
+        self.open_batch = open_batch
         application = QtWidgets.QApplication.instance()
         if application is None:
             raise RuntimeError("File drops require a QApplication.")
@@ -49,6 +51,9 @@ class FileDropFilter(QtCore.QObject):
             return True
         event.acceptProposedAction()
         if event.type() == QtCore.QEvent.Type.Drop:
-            for path in paths:
-                self.open_path(path)
+            if self.open_batch is not None:
+                self.open_batch(paths)
+            else:
+                for path in paths:
+                    self.open_path(path)
         return True

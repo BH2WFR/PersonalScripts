@@ -1,4 +1,4 @@
-"""Destination selection and collision decisions for a compression batch."""
+"""Destination selection and collision decisions for batch PDF tools."""
 
 from enum import StrEnum
 from pathlib import Path
@@ -6,8 +6,8 @@ import re
 
 from PySide6 import QtWidgets
 from utils import Paths
-from ..common.file_actions import select_pdf_path
-from ..common.preferences import dialog_directory, remember_directory
+from .file_actions import select_pdf_path
+from .preferences import dialog_directory, remember_directory
 
 
 class ConflictAction(StrEnum):
@@ -16,10 +16,10 @@ class ConflictAction(StrEnum):
     SKIP = "Skip"
 
 
-def choose_destinations(parent: QtWidgets.QWidget, sources: list[Path]) -> dict[Path, Path]:
+def choose_destinations(parent: QtWidgets.QWidget, sources: list[Path], suffix: str) -> dict[Path, Path]:
     """Choose one filename or a common folder. Return an empty mapping on cancel."""
     first = sources[0]
-    names = {path: f"{path.stem}_compressed.pdf" for path in sources}
+    names = {path: f"{path.stem}_{suffix}.pdf" for path in sources}
     if len(sources) == 1:
         output = select_pdf_path(parent, first.parent / names[first])
         if output is None:
@@ -35,17 +35,17 @@ def choose_destinations(parent: QtWidgets.QWidget, sources: list[Path]) -> dict[
     return outputs
 
 
-def renamed_output(output: Path) -> Path:
-    """Find the first free name in the _compressed, _compressed_2, ... series."""
-    stem = re.sub(r"_compressed(?:_\d+)?$", "", output.stem, flags=re.IGNORECASE)
-    return Paths.available_path(output.with_name(f"{stem}_compressed{output.suffix}"), start=2)
+def renamed_output(output: Path, suffix: str) -> Path:
+    """Find the first free name using the tool's suffix, then _2, _3, etc."""
+    stem = re.sub(rf"_{re.escape(suffix)}(?:_\d+)?$", "", output.stem, flags=re.IGNORECASE)
+    return Paths.available_path(output.with_name(f"{stem}_{suffix}{output.suffix}"), start=2)
 
 
 def ask_conflict(parent: QtWidgets.QWidget, source: Path, output: Path, *,
                  can_replace: bool, multiple: bool) -> tuple[ConflictAction, bool]:
     """Return the action and whether it applies to later conflicts in this batch."""
     box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Question, "Output already exists",
-                                f"Compressing {source.name}\n\n{output}", parent=parent)
+                                f"Output for {source.name}\n\n{output}", parent=parent)
     role = QtWidgets.QMessageBox.ButtonRole
     rename = box.addButton("Rename", role.AcceptRole)
     replace = box.addButton("Replace", role.DestructiveRole)

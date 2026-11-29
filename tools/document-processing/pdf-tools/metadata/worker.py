@@ -5,24 +5,24 @@ from pathlib import Path
 from typing import cast
 
 from utils import *
-from ..common.protocol import Json
+from ..common.protocol import Json, source_identity
 from ..common.task_control import TaskControl
 from ..common.worker_io import serve
-from .engine import Property, apply_edits, common_values, identity, read_properties
+from .engine import Property, apply_edits, common_values, read_properties
 
 
 def run(request: dict[str, Json], progress: Callable[[dict[str, Json]], None]) -> dict[str, Json]:
     """Inspect a source or apply the draft to a fresh reader before staged publication."""
     path = Path(str(request["path"]))
     stat = path.stat()
-    fingerprint = identity(stat)
+    fingerprint = source_identity(stat)
     inspect = request["operation"] == "inspect"
     if not inspect and request.get("identity") != fingerprint:
         raise ValueError("The source file changed. Reopen it before exporting.")
     try:
         with Pdf.open_document(path, password=str(request.get("password", "")), interactive=False) as (document, _):
             if inspect:
-                protected = document.xref_get_key(-1, "Encrypt")[0] != "null"
+                protected = Pdf.is_protected(document)
                 if protected and not request.get("unlock"):
                     return {"kind": "unlock"}
                 xml = document.get_xml_metadata()

@@ -34,7 +34,7 @@ def run(request: dict[str, Json], progress: Callable[[dict[str, Json]], None]) -
             result = optimize(doc, control, target, quality, request["deduplicate"] is True,
                               jpeg_for_lossless=request.get("jpeg_for_lossless", True) is True)
             compress_non_images = request.get("compress_non_images", True) is True
-            skipped: dict[str, Json] = {"kind": "unchanged", "size": size}
+            skipped: dict[str, Json] = {"kind": "unchanged", "size": size, "reason": "No size reduction"}
             control.checkpoint()
             if compress_non_images:
                 compress_object_metadata(doc, control)
@@ -54,7 +54,7 @@ def run(request: dict[str, Json], progress: Callable[[dict[str, Json]], None]) -
                     if overwrite:
                         raise
                     return {"kind": "collision"}
-            return {"kind": "exported", "size": size, "compressed": smaller, "output": str(output),
+            return {"kind": "exported", "size": size, "output_size": smaller, "output": str(output),
                     "rewritten": result.rewritten, "merged": result.merged}
     except PdfPasswordRequired:
         return {"kind": "password"}

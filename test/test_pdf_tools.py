@@ -158,7 +158,7 @@ class PdfToolsTests(unittest.TestCase):
         self.make_source("secret")
         protected_bytes = self.source.read_bytes()
         with (
-            patch.object(sys, "argv", [str(decrypt.__file__), str(first)]),
+            patch.object(sys, "argv", [str(decrypt.__file__), "--cli", str(first)]),
             patch.object(Input, "resolve_input_path", return_value=str(self.source)) as input_path,
             patch.object(Input, "resolve_output_path", return_value=str(self.output)) as output,
             patch.object(Input, "input_password", return_value="secret") as password,
@@ -182,7 +182,7 @@ class PdfToolsTests(unittest.TestCase):
         original = self.source.read_bytes()
         messages = io.StringIO()
         with (
-            patch.object(sys, "argv", [str(decrypt.__file__), str(self.source)]),
+            patch.object(sys, "argv", [str(decrypt.__file__), "--cli", str(self.source)]),
             patch.object(Input, "resolve_output_path", return_value=str(self.output)) as output,
             patch.object(Input, "input_password") as password,
             patch.object(Menu, "select") as menu,
