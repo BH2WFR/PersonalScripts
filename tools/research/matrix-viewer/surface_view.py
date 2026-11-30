@@ -29,7 +29,8 @@ Optional endpoint-inclusive Z/color ticks survive scene rebuilds, default off.
 An independent expand-only Z range lock accumulates the geometry box across
 matrices, overlays and height changes. Turning it off restores manual/auto Z
 bounds; scalar color locking remains shared by 2D/3D and entirely separate.
-Alt+left, Alt+middle and right drag all roll the camera.
+Orbit and roll keep the picked world point at its original screen position.
+Dragging on the background uses the press position at the camera's focal depth.
 """
 
 import math
@@ -40,15 +41,17 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 import pyvista as pv
 from pyvistaqt import QtInteractor
-from vtkmodules.vtkRenderingCore import vtkActor, vtkCellPicker
+from vtkmodules.vtkRenderingCore import vtkActor, vtkCellPicker, vtkPropPicker
 from vtkmodules.vtkCommonMath import vtkMatrix4x4
 from vtkmodules.vtkCommonDataModel import vtkPlane
 from vtkmodules.vtkCommonCore import vtkDoubleArray, vtkStringArray
 
-from .data_model import DEFAULT_CLIP_COLOR, ColorArray, FilterMode, FloatArray, Frame, format_sample
+from .data_model import DEFAULT_CLIP_COLOR, ColorArray, FilterMode, FloatArray, Frame, SurfaceData, format_sample
 from .coordinates import AxisMap
 from .workspace import RenderLayer, profile_series
+from .cursor_readings import CursorSample, raster_sample
 from .render_style import DEFAULT_POINT_SIZE, SurfaceStyle
+from .surface_lighting import SurfaceLighting, apply_glossy_material
 from .plot_support import PAN_MARGIN_PIXELS, NavigationLimits, RangeLabel, minimum_axis_pixels
 from .ui_surface_view import Ui_SurfaceView
 
@@ -124,6 +127,8 @@ class Gesture(StrEnum):
     PAN = "pan"
     ORBIT = "orbit"
     ROLL = "roll"
+    LIGHT = "light"
+    MOVE_LIGHT = "move_light"
 
 
 class SurfaceCanvas(QtInteractor):
@@ -137,6 +142,8 @@ class SurfaceCanvas(QtInteractor):
     """
 
     coordinate_changed = QtCore.Signal(str)
+    cursor_samples = QtCore.Signal(str, str, object)
+    single_cursor_sample = QtCore.Signal(str, str, str, str)
     fit_requested = QtCore.Signal()
 
     def __init__(self, parent: QtWidgets.QWidget) -> None:
@@ -145,9 +152,13 @@ class SurfaceCanvas(QtInteractor):
         self.layers: list[tuple[vtkActor, RenderLayer]] = []
         self.axis_scale = (1.0, 1.0, 1.0)
         self.navigation = NavigationLimits()
-        self.pan_boxes: FloatArray = np.empty((0, 8, 3))
+        self.material = SurfaceLighting()
+        self._light_picker = vtkPropPicker()
+        self.fit_view_angle = self.camera.GetViewAngle()
         self._last = QtCore.QPointF()
+        self._press_position = QtCore.QPointF()
         self._action: Gesture | None = None
+        self._pivot: tuple[float, float, float] | None = None
         self._pending_hover: QtCore.QPointF | None = None
         self._hover_timer = QtCore.QTimer(self)
         self._hover_timer.setSingleShot(True)
@@ -167,10 +178,13 @@ class SurfaceCanvas(QtInteractor):
             event: Native Qt mouse press; handled without VTK default bindings.
         """
         self._last = event.position()
+        self._press_position = self._last
         self._hover_timer.stop()
         modifiers = event.modifiers()
         if event.button() == QtCore.Qt.MouseButton.LeftButton:
-            self._action = (Gesture.ROLL if modifiers & QtCore.Qt.KeyboardModifier.AltModifier else
+            self._action = (Gesture.MOVE_LIGHT if modifiers == QtCore.Qt.KeyboardModifier.NoModifier and self._over_light(self._last) else
+                            Gesture.LIGHT if self.material.enabled and modifiers == QtCore.Qt.KeyboardModifier.ShiftModifier else
+                            Gesture.ROLL if modifiers & QtCore.Qt.KeyboardModifier.AltModifier else
                             Gesture.ORBIT if modifiers & QtCore.Qt.KeyboardModifier.ControlModifier
                             else Gesture.PAN)
         elif event.button() == QtCore.Qt.MouseButton.RightButton:
@@ -184,6 +198,8 @@ class SurfaceCanvas(QtInteractor):
                 self._action = Gesture.ORBIT
         else:
             self._action = None
+        if self._action in (Gesture.ORBIT, Gesture.ROLL):
+            self._pivot = self._rotation_pivot(self._last)
         event.accept()
 
     def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:
@@ -193,6 +209,7 @@ class SurfaceCanvas(QtInteractor):
             event: Native Qt release event.
         """
         self._action = None
+        self._pivot = None
         self._pending_hover = event.position()
         self._hover_timer.start()
         event.accept()
@@ -205,27 +222,65 @@ class SurfaceCanvas(QtInteractor):
         """
         position = event.position()
         delta = position - self._last
+        if self._action in (Gesture.LIGHT, Gesture.MOVE_LIGHT):
+            bounds = self._navigation_box()
+            if self.material.enabled and bounds is not None:
+                if self._action == Gesture.MOVE_LIGHT:
+                    shift = self._screen_shift(self._last, position, self.material.light.position)
+                    self.material.translate(shift, bounds)
+                else:
+                    self.material.orbit(delta.x(), delta.y(), self._camera_basis())
+                    self.material.position(bounds)
+                self.render_light()
+            self._last = position
+            event.accept()
+            return
         if self._action == Gesture.PAN:
             self._pan(self._last, position)
-        elif self._action == Gesture.ORBIT:
-            self.camera.Azimuth(-delta.x() * ROTATION_DEGREES_PER_PIXEL)
-            self.camera.Elevation(delta.y() * ROTATION_DEGREES_PER_PIXEL)
-            self.camera.OrthogonalizeViewUp()
-        elif self._action == Gesture.ROLL:
-            center = QtCore.QPointF(self.width() / 2, self.height() / 2)
-            old, new = self._last - center, position - center
-            angle = math.degrees(math.atan2(new.y(), new.x()) - math.atan2(old.y(), old.x()))
-            self.camera.Roll(-angle)
-            self.camera.OrthogonalizeViewUp()
+        elif self._pivot is not None and self._action in (Gesture.ORBIT, Gesture.ROLL):
+            camera = self.camera
+            anchor = camera.GetViewTransformObject().TransformPoint(self._pivot)
+            if self._action == Gesture.ORBIT:
+                camera.Azimuth(-delta.x() * ROTATION_DEGREES_PER_PIXEL)
+                camera.Elevation(delta.y() * ROTATION_DEGREES_PER_PIXEL)
+            else:
+                camera.Roll(-self._roll_angle(position))
+            camera.OrthogonalizeViewUp()
+            # Preserve both screen position and depth, including in perspective.
+            moved = camera.GetViewTransformObject().TransformPoint(self._pivot)
+            shift = np.subtract(moved, anchor) @ self._camera_basis()
+            eye, focus = np.asarray(camera.GetPosition()), np.asarray(camera.GetFocalPoint())
+            camera.SetPosition(*(eye + shift))
+            camera.SetFocalPoint(*(focus + shift))
         else:
             self._pending_hover = position
             if not self._hover_timer.isActive():
                 self._hover_timer.start()
         if self._action is not None:
-            self.reset_camera_clipping_range()
+            self.refresh_clipping()
             self.render()
         self._last = position
         event.accept()
+
+    def _roll_angle(self, position: QtCore.QPointF) -> float:
+        """Follow arcs around the press point; radial horizontal drags also turn the view."""
+        old, new = self._last - self._press_position, position - self._press_position
+        r0, r1 = math.hypot(old.x(), old.y()), math.hypot(new.x(), new.y())
+        # An arc through the pivot has no defined angle. Use linear motion
+        # there to avoid a half-turn when the cursor crosses the press point.
+        threshold = QtWidgets.QApplication.startDragDistance()
+        dot = old.x() * new.x() + old.y() * new.y()
+        cross = old.x() * new.y() - old.y() * new.x()
+        crosses_center = dot < 0 and abs(cross) <= threshold * math.hypot(new.x() - old.x(), new.y() - old.y())
+        if min(r0, r1) <= threshold or crosses_center:
+            return (new.x() - old.x()) * ROTATION_DEGREES_PER_PIXEL
+        radial_x = (r1 - r0) * new.x() / r1
+        return math.degrees(math.atan2(cross, dot)) + radial_x * ROTATION_DEGREES_PER_PIXEL
+
+    def _camera_basis(self) -> FloatArray:
+        """Return the camera's world-to-eye rotation without its translation."""
+        matrix = self.camera.GetViewTransformMatrix()
+        return np.array([[matrix.GetElement(i, j) for j in range(3)] for i in range(3)])
 
     def wheelEvent(self, event: QtGui.QWheelEvent) -> None:
         """Zoom using wheel steps, supporting perspective and parallel cameras.
@@ -236,20 +291,79 @@ class SurfaceCanvas(QtInteractor):
         steps = event.angleDelta().y() / 120
         if not steps:
             steps = event.pixelDelta().y() / 120
+        bounds = self._navigation_box()
+        if self.material.enabled and bounds is not None and (
+                self._action == Gesture.MOVE_LIGHT or event.modifiers() == QtCore.Qt.KeyboardModifier.ShiftModifier
+                or self._over_light(event.position())):
+            self.material.move_in_depth(steps, self._camera_basis()[2], bounds)
+            self.render_light()
+            event.accept()
+            return
         factor = ZOOM_FACTOR ** max(-100, min(100, steps))
-        parallel = self.camera.GetParallelProjection()
-        bounds = self._navigation_box() if self.navigation.zoom_out and factor < 1 else None
-        if bounds is not None:
-            limit = self._zoom_out_limit(bounds)
-            current = self.camera.GetParallelScale() if parallel else self.camera.GetDistance()
-            factor = max(factor, current / limit)
-        if parallel:
-            self.camera.SetParallelScale(self.camera.GetParallelScale() / factor)
+        if self.camera.GetParallelProjection():
+            scale = self.camera.GetParallelScale()
+            if bounds is not None and self.navigation.zoom_out and factor < 1:
+                factor = max(factor, scale / self._zoom_out_limit(bounds))
+            self.camera.SetParallelScale(scale / factor)
         else:
-            self.camera.Dolly(factor)
-        self.reset_camera_clipping_range()
+            self._perspective_zoom(factor, bounds)
+        self.refresh_clipping()
         self.render()
         event.accept()
+
+    def _perspective_zoom(self, factor: float, bounds: FloatArray | None) -> None:
+        """Use the lens for close inspection and camera travel for distant views.
+
+        Dolly alone converges on the focal plane, so points at other depths stop
+        growing and a focal-plane pan becomes imperceptible. Split a wheel step
+        at the fitted viewing distance, reversing the lens change first on zoom out.
+        """
+        camera = self.camera
+        distance = camera.GetDistance()
+        tangent = math.tan(math.radians(camera.GetViewAngle()) / 2)
+        if factor > 1:
+            fit = self._fit_distance(bounds) if bounds is not None else distance
+            travel = min(factor, max(1.0, distance / fit))
+            lens = factor / travel
+        else:
+            normal = math.tan(math.radians(self.fit_view_angle) / 2)
+            lens = max(factor, min(1.0, tangent / normal))
+            travel = factor / lens
+        if lens != 1:
+            camera.SetViewAngle(math.degrees(2 * math.atan(tangent / lens)))
+        if bounds is not None and self.navigation.zoom_out and travel < 1:
+            travel = max(travel, distance / self._zoom_out_limit(bounds))
+        if travel != 1:
+            camera.Dolly(travel)
+
+    def _fit_distance(self, bounds: FloatArray) -> float:
+        """Perspective distance fitting the bounds at the normal lens angle."""
+        radius = math.hypot(*(bounds[:, 1] - bounds[:, 0])) / 2 or 1.0
+        aspect = max(self.renderer.GetTiledAspectRatio(), 1e-9)
+        tangent = math.tan(math.radians(self.fit_view_angle) / 2)
+        dimension = 1 / aspect if self.camera.GetUseHorizontalViewAngle() else aspect
+        return radius / math.sin(math.atan(tangent * min(1.0, dimension)))
+
+    def set_parallel_projection(self, parallel: bool) -> None:
+        """Switch projection while preserving the visible size at the focal plane."""
+        camera = self.camera
+        if bool(camera.GetParallelProjection()) == parallel:
+            return
+        aspect = self.renderer.GetTiledAspectRatio() if camera.GetUseHorizontalViewAngle() else 1.0
+        distance = camera.GetDistance()
+        if parallel:
+            tangent = math.tan(math.radians(camera.GetViewAngle()) / 2)
+            camera.SetParallelScale(distance * tangent / aspect)
+        else:
+            tangent = camera.GetParallelScale() * aspect / distance
+            normal = math.tan(math.radians(self.fit_view_angle) / 2)
+            if tangent > normal:
+                camera.Dolly(normal / tangent)
+                tangent = normal
+            camera.SetViewAngle(math.degrees(2 * math.atan(tangent)))
+        camera.SetParallelProjection(parallel)
+        self.refresh_clipping()
+        self.render()
 
     def _zoom_out_limit(self, bounds: FloatArray) -> float:
         """Largest camera distance (parallel scale in orthographic mode) allowed by all visible axes.
@@ -268,8 +382,7 @@ class SurfaceCanvas(QtInteractor):
         else:
             tangent = math.tan(math.radians(self.camera.GetViewAngle()) / 2)
             horizontal = self.camera.GetUseHorizontalViewAngle()
-            angle = math.atan(tangent * min(1.0, 1 / aspect if horizontal else aspect))
-            fit = radius / math.sin(angle)
+            fit = self._fit_distance(bounds)
             pixel_factor = (max(1, self.width()) if horizontal else height) / (2 * tangent)
 
         rotation = self.camera.GetViewTransformMatrix()
@@ -323,18 +436,57 @@ class SurfaceCanvas(QtInteractor):
         return (position.x() * width / max(self.width(), 1),
                 (self.height() - position.y() - 1) * height / max(self.height(), 1))
 
-    def _navigation_box(self) -> FloatArray | None:
-        """Return the scaled visible axes box, including any explicit Z range."""
+    def _over_light(self, position: QtCore.QPointF) -> bool:
+        """Hit-test the visible sphere without intercepting gestures on the model."""
+        if not self.material.enabled:
+            return False
+        x, y = self._display_point(position)
+        return bool(self._light_picker.PickProp(x, y, self.renderer)
+                    and self._light_picker.GetViewProp() == self.material.marker)
+
+    def refresh_clipping(self) -> None:
+        """Include the light handle in clipping, but exclude it from data bounds and fitting."""
+        marker = self.material.marker
+        marker.SetUseBounds(self.material.enabled)
+        try:
+            self.reset_camera_clipping_range()
+        finally:
+            marker.UseBoundsOff()
+
+    def render_light(self) -> None:
+        self.refresh_clipping()
+        self.render()
+
+    def _rotation_pivot(self, position: QtCore.QPointF) -> tuple[float, float, float]:
+        """Pick visible geometry once, or unproject the cursor onto the focal plane."""
+        x, y = self._display_point(position)
+        if self.picker.Pick(x, y, 0, self.renderer):
+            return self.picker.GetPickPosition()
+        self.renderer.SetWorldPoint(*self.camera.GetFocalPoint(), 1)
+        self.renderer.WorldToDisplay()
+        self.renderer.SetDisplayPoint(x, y, self.renderer.GetDisplayPoint()[2])
+        self.renderer.DisplayToWorld()
+        wx, wy, wz, w = self.renderer.GetWorldPoint()
+        return wx / w, wy / w, wz / w
+
+    def _navigation_box(self, *, include_light: bool = False) -> FloatArray | None:
+        """Return the scaled axes box, optionally extended to the glossy light for panning."""
         axes = self.renderer.cube_axes_actor
         if axes is None:
             return None
         box = np.asarray(axes.bounds, dtype=np.float64).reshape(3, 2)
-        return box if np.isfinite(box).all() and (box[:, 1] >= box[:, 0]).all() else None
+        if not np.isfinite(box).all() or (box[:, 1] < box[:, 0]).any():
+            return None
+        if include_light and self.material.enabled:
+            light = np.asarray(self.material.marker.GetBounds(), dtype=np.float64).reshape(3, 2)
+            return np.column_stack((np.minimum(box[:, 0], light[:, 0]), np.maximum(box[:, 1], light[:, 1])))
+        return box
 
-    def _pan(self, old: QtCore.QPointF, new: QtCore.QPointF) -> None:
+    def _screen_shift(self, old: QtCore.QPointF, new: QtCore.QPointF,
+                      anchor: tuple[float, float, float]) -> FloatArray:
+        """Unproject a screen displacement at the anchor's depth in either projection."""
         renderer = self.renderer
-        focal = np.asarray(self.camera.GetFocalPoint())
-        renderer.SetWorldPoint(*focal, 1)
+        renderer.SetWorldPoint(*anchor, 1)
         renderer.WorldToDisplay()
         depth = renderer.GetDisplayPoint()[2]
         coordinates: list[FloatArray] = []
@@ -344,18 +496,22 @@ class SurfaceCanvas(QtInteractor):
             renderer.DisplayToWorld()
             world = renderer.GetWorldPoint()
             coordinates.append(np.asarray(world[:3]) / world[3])
-        shift = coordinates[0] - coordinates[1]
-        if self.navigation.pan and self.pan_boxes.size:
-            shift = self._limit_pan(shift)
-        self.camera.SetFocalPoint(*(focal + shift))
+        return coordinates[1] - coordinates[0]
+
+    def _pan(self, old: QtCore.QPointF, new: QtCore.QPointF) -> None:
+        focal = self.camera.GetFocalPoint()
+        shift = -self._screen_shift(old, new, focal)
+        bounds = self._navigation_box(include_light=True) if self.navigation.pan else None
+        if bounds is not None:
+            shift = self._limit_pan(shift, bounds)
+        self.camera.SetFocalPoint(*(np.asarray(focal) + shift))
         self.camera.SetPosition(*(np.asarray(self.camera.GetPosition()) + shift))
 
-    def _limit_pan(self, shift: FloatArray) -> FloatArray:
-        """Clamp camera-plane motion at projected mesh edges, using each corner's depth."""
-        rotation = self.camera.GetViewTransformMatrix()
-        basis = np.array([[rotation.GetElement(i, j) for j in range(3)] for i in range(3)])
-        boxes = (self.pan_boxes - self.camera.GetPosition()) @ basis.T
-        points = boxes.reshape(-1, 3)
+    def _limit_pan(self, shift: FloatArray, bounds: FloatArray) -> FloatArray:
+        """Keep the supplied navigation box reachable in the current projection."""
+        basis = self._camera_basis()
+        corners = (np.asarray(list(product(*bounds))) - self.camera.GetPosition()) @ basis.T
+        points = corners
         pixels = np.array([self.width(), self.height()], dtype=float)
         if self.camera.GetParallelProjection():
             units = np.full((len(points), 1), 2 * self.camera.GetParallelScale() / pixels[1])
@@ -367,8 +523,8 @@ class SurfaceCanvas(QtInteractor):
                 clipped = [points[front]]
                 for bit in (1, 2, 4):
                     starts = [i for i in range(8) if not i & bit]
-                    a = boxes[:, starts].reshape(-1, 3)
-                    b = boxes[:, [i | bit for i in starts]].reshape(-1, 3)
+                    a = corners[starts]
+                    b = corners[[i | bit for i in starts]]
                     crosses = (a[:, 2] <= -near) != (b[:, 2] <= -near)
                     a, b = a[crosses], b[crosses]
                     t = (-near - a[:, 2:3]) / (b[:, 2:3] - a[:, 2:3])
@@ -382,11 +538,12 @@ class SurfaceCanvas(QtInteractor):
         xy = points[:, :2]
         half = pixels / 2
         margin = np.minimum(PAN_MARGIN_PIXELS, np.minimum(half, np.ptp(xy / units, axis=0) / 2))
-        # Solve the camera shifts aligning either silhouette edge to the viewport.
-        lower = np.minimum((xy + (half - margin) * units).min(axis=0),
-                           (xy - (half + margin) * units).max(axis=0))
-        upper = np.maximum((xy + (half + margin) * units).min(axis=0),
-                           (xy - (half - margin) * units).max(axis=0))
+        # Small boxes can travel to the viewport edge. At high zoom allow
+        # every corner to reach the center: translating by its eye-space XY
+        # centers that corner regardless of its perspective depth.
+        edge = (half + margin) * units
+        lower = np.minimum((xy - edge).max(axis=0), xy.min(axis=0))
+        upper = np.maximum((xy + edge).min(axis=0), xy.max(axis=0))
         return np.clip(basis[:2] @ shift, lower, upper) @ basis[:2]
 
     def _pick_pending(self) -> None:
@@ -397,47 +554,63 @@ class SurfaceCanvas(QtInteractor):
         hit = self.picker.Pick(x, y, 0, self.renderer)
         if not hit:
             self.coordinate_changed.emit("No visible surface under cursor")
+            self.cursor_samples.emit("Source", "Value", ())
             return
         layer = next((layer for actor, layer in self.layers if actor == self.picker.GetActor()), None)
-        prefix = ""
         if layer is not None:
             frame = layer.frame
-            world = self.display_position(self.picker.GetPickPosition())
-            prefix = f"{layer.label} | Display ({world[0]:.6g}, {world[1]:.6g}, {world[2]:.6g}) | "
+            if frame.point_coordinates is None:
+                world = self.display_position(self.picker.GetPickPosition())
+                self.coordinate_changed.emit(f"Display X={world[0]:.6g}  Y={world[1]:.6g}")
+                layers = {item.uid: item for _, item in self.layers}
+                self.cursor_samples.emit("Col, row", "Value", tuple(
+                    sample for item in layers.values()
+                    if (sample := raster_sample(item, world[0], world[1])) is not None))
+                return
         if frame.point_coordinates is not None:
+            if frame.surface is not None and frame.surface.lines is not None:
+                x, y, z = self.picker.GetMapperPosition()
+                self.coordinate_changed.emit(f"Mesh cell {self.picker.GetCellId()}")
+                if layer is None:
+                    self.single_cursor_sample.emit("X, Y", "Z", f"{x:.8g}, {y:.8g}", f"{z:.8g}")
+                else:
+                    self.cursor_samples.emit("X, Y", "Z", (CursorSample(layer.uid, f"{x:.8g}, {y:.8g}", f"{z:.8g}"),))
+                return
             dataset = self.picker.GetDataSet()
             point_id = self.picker.GetPointId()
             indices = dataset.GetPointData().GetArray(SOURCE_INDEX_FIELD) if dataset is not None else None
             if indices is None or not 0 <= point_id < indices.GetNumberOfTuples():
                 self.coordinate_changed.emit("No point under cursor")
+                self.cursor_samples.emit("X, Y", "Z", ())
                 return
-            index = int(indices.GetTuple1(point_id))
+            source_index = int(indices.GetTuple1(point_id))
+            index = (source_index - frame.x_start if frame.point_source_indices is None
+                     else int(frame.point_source_indices.searchsorted(source_index)))
             values = frame.point_coordinates
             suffix = f" [Z clamped to {format_sample(frame.display_scalar, index)}]" if frame.clip_kind[index] else ""
-            self.coordinate_changed.emit(
-                f"{prefix}Point {index + frame.x_start}: x={format_sample(values, index, 0)}   "
-                f"y={format_sample(values, index, 1)}   z={format_sample(values, index, 2)}{suffix}"
-            )
+            source_x, source_y, source_z = (format_sample(values, index, axis) for axis in range(3))
+            self.coordinate_changed.emit(f"Point {source_index}")
+            if layer is None:
+                self.single_cursor_sample.emit("X, Y", "Z", f"{source_x}, {source_y}", source_z + suffix)
+            else:
+                self.cursor_samples.emit("X, Y", "Z", (CursorSample(layer.uid, f"{source_x}, {source_y}", source_z + suffix),))
             return
         # Clipping inserts vertices, so recover the nearest original pixel from
         # world X/Y rather than interpreting an actor-local point ID as a source ID.
         world = self.display_position(self.picker.GetPickPosition())
-        world_x = layer.x.inverse(world[0]) if layer is not None else world[0]
-        world_y = layer.y.inverse(world[1]) if layer is not None else world[1]
-        column = int(math.floor(frame.x_mapping.inverse(world_x) + 0.5))
-        row = int(math.floor(frame.y_mapping.inverse(world_y) + 0.5))
+        column = int(math.floor(frame.x_mapping.inverse(world[0]) + 0.5))
+        row = int(math.floor(frame.y_mapping.inverse(world[1]) + 0.5))
         local_y, local_x = row - frame.y_start, column - frame.x_start
         if not (0 <= local_y < frame.scalar.shape[0] and 0 <= local_x < frame.scalar.shape[1]):
             self.coordinate_changed.emit("Outside source region")
+            self.cursor_samples.emit("Col, row", "Value", ())
             return
         value = format_sample(frame.scalar, local_y, local_x)
         suffix = ""
         if frame.clip_kind[local_y, local_x]:
             suffix = f" [clamped to {format_sample(frame.display_scalar, local_y, local_x)}]"
-        self.coordinate_changed.emit(
-            f"{prefix}x={frame.x_mapping.forward(column):.6g}   y={frame.y_mapping.forward(row):.6g}   "
-            f"z={value}  [column={column}, row={row}]{suffix}"
-        )
+        self.coordinate_changed.emit(f"Display X={world[0]:.6g}  Y={world[1]:.6g}")
+        self.single_cursor_sample.emit("Col, row", "Value", f"{column}, {row}", value + suffix)
 
     def display_position(self, world: tuple[float, float, float]) -> tuple[float, float, float]:
         """Undo scene stretching on a picked world point, retaining alignment.
@@ -462,6 +635,8 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         super().__init__(parent)
         self.setupUi(self)
         self.dark = True
+        self._mesh_lines_by_glossy = {False: True, True: False}
+        self.glossy_requested = False
         self.z_scale = 1.0
         self.equal_xy_locked = True
         self.z_view_range: tuple[float, float] | None = None
@@ -504,6 +679,70 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         footer.addSpacing(8)
         footer.addWidget(self.z_range_label)
 
+    def set_glossy(self, enabled: bool) -> None:
+        """Select coloring for the scene; the caller refreshes the active 3D tab."""
+        self.glossy_requested = enabled
+        self._layer_signature = ()
+
+    @property
+    def show_mesh_lines(self) -> bool:
+        """Line visibility for the current 3D coloring mode."""
+        return self._mesh_lines_by_glossy[self.glossy_requested]
+
+    def set_mesh_lines(self, visible: bool) -> None:
+        self._mesh_lines_by_glossy[self.glossy_requested] = visible
+        self._layer_signature = ()
+
+    def set_material_color(self, color: str) -> None:
+        """Recolor the current single surface without rebuilding its normals."""
+        material = self.canvas.material
+        material.color = color
+        if self._layers or not material.enabled:
+            return
+        rgb = pv.Color(color).float_rgb
+        for actor in (self._surface_actor, *self._clip_actors):
+            if actor is not None and not (self.highlight_clipped and actor in self._clip_actors):
+                prop = actor.GetProperty()
+                prop.SetAmbientColor(*rgb)
+                prop.SetDiffuseColor(*rgb)
+        self.canvas.render()
+
+    def reset_light(self) -> None:
+        self.canvas.material.reset()
+        self.canvas.material.position(self.canvas._navigation_box())
+        self.canvas.render_light()
+
+    def choose_light_position(self) -> None:
+        """Enter world coordinates after height scaling and overlay alignment."""
+        bounds = self.canvas._navigation_box()
+        if bounds is None or not self.canvas.material.enabled:
+            return
+        material = self.canvas.material
+        text = ", ".join(f"{v:.12g}" for v in material.light.position)
+        while True:
+            text, accepted = QtWidgets.QInputDialog.getText(self, "Light position",
+                "X, Y, Z in displayed scene coordinates (after scaling and alignment):", text=text)
+            if not accepted:
+                return
+            try:
+                fields = text.replace(",", " ").split()
+                if len(fields) != 3:
+                    raise ValueError("Enter three numbers separated by commas or spaces.")
+                material.set_position((float(fields[0]), float(fields[1]), float(fields[2])), bounds)
+            except ValueError as exc:
+                QtWidgets.QMessageBox.warning(self, "Invalid light position", str(exc))
+                continue
+            self.canvas.render_light()
+            return
+
+    def _clear_scene(self, glossy_eligible: bool) -> None:
+        material = self.canvas.material
+        self.canvas.clear()
+        material.enabled = self.glossy_requested and glossy_eligible
+        if material.enabled:
+            self.canvas.renderer.add_light(material.light)
+            self.canvas.renderer.AddActor(material.marker)
+
     def set_frame(self, frame: Frame, cmap: str, levels: tuple[float, float],
                   z_scale: float, reset: bool, point_size: float = DEFAULT_POINT_SIZE, *,
                   highlight_clipped: bool = True, style: SurfaceStyle = SurfaceStyle.SURFACE) -> None:
@@ -529,10 +768,10 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._layer_signature = ()
         self._layer_profiles.clear()
         self.canvas.layers.clear()
-        self.canvas.clear()
-        self.canvas.pan_boxes = np.empty((0, 8, 3))
+        self._clear_scene(surface.glossy_eligible and len(surface.points) > 0)
         self.z_range_label.set_limits(None)
-        self._color_limits = None if frame.composite else levels
+        material = self.canvas.material
+        self._color_limits = None if frame.composite or material.enabled else levels
         self.color_range_label.set_limits(self._color_limits)
         self._surface_actor = None
         self._profile_actor = None
@@ -544,30 +783,37 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self.highlight_clipped = highlight_clipped
         self.readout.setText("Move over the surface to inspect a source sample")
         if len(surface.points):
-            points = style == SurfaceStyle.POINTS or not surface.faces.size
-            mesh = pv.PolyData(surface.points) if points else pv.PolyData(surface.points, surface.faces)
+            mesh, points, edges = self._render_mesh(surface, style)
             mesh.point_data["Value"] = surface.points[:, 2]
             if frame.point_coordinates is not None:
-                mesh.point_data[SOURCE_INDEX_FIELD] = surface.rows - frame.x_start
+                mesh.point_data[SOURCE_INDEX_FIELD] = surface.rows
             if surface.colors is not None:
-                mesh.point_data[SOURCE_COLOR_FIELD] = surface.colors
+                colors = surface.colors
+                # A fourth component makes VTK check opacity during camera interaction.
+                if colors.shape[1] == 4 and np.all(colors[:, 3] == 255):
+                    colors = np.ascontiguousarray(colors[:, :3])
+                mesh.point_data[SOURCE_COLOR_FIELD] = colors
             remaining, caps = self._partition_surface(mesh, frame)
             if remaining.n_points:
                 actor = self.canvas.add_mesh(
                     remaining, scalars=SOURCE_COLOR_FIELD if surface.colors is not None else "Value",
                     rgb=surface.colors is not None, cmap=cmap, clim=levels,
                     style="points" if points else "surface", point_size=point_size,
-                    lighting=False, show_scalar_bar=surface.colors is None, reset_camera=False, render=False,
+                    lighting=surface.lines is not None and not points,
+                    show_edges=edges,
+                    show_scalar_bar=self._color_limits is not None, reset_camera=False, render=False,
                     scalar_bar_args={"title": "Luminance" if frame.composite else "Value",
                                      "color": "#dce5f2" if self.dark else "#263247",
                                      "vertical": True, "position_x": 0.88, "position_y": 0.18,
                                      "width": 0.07, "height": 0.65, "title_font_size": 12,
                                      "label_font_size": 10, "n_labels": 5, "fmt": "%.3g"},
                 )
+                if material.enabled:
+                    apply_glossy_material(actor, remaining, material.color)
                 actor.SetScale(1, 1, z_scale)
                 self._surface_actor = actor
                 self.canvas.picker.AddPickList(actor)
-                if surface.colors is None:
+                if self._color_limits is not None:
                     self.canvas.scalar_bar.SetVerticalTitleSeparation(12)
             for cap in caps:
                 colored = SOURCE_COLOR_FIELD in cap.point_data
@@ -578,8 +824,11 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
                 actor = self.canvas.add_mesh(cap, color=self.clip_color if highlight_clipped and not colored else None,
                                              scalars=SOURCE_COLOR_FIELD if colored else None if highlight_clipped else "Value",
                                              rgb=colored, cmap=cmap, clim=levels, lighting=False,
+                                             show_edges=edges,
                                              style="points" if points else "surface", point_size=point_size, show_scalar_bar=False,
                                              reset_camera=False, render=False)
+                if material.enabled and not highlight_clipped:
+                    apply_glossy_material(actor, cap, material.color)
                 actor.SetScale(1, 1, z_scale)
                 self._clip_actors.append(actor)
                 self.canvas.picker.AddPickList(actor)
@@ -601,7 +850,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._update_resolution()
         if not len(surface.points):
             self.readout.setText("No finite samples within the filter interval")
-        self.canvas.reset_camera_clipping_range()
+        self.canvas.refresh_clipping()
         self.canvas.render()
 
     def set_layers(self, layers: tuple[RenderLayer, ...], reset: bool = False, *, reference_uid: int | None = None) -> None:
@@ -625,8 +874,8 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         # Preserve an existing data view, but fit the first nonempty overlay.
         reset = reset or (self._surface_actor is None and not self.canvas.layers)
         camera = self.canvas.camera_position
-        self.canvas.clear()
-        self.canvas.pan_boxes = np.empty((0, 8, 3))
+        self._clear_scene(any(layer.frame.surface is not None and layer.frame.surface.glossy_eligible
+                              and len(layer.frame.surface.points) > 0 for layer in layers))
         self.z_range_label.set_limits(None)
         self._color_limits = None
         self.color_range_label.set_limits(None)
@@ -643,19 +892,21 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             frame, surface = layer.frame, layer.frame.surface
             if surface is None or not len(surface.points):
                 continue
-            points = layer.surface_style == SurfaceStyle.POINTS or not surface.faces.size
-            mesh = pv.PolyData(surface.points) if points else pv.PolyData(surface.points, surface.faces)
+            mesh, points, edges = self._render_mesh(surface, layer.surface_style)
             mesh.point_data["Value"] = surface.points[:, 2]
             if frame.point_coordinates is not None:
-                mesh.point_data[SOURCE_INDEX_FIELD] = surface.rows - frame.x_start
+                mesh.point_data[SOURCE_INDEX_FIELD] = surface.rows
             remaining, caps = self._partition_surface(mesh, frame)
             cap_color = layer.clip_color if layer.markers.highlight_clipped else layer.color
             for part, color in ((remaining, layer.color), *((cap, cap_color) for cap in caps)):
                 if not part.n_points:
                     continue
-                actor = self.canvas.add_mesh(part, color=color, scalars=None, lighting=False,
+                actor = self.canvas.add_mesh(part, color=color, scalars=None,
+                    lighting=surface.lines is not None and not points, show_edges=edges,
                     opacity=layer.opacity, show_scalar_bar=False, reset_camera=False, render=False,
                     style="points" if points else "surface", point_size=layer.point_size)
+                if self.canvas.material.enabled and surface.glossy_eligible and (part is remaining or not layer.markers.highlight_clipped):
+                    apply_glossy_material(actor, part, color)
                 actor.SetScale(layer.x.scale, layer.y.scale, layer.z_mapping.scale)
                 actor.SetPosition(layer.x.offset, layer.y.offset, layer.z_mapping.offset)
                 self.canvas.layers.append((actor, layer))
@@ -673,9 +924,9 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             else:
                 self.canvas.camera_position = camera
         self.readout.setText("Move over a surface to inspect its matrix and original value")
-        self.resolution.setText(" | ".join(f"{layer.label}: {len(layer.frame.surface.points):,} points"
-                                          for layer in layers if layer.frame.surface is not None))
-        self.canvas.reset_camera_clipping_range()
+        point_count = sum(len(layer.frame.surface.points) for layer in layers if layer.frame.surface is not None)
+        self.resolution.setText(f"{len(layers)} layers · {point_count:,} sampled points" if layers else "")
+        self.canvas.refresh_clipping()
         self.canvas.render()
 
     def set_layer_profiles(self, row: bool, position: float | None) -> None:
@@ -728,6 +979,28 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._update_axes()
         self.canvas.render()
 
+    def _render_mesh(self, surface: SurfaceData, style: SurfaceStyle) -> tuple[pv.PolyData, bool, bool]:
+        """Build display geometry and select point rendering and polygon outlines."""
+        if style == SurfaceStyle.POINTS:
+            return pv.PolyData(surface.points), True, False
+        if surface.lines is not None:
+            if self.show_mesh_lines:
+                mesh = pv.PolyData(surface.points, faces=surface.faces, lines=surface.lines, verts=surface.verts)
+                return mesh, False, bool(surface.faces.size)
+            if not surface.faces.size:
+                return pv.PolyData(surface.points), True, False
+            mesh = pv.PolyData(surface.points, faces=surface.faces, verts=surface.verts)
+            if surface.lines.size:
+                # Preserve points belonging only to hidden wires, alongside the original isolated vertices.
+                isolated = np.ones(mesh.n_points, dtype=bool)
+                isolated[np.asarray(mesh.GetPolys().GetConnectivityArray())] = False
+                ids = np.flatnonzero(isolated)
+                mesh.verts = np.column_stack((np.ones_like(ids), ids)).ravel()
+            return mesh, False, False
+        if surface.faces.size:
+            return pv.PolyData(surface.points, surface.faces), False, False
+        return pv.PolyData(surface.points), True, False
+
     @staticmethod
     def _partition_surface(mesh: pv.PolyData, frame: Frame) -> tuple[pv.PolyData, list[pv.PolyData]]:
         """Split threshold-crossing faces, projecting excess geometry onto caps."""
@@ -742,7 +1015,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             outside = values < bound if lower else values > bound
             if not np.any(outside):
                 continue
-            if not remaining.faces.size:
+            if not remaining.faces.size and not remaining.lines.size:
                 points: FloatArray = np.asarray(remaining.points, dtype=np.float64)
                 cap = pv.PolyData(points[outside].copy())
                 kept = pv.PolyData(points[~outside].copy())
@@ -886,7 +1159,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         # add_mesh updates the axes before actor scaling/translation; refresh
         # them again so a small crop is not framed using unscaled Z bounds.
         self._update_axes()
-        self.canvas.reset_camera_clipping_range()
+        self.canvas.refresh_clipping()
         self.canvas.render()
 
     def _add_profile_curve(self, frame: Frame, by_row: bool, index: int) -> None:
@@ -937,7 +1210,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
                 actor.SetScale(1, 1, value)
         self._position_profile()
         self._update_axes()
-        self.canvas.reset_camera_clipping_range()
+        self.canvas.refresh_clipping()
         self._update_resolution()
         self.canvas.render()
 
@@ -982,16 +1255,6 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             axes.bounds = (bounds[0], bounds[1], bounds[2], bounds[3],
                            limits[0] * sz, limits[1] * sz)
         bounds = axes.bounds
-        # Cache scaled mesh boxes only; axes, text and slice markers are decorations.
-        corners = []
-        for actor in (self._surface_actor, *self._clip_actors, *(actor for actor, _ in self.canvas.layers)):
-            if actor is None or not actor.GetVisibility():
-                continue
-            box = np.asarray(actor.GetBounds(), dtype=float).reshape(3, 2)
-            box[2] = (max(box[2, 0], bounds[4]), min(box[2, 1], bounds[5]))
-            if np.isfinite(box).all() and (box[:, 1] >= box[:, 0]).all():
-                corners.append(list(product(*box)))
-        self.canvas.pan_boxes = np.asarray(corners, dtype=float).reshape(-1, 8, 3)
         axes.x_axis_range = (bounds[0] / sx, bounds[1] / sx)
         axes.y_axis_range = (bounds[2] / sy, bounds[3] / sy)
         mapping = self.value_z_mapping
@@ -1031,6 +1294,8 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             axes.SetAxisLabels(2, None)
             axes.SetZLabelFormat("%.4g")
         self._space_axis_labels()
+        if self.canvas.material.enabled:
+            self.canvas.material.position(self.canvas._navigation_box())
         self._update_color_ticks()
         self._update_range_notes(lower, upper)
 
@@ -1188,7 +1453,9 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._update_axes()
         axes = self.canvas.renderer.cube_axes_actor
         bounds = axes.bounds if axes is not None else None
+        self.canvas.camera.SetViewAngle(self.canvas.fit_view_angle)
         self.canvas.reset_camera(bounds=bounds, render=False)
+        self.canvas.refresh_clipping()
         self.canvas.render()
 
     def _apply_axis_scale(self) -> None:
@@ -1253,7 +1520,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         camera.SetPosition(*(position[axis] + shift[axis] for axis in range(3)))
         if fit:
             self.fit_camera()
-        self.canvas.reset_camera_clipping_range()
+        self.canvas.refresh_clipping()
         self.canvas.render()
 
     def _update_resolution(self) -> None:
@@ -1261,9 +1528,10 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         if frame is None or frame.surface is None:
             return
         if frame.point_coordinates is not None:
+            label = "Mesh vertices" if frame.surface.lines is not None else "Point cloud"
             self.resolution.setText(
-                f"Point cloud: {len(frame.surface.points):,} rendered / {np.count_nonzero(frame.valid):,} valid "
-                f"/ {len(frame.scalar):,} source points | Z multiplier: {self.z_scale:g} | Bounds apply to Z"
+                f"{label}: {len(frame.surface.points):,} rendered / {np.count_nonzero(frame.valid):,} valid "
+                f"/ {len(frame.scalar):,} source points | Z multiplier: {self.z_scale:g} | Value bounds apply to Z"
             )
             return
         ny, nx = frame.surface.sampled_shape
@@ -1272,7 +1540,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             f"3D grid: {nx} x {ny} | Region: {w} x {h} | "
             f"X: {frame.x_start}..{frame.x_start + w - 1}, Y: {frame.y_start}..{frame.y_start + h - 1} | "
             f"Visible cells: {frame.surface.faces.size // 5:,} | Height scale: {self.z_scale:g}"
-            + (" | Image colors; grayscale height" if frame.surface.colors is not None else "")
+            + (" | Image colors; grayscale height" if frame.surface.colors is not None and not self.canvas.material.enabled else "")
         )
 
     def reset_view(self) -> None:

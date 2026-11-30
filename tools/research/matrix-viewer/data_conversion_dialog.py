@@ -53,6 +53,8 @@ class DataConversionDialog(QtWidgets.QDialog, Ui_DataConversionDialog):
         for operation in Conversion:
             self.operation.addItem(operation.value, operation)
         for scope in (TransformRange.FULL, TransformRange.CROP, TransformRange.SLICE):
+            if scope == TransformRange.CROP and not document.supports_crop:
+                continue
             if scope != TransformRange.SLICE or (selection.mode == ViewMode.MATRIX and index is not None):
                 self.range_selector.addItem(scope.value, scope)
         complex_input = (selection.component != Component.PHASE) if full_complex is None else full_complex
@@ -87,7 +89,7 @@ class DataConversionDialog(QtWidgets.QDialog, Ui_DataConversionDialog):
         operation = Conversion(self.operation.currentData())
         db = operation in DB_CONVERSIONS
         self.full_complex.setEnabled(self.document.is_complex)
-        self.bounds.setEnabled(not full_complex and not is_phase_view(self.document, self.selection))
+        self.bounds.setEnabled(self.document.supports_crop and not full_complex and not is_phase_view(self.document, self.selection))
         for widget in (self.reference_mode, self.reference, self.use_floor, self.floor):
             self.form.setRowVisible(widget, db)
         self.reference.setEnabled(self.reference_mode.currentData() == DBReference.FIXED)

@@ -11,7 +11,7 @@ hidden derivatives; empty panes retain their first automatic fit.
 Optional nonfinite dots annotate the original samples without filling gaps.
 Their screen diameter is configurable per channel, defaulting to three pixels.
 Clipping emphasis can be hidden while retaining the clamped curve geometry.
-Hover readouts stay on one line, with complete readings in the tooltip. Inf/NaN
+Hover readouts stay on one line in the header. Inf/NaN
 are shown directly as sample values without extra marker annotations.
 Current full-resolution traces are exposed read-only for independent slice copies.
 Line width and point diameter style signals and cached derivatives together;
@@ -323,11 +323,18 @@ class CurvePane(QtWidgets.QWidget):
         self.plot_item.addItem(self.crosshair, ignoreBounds=True)
         self.crosshair.hide()
         self.native_view = pyside_graphics_view(self.plot)
+        self.native_view.viewport().installEventFilter(self)
         self.native_view.setMinimumHeight(MIN_PROFILE_PLOT_HEIGHT)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.native_view)
-        self.setToolTip("Wheel: zoom X only (both axes when X:Y=1:1 is locked). Ctrl+wheel: zoom X and Y. Left drag: pan.")
+
+    def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        """Keep native and graphics-item tooltips off the curve canvas."""
+        if event.type() == QtCore.QEvent.Type.ToolTip:
+            event.accept()
+            return True
+        return super().eventFilter(watched, event)
 
     def set_samples(self, values: RealArray, valid: BoolArray,
                     color: QtGui.QColor, mode: CurveStyle, x_start: int = 0,
@@ -429,6 +436,8 @@ class ProfileView(QtWidgets.QWidget, Ui_ProfileView):
         parent: Optional owning widget.
     """
 
+    single_cursor_sample = QtCore.Signal(str, str, str, str)
+
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self.setupUi(self)
@@ -511,14 +520,15 @@ class ProfileView(QtWidgets.QWidget, Ui_ProfileView):
         self.point_size.valueChanged.connect(self._redraw)
         self.color_button = curve_appearance_ui.color_button
         self.color_button.clicked.connect(self._choose_color)
-        self.tab_actions = QtWidgets.QWidget()
+        self.tab_actions = QtWidgets.QToolBar()
         curve_actions_ui = Ui_CurveActions()
         curve_actions_ui.setupUi(self.tab_actions)
+        self.canvas_menu = curve_actions_ui.canvas_menu
         self.settings_button = curve_actions_ui.settings_button
         self.extrema_button = curve_actions_ui.extrema_button
         self.y_lock_button = curve_actions_ui.y_lock_button
         fit = curve_actions_ui.fit
-        fit.clicked.connect(self.reset_view)
+        fit.triggered.connect(self.reset_view)
         self.readout = curve_header_ui.readout
         self.readout.setFixedHeight(self.readout.fontMetrics().lineSpacing())
         self.readout.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -663,6 +673,7 @@ class ProfileView(QtWidgets.QWidget, Ui_ProfileView):
                 self.derivative_pane.view_box.enableAutoRange()
             return
         self.values, self.valid = values, valid
+        self.single_cursor_sample.emit("Source X", "dy/dx" if self.tabs.currentIndex() == 1 else "Y", "—", "—")
         self.signal_pane.invalidate_extrema()
         self.channel_values, self.channel_names = channel_values, channel_names
         self.alpha_weighted = alpha_weighted
@@ -671,10 +682,6 @@ class ProfileView(QtWidgets.QWidget, Ui_ProfileView):
         self.color_button.setToolTip("Image channel colors are fixed by R/G/B/M/A." if channel_names else "Choose the curve color.")
         for pane in (self.signal_pane, self.derivative_pane):
             pane.set_channels(channel_names, alpha_weighted=alpha_weighted)
-        self.readout.setToolTip(
-            "R/G/B/M are multiplied by normalized alpha before filtering and differentiating; A retains its source value."
-            if alpha_weighted else "Channel values use source units."
-        )
         self._limits = limits
         self.x_start = x_start
         self.x_values = x_values
@@ -794,6 +801,7 @@ class ProfileView(QtWidgets.QWidget, Ui_ProfileView):
         self.derivative_pane.crosshair.hide()
         self.title.setText("No selection")
         self.readout.setText("Select a row or column to inspect its profile")
+        self.single_cursor_sample.emit("Source X", "Y", "—", "—")
         self.derivative_note.setText("No row or column selected.")
 
     def reset_view(self) -> None:
@@ -1084,6 +1092,7 @@ class ProfileView(QtWidgets.QWidget, Ui_ProfileView):
             if not len(self._sorted_x) or not self._sorted_x[0] <= point.x() <= self._sorted_x[-1]:
                 pane.crosshair.hide()
                 self.readout.setText("Outside signal")
+                self.single_cursor_sample.emit("Source X", "dy/dx" if derivative else "Y", "—", "—")
                 return
             insert = int(np.searchsorted(self._sorted_x, point.x()))
             candidates = [min(insert, len(self._sorted_x) - 1), max(0, insert - 1)]
@@ -1093,22 +1102,21 @@ class ProfileView(QtWidgets.QWidget, Ui_ProfileView):
         if not 0 <= index < len(self.values):
             pane.crosshair.hide()
             self.readout.setText("Outside signal")
+            self.single_cursor_sample.emit("Source X", "dy/dx" if derivative else "Y", "—", "—")
             return
         source_x = str(source_index) if self.x_values is None else format_sample(self.x_values, index)
         pane.crosshair.setValue(source_index if self.x_values is None else float(self.x_values[index]))
         pane.crosshair.show()
+        self.readout.setText(f"Sample {source_index}" if self.x_values is not None else f"Display X={point.x():.6g}")
         if self.channel_names:
             readings: list[str] = []
-            full_readings: list[str] = []
             for trace in self._traces:
                 if derivative:
                     result = self.derivative_results.get(trace.channel)
                     if result is not None:
                         value = _compact_sample(result.values, index) if result.valid[index] else "undefined"
-                        full_value = format_sample(result.values, index) if result.valid[index] else "undefined"
                         quantity = f"({trace.label})" if trace.alpha_weighted and trace.channel != ImageMember.ALPHA else trace.label
                         readings.append(f"d{quantity}/dx={value}")
-                        full_readings.append(f"d{quantity}/dx={full_value}")
                 else:
                     suffix = " [filtered]" if not trace.valid[index] else ""
                     if self.marker_style.show_nonfinite and not np.isfinite(trace.values[index]):
@@ -1116,21 +1124,21 @@ class ProfileView(QtWidgets.QWidget, Ui_ProfileView):
                     if trace.clipped is not None and trace.clipped[index]:
                         suffix = f" [clamped to {format_sample(trace.shown, index)}]"
                     readings.append(f"{trace.label}={_compact_sample(trace.values, index)}{suffix}")
-                    full_readings.append(f"{trace.label}={format_sample(trace.values, index)}{suffix}")
-            self.readout.setText(f"x={source_x}   {'   '.join(readings)}")
-            self.readout.setToolTip("\n".join((f"x={source_x}", *full_readings)))
+            values = "   ".join(readings)
+            self.single_cursor_sample.emit("Source X", "dy/dx" if derivative else "Y", source_x, values or "—")
             return
         if derivative:
             result = self.derivative_result
             if result is not None:
                 value = format_sample(result.values, index) if result.valid[index] else "undefined / omitted"
-                self.readout.setText(f"x={source_x}   dy/dx={value}   [sample {source_index}]")
-                self.readout.setToolTip(self.readout.text())
+                self.single_cursor_sample.emit("Source X", "dy/dx", source_x, value)
+            else:
+                self.single_cursor_sample.emit("Source X", "dy/dx", source_x, "—")
             return
         suffix = "  [filtered / nonfinite]" if not self.valid[index] else ""
         if self.marker_style.show_nonfinite and not np.isfinite(self.values[index]):
             suffix = ""
         if self.clipped is not None and self.clipped[index] and self.display_values is not None:
             suffix = f"  [clamped to {format_sample(self.display_values, index)}]"
-        self.readout.setText(f"x={source_x}   y={format_sample(self.values, index)}{suffix}   [sample {source_index}]")
-        self.readout.setToolTip(self.readout.text())
+        reading = format_sample(self.values, index) + suffix
+        self.single_cursor_sample.emit("Source X", "Y", source_x, reading)

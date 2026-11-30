@@ -13,7 +13,7 @@
 **主要特色功能如下**：（完整内容请查看后面的[「脚本列表」](#脚本列表)章节，加粗的为其中的重点功能）
 
 > - **研究相关**
->   - **一款非常强大的矩阵查看器**，支持查看一维矩阵、二维矩阵（支持二维、三维、切片一维视图、切片一维导数视图）、点云，支持 `.npy`/`.npz`/`.mat`/`.csv`/`.xls/.xlsx`  格式，支持将图片视作二维矩阵打开，支持查看复数矩阵的幅值、相位；支持对矩阵进行傅里叶、拉普拉斯变换；支持同时打开多个矩阵进行比较；支持裁剪后导出矩阵或矩阵切片
+>   - **一款非常强大的 矩阵/信号/点云/三维模型 查看器**，支持查看一维矩阵、二维矩阵（支持二维、三维、切片一维视图、切片一维导数视图）、点云、三维模型，支持 `.npy`/`.npz`/`.mat`/`.csv`/`.xls/.xlsx`/`.ply`/`.stp`  格式，支持将图片视作二维矩阵打开，支持查看复数矩阵的幅值、相位；支持对矩阵进行傅里叶、拉普拉斯变换；支持同时打开多个矩阵进行比较；支持裁剪后导出矩阵或矩阵切片；支持打开 PLY/STP 等三维模型
 >   - 图片批量裁剪工具
 > - **Windows 相关**
 >   - **Windows 事件日志一键清除工具**
@@ -391,7 +391,7 @@
 
 | 脚本 | 描述 | 依赖 |
 |------|------|------|
-| [`tools/research/matrix-viewer.py`](tools/research/matrix-viewer.py) | **(GUI) 一款非常强大的矩阵与信号查看器**：<br />一款非常好用的科研用矩阵查看与分析工具。<br />支持查看一维、二维矩阵和点云（`npy/npz/mat/csv/xls/xlsx`格式）；对于二维矩阵，支持二维、三维、切片一维视图、切片一维导数视图。支持将图片文件当成二维矩阵打开。支持按照定义域和值域裁剪矩阵，并导出矩阵或切片。支持同时打开多个矩阵后相互比较。支持打开复数矩阵，可以查看其幅值和相位。支持傅里叶变换/拉普拉斯变换，支持将值转换为分贝。 | **Python 库**：`numpy`、`opencv-python`、`Pillow`、`matplotlib`、`PySide6`、`pyqtgraph`、`pyvista`、`pyvistaqt`、`vtk`、`scipy`、`h5py`、`openpyxl`、`xlrd` |
+| [`tools/research/matrix-viewer.py`](tools/research/matrix-viewer.py) | **(GUI) 一款非常强大的矩阵与信号查看器**：<br />一款非常好用的科研用矩阵查看与分析工具。<br />支持查看一维、二维矩阵、点云、三维模型（`npy/npz/mat/csv/xls/xlsx/ply/stp`格式）；对于二维矩阵，支持二维、三维、切片一维视图、切片一维导数视图。支持读写 PLY 点云、查看 PLY 网格和 STEP 几何模型，也可将图片文件当成二维矩阵打开，并切换显示各通道。支持按照定义域和值域裁剪矩阵，或同时打开多个矩阵后相互比较。支持打开复数矩阵，可以查看其幅值和相位。支持傅里叶变换/拉普拉斯变换，支持将值转换为分贝。支持保存矩阵。 | **Python 库**：`numpy`、`opencv-python`、`Pillow`、`matplotlib`、`PySide6`、`pyqtgraph`、`pyvista`、`pyvistaqt`、`vtk`、`scipy`、`h5py`、`openpyxl`、`xlrd`、`gmsh`（仅 STEP 导入需要） |
 | [`tools/research/pattern-generator.py`](tools/research/pattern-generator.py) | **条纹图案生成器**：<br />生成可选择左/上边缘、像素中心或右/下边缘采样的正弦条纹，以及标准格雷码序列。<br />非专业人员请勿使用 | **Python 库**：`opencv-python`、`numpy` |
 
 ### 测试/辅助脚本

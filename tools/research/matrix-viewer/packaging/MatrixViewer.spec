@@ -83,6 +83,10 @@ for source in modules:
 # The cache must also notice content-only source edits and package upgrades.
 # Custom hooksconfig entries participate in Analysis's cache identity.
 runtime = runtime_distributions(VIEWER_REQUIREMENTS)
+gmsh_dlls = {path for path in owned_files({"gmsh": runtime["gmsh"]})
+             if path.name.lower().startswith("gmsh") and path.suffix.lower() == ".dll"}
+if not gmsh_dlls:
+    raise SystemExit("The gmsh distribution is missing its native Windows DLL.")
 build_tools = {name: metadata.distribution(name) for name in ("pyinstaller", "pyinstaller-hooks-contrib")}
 build_versions = {name: dist.version for name, dist in (runtime | build_tools).items()}
 build_inputs = [*modules, SOURCE_DIR.with_suffix(".py"), *sorted((PROJECT_DIR / "utils").glob("*.py")),
@@ -103,7 +107,7 @@ hiddenimports.extend(f"{PACKAGE_NAME}.{source.stem}" for source in modules if so
 analysis = Analysis(
     [str(SOURCE_DIR.with_suffix(".py"))],
     pathex=[str(PROJECT_DIR), str(STAGING_DIR)],
-    binaries=[],
+    binaries=[(str(path), ".") for path in sorted(gmsh_dlls)],
     datas=[],
     hiddenimports=hiddenimports,
     hookspath=[str(PACKAGING_DIR / "hooks")],
@@ -143,7 +147,7 @@ foreign_sources: set[str] = set()
 for _name, source, _kind in [*analysis.scripts, *analysis.pure, *analysis.binaries, *analysis.datas]:
     if source:
         path = Path(source).resolve()
-        if (not any(path.is_relative_to(root) for root in allowed_roots)
+        if ((path not in gmsh_dlls and not any(path.is_relative_to(root) for root in allowed_roots))
                 or (any(path.is_relative_to(root) for root in site_roots) and path not in approved_files)):
             foreign_sources.add(str(path))
 if foreign_sources:

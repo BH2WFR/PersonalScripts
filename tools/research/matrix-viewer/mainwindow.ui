@@ -168,16 +168,16 @@
          <item>
           <layout class="QHBoxLayout" name="matrix_panel_actions">
            <item>
-            <widget class="QPushButton" name="none_visible">
-             <property name="text">
-              <string>Hide all</string>
+            <widget class="QToolButton" name="remove_matrix">
+             <property name="toolTip">
+              <string>Close the selected matrix and its channels. The source file is unchanged.</string>
              </property>
             </widget>
            </item>
            <item>
-            <widget class="QToolButton" name="remove_matrix">
-             <property name="toolTip">
-              <string>Close the selected matrix and its channels. The source file is unchanged.</string>
+            <widget class="QPushButton" name="none_visible">
+             <property name="text">
+              <string>Hide all</string>
              </property>
             </widget>
            </item>
@@ -510,20 +510,42 @@
               </layout>
              </item>
              <item row="2" column="0">
+              <widget class="QLabel" name="crop_point_x_label">
+               <property name="text"><string>X coordinate</string></property>
+              </widget>
+             </item>
+             <item row="2" column="1">
+              <layout class="QHBoxLayout" name="crop_point_x_fields">
+               <item><widget class="QLineEdit" name="crop_point_x_min"><property name="placeholderText"><string>Minimum</string></property></widget></item>
+               <item><widget class="QLineEdit" name="crop_point_x_max"><property name="placeholderText"><string>Maximum</string></property></widget></item>
+              </layout>
+             </item>
+             <item row="3" column="0">
+              <widget class="QLabel" name="crop_point_y_label">
+               <property name="text"><string>Y coordinate</string></property>
+              </widget>
+             </item>
+             <item row="3" column="1">
+              <layout class="QHBoxLayout" name="crop_point_y_fields">
+               <item><widget class="QLineEdit" name="crop_point_y_min"><property name="placeholderText"><string>Minimum</string></property></widget></item>
+               <item><widget class="QLineEdit" name="crop_point_y_max"><property name="placeholderText"><string>Maximum</string></property></widget></item>
+              </layout>
+             </item>
+             <item row="4" column="0">
               <widget class="QPushButton" name="crop_apply">
                <property name="text">
                 <string>Apply crop</string>
                </property>
               </widget>
              </item>
-             <item row="2" column="1">
+             <item row="4" column="1">
               <widget class="QPushButton" name="crop_reset">
                <property name="text">
                 <string>Restore full range</string>
                </property>
               </widget>
              </item>
-             <item row="3" column="0" colspan="2">
+             <item row="5" column="0" colspan="2">
               <widget class="QLabel" name="crop_info">
                <property name="text">
                 <string>X: columns / samples; Y: rows. Source indices are retained.</string>
@@ -776,7 +798,7 @@
            </widget>
            <widget class="QStackedWidget" name="secondary_view">
             <attribute name="title">
-             <string>3D surface</string>
+             <string>3D View</string>
             </attribute>
             <widget class="SurfaceView" name="surface_view" />
            </widget>

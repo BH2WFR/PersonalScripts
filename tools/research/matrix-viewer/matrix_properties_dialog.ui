@@ -67,11 +67,20 @@ Exact quartiles use linear interpolation and require a temporary copy of finite 
     </widget>
    </item>
    <item>
-    <widget class="QDialogButtonBox" name="form_close">
-     <property name="standardButtons">
-      <set>QDialogButtonBox::Close</set>
-     </property>
-    </widget>
+    <layout class="QHBoxLayout" name="footer_layout" stretch="1,0">
+     <item>
+      <widget class="QLabel" name="copy_hint">
+       <property name="text"><string>Double-click a cell to copy its text.</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QDialogButtonBox" name="form_close">
+       <property name="standardButtons">
+        <set>QDialogButtonBox::Close</set>
+       </property>
+      </widget>
+     </item>
+    </layout>
    </item>
   </layout>
  </widget>

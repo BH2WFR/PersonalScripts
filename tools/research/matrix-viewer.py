@@ -21,13 +21,13 @@ Plain array exports do not retain inverse-transform metadata.
 
 {FLYellow}Requirements:{CRst}
   numpy, opencv-python, Pillow, matplotlib, PySide6, pyqtgraph, pyvista,
-  pyvistaqt, vtk, scipy, h5py, openpyxl; xlrd only for legacy XLS input.
+  pyvistaqt, vtk, scipy, h5py, openpyxl. Optional: xlrd for XLS, gmsh for STEP.
 
 {FLYellow}Usage:{CRst}
   python matrix-viewer.py [FILE ...] [--key NAME] [--mode MODE]
       [--channel-axis AXIS] [--max-edge SIZE]
   MODE: matrix, signal, xy or points; indices and axes are zero-based.
-  Inputs: NPY/NPZ/MAT, Excel, CSV/TXT and images.
+  Inputs: NPY/NPZ/MAT, Excel, CSV/TXT, images, PLY point clouds/meshes and STEP geometry.
 """
 
 if __name__ == "__main__" and sys.argv[1:] in (["--help"], ["-h"]):

@@ -16,9 +16,9 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QDialog, QDialogButtonBox,
-    QHeaderView, QLabel, QPushButton, QSizePolicy,
-    QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
-    QWidget)
+    QHBoxLayout, QHeaderView, QLabel, QPushButton,
+    QSizePolicy, QTabWidget, QTreeWidget, QTreeWidgetItem,
+    QVBoxLayout, QWidget)
 
 class Ui_MatrixPropertiesDialog(object):
     def setupUi(self, MatrixPropertiesDialog):
@@ -69,11 +69,22 @@ class Ui_MatrixPropertiesDialog(object):
 
         self.form_layout.addWidget(self.tabs)
 
+        self.footer_layout = QHBoxLayout()
+        self.footer_layout.setObjectName(u"footer_layout")
+        self.copy_hint = QLabel(MatrixPropertiesDialog)
+        self.copy_hint.setObjectName(u"copy_hint")
+
+        self.footer_layout.addWidget(self.copy_hint)
+
         self.form_close = QDialogButtonBox(MatrixPropertiesDialog)
         self.form_close.setObjectName(u"form_close")
         self.form_close.setStandardButtons(QDialogButtonBox.Close)
 
-        self.form_layout.addWidget(self.form_close)
+        self.footer_layout.addWidget(self.form_close)
+
+        self.footer_layout.setStretch(0, 1)
+
+        self.form_layout.addLayout(self.footer_layout)
 
         self.form_layout.setStretch(1, 1)
 
@@ -91,5 +102,6 @@ class Ui_MatrixPropertiesDialog(object):
 "Exact quartiles use linear interpolation and require a temporary copy of finite values, one population at a time.", None))
         self.calculate.setText(QCoreApplication.translate("MatrixPropertiesDialog", u"Calculate statistics", None))
         self.tabs.setTabText(self.tabs.indexOf(self.form_page), QCoreApplication.translate("MatrixPropertiesDialog", u"Statistics", None))
+        self.copy_hint.setText(QCoreApplication.translate("MatrixPropertiesDialog", u"Double-click a cell to copy its text.", None))
     # retranslateUi
 

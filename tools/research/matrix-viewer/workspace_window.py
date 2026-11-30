@@ -29,9 +29,9 @@ import (including queued files). 2D rules match coordinate axis/length and
 real/complex type; 3D rules match chosen axis/length, with the latest rule first.
 New explicit opens reset all rules; member/range selection remains per file.
 Single-matrix mode is the default: clicking a channel clears other selections.
-The default-on Keep view for same shape option carries flat-view ranges and the
-complete 3D camera across equally shaped interpreted sources, including lazy
-loads. It does not copy per-channel rendering/crop settings. Other shapes refit.
+Keep view for same shape retains flat-view ranges across equally shaped arrays.
+Matrix surfaces also require equal visible Z extrema to retain the camera.
+Point clouds and models always fit on a source switch.
 Multiple-matrix mode permits compatible checkbox selections to overlay.
 Hide controls are exposed only in multiple mode. Auto Y on slice change is
 enabled by default; disabling it fixes both signal and derivative Y ranges.
@@ -117,6 +117,8 @@ from .app import DEFAULT_MAX_EDGE, FILE_FILTER, JobKind, ViewerWindow
 from .coordinates import AxisMap
 from .bundle_export import BUNDLE_FORMATS, prepare_bundle, serialize_bundle
 from .context_menus import WorkspaceMenus
+from .cursor_readings import CursorPanel
+from .channel_tree import ChannelItem
 from .view_settings import AppearancePage, ViewSettingsDialog
 from .view_scaling import Axis, ViewScaling
 from .data_model import (DEFAULT_MAX_POINTS, Component, Document, FilterMode, Frame, ImageMember, Limits, RealArray,
@@ -132,7 +134,8 @@ from .complex_input import ComplexDataChoice, choose_complex_data
 from .data_conversion import ConversionOptions, run_conversion
 from .data_conversion_dialog import DataConversionDialog
 from .import_catalog import INSPECT_EXTENSIONS, ImportCatalog, ImportChoice, SplitAxis, inspect_source
-from .import_dialog import ImportDialog, SplitArrayDialog
+from .import_dialog import ImportDialog, SplitArrayDialog, choose_ply_geometry
+from .ply_loader import PlyAction
 from .export_dialog import ComplexExportChoice, choose_complex_export
 from .exporting import ExportFormat, ExportLayout, ExportSnapshot, ExportTarget
 from .excel_io import serialize_excel
@@ -160,6 +163,7 @@ SETTINGS: tuple[str, ...] = (
     "max_edge", "max_points", "point_size", "auto_height", "height_scale", "db_floor",
     "image_style", "image_point_size", "surface_style",
     "crop_x_start", "crop_x_end", "crop_y_start", "crop_y_end",
+    "crop_point_x_min", "crop_point_x_max", "crop_point_y_min", "crop_point_y_max",
     "show_nonfinite", "highlight_clipped", "nonfinite_size",
 )
 PROFILE_SETTINGS: tuple[str, ...] = ("jump_mode", "jump_threshold", "curve_style", "curve_color", "profile_point_size",
@@ -192,7 +196,7 @@ class SwitchViewState:
     ranges: tuple[tuple[tuple[float, float], tuple[float, float]], ...]
     camera: vtkCamera
     derivative_ready: bool
-    surface_ready: bool
+    surface_z_bounds: tuple[float, float] | None
 
 
 @dataclass(frozen=True)
@@ -233,10 +237,12 @@ class WorkspaceWindow(ViewerWindow):
         self._resolved_import_paths: dict[Path, Path] = {}
         self._name_fit_pending = False
         self._duplicate_choice: DuplicateChoice | None = None
+        self._ply_action: PlyAction | None = None
         self._opening_modes: dict[tuple[int, int, bool], ViewMode] = {}
         self._split_choices: dict[tuple[SplitAxis, int], bool] = {}
         self._workspace_ready = False
         self._profile_uses_overlay = False
+        self._geometry_glossy = False
         self._render_layers: tuple[RenderLayer, ...] = ()
         self._default_edge = max_edge
         self._preparing: dict[int, int] = {}
@@ -295,13 +301,13 @@ class WorkspaceWindow(ViewerWindow):
         self.scaling = ViewScaling(self)
         self.context_menus = WorkspaceMenus(self)
         self.view_settings = ViewSettingsDialog(self)
-        tab_actions = QtWidgets.QWidget()
+        tab_actions = QtWidgets.QToolBar()
         ui = Ui_WorkspaceActions()
         ui.setupUi(tab_actions)
         self.view_settings_button = ui.view_settings_button
-        self.view_settings_button.clicked.connect(self.view_settings.show_current)
+        self.view_settings_button.triggered.connect(self.view_settings.show_current)
         self.profile_fit_button = ui.profile_fit_button
-        self.profile_fit_button.clicked.connect(
+        self.profile_fit_button.triggered.connect(
             lambda: (self.overlay_profile if self._profile_uses_overlay else self.profile_view).reset_view())
         self.extrema_button = ui.extrema_button
         self.tab_actions_separator = ui.tab_actions_separator
@@ -316,13 +322,15 @@ class WorkspaceWindow(ViewerWindow):
             button.setToolTip(self.view_settings.y_lock.toolTip())
             button.toggled.connect(self.scaling.set_y_range_lock)
         self.spatial_fit_button = ui.spatial_fit_button
-        self.spatial_fit_button.clicked.connect(lambda: self.scaling.fit_view(
+        self.spatial_fit_button.triggered.connect(lambda: self.scaling.fit_view(
             FigureView.SURFACE if self.tabs.currentIndex() == 1 else FigureView.IMAGE))
         self.tabs.setCornerWidget(tab_actions, QtCore.Qt.Corner.TopRightCorner)
+        self.context_menus.bind_toolbar(tab_actions, ui.canvas_menu, self.tabs)
         self.view_extrema = ViewExtrema(self)
         self.tabs.currentChanged.connect(self.view_settings.refresh)
         for profile in (self.profile_view, self.overlay_profile):
-            profile.settings_button.clicked.connect(self.view_settings.show_profile)
+            self.context_menus.bind_toolbar(profile.tab_actions, profile.canvas_menu, profile.tabs)
+            profile.settings_button.triggered.connect(self.view_settings.show_profile)
         self.view_settings.refresh()
         self.tabs.tabBar().setFocus()
         self._theme_changed()
@@ -371,6 +379,7 @@ class WorkspaceWindow(ViewerWindow):
         self.none_visible.setVisible(self.multiple_matrix_mode.isChecked())
         self.none_visible.clicked.connect(self._hide_all)
         self.remove_action = QtGui.QAction("Close", self)
+        self.remove_action.setToolTip("Close the highlighted matrices and all their channels.")
         self.remove_action.triggered.connect(self._remove_selected)
         self.remove_matrix.setDefaultAction(self.remove_action)
         self.remove_matrix.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.MenuButtonPopup)
@@ -388,8 +397,8 @@ class WorkspaceWindow(ViewerWindow):
         self.keep_same_shape_view.setCheckable(True)
         self.keep_same_shape_view.setChecked(True)
         self.keep_same_shape_view.setToolTip(
-            "In Single matrix mode, keep pan, zoom and the 3D camera when switching "
-            "between channels/matrices with the same interpreted shape. Different shapes are fitted automatically.")
+            "Keep pan and zoom for matching array dimensions in Single matrix mode. "
+            "A matrix surface also needs matching visible Z minima and maxima to keep its camera.")
         self.file_bar.hide()
         self.matrix_list.setColumnCount(3)
         self.matrix_list.setHeaderLabels(["Matrix / channel", "Shape · type", "Color"])
@@ -407,13 +416,24 @@ class WorkspaceWindow(ViewerWindow):
         self.matrix_list.itemChanged.connect(self._list_checked)
         self.matrix_list.itemDoubleClicked.connect(self._list_color)
         self.matrix_list.itemSelectionChanged.connect(self._sync_image_merge_action)
-        self.matrix_list.setToolTip(f"{self.matrix_list.toolTip()}\nCtrl/Shift-click rows to select image-merge candidates without changing plotted channels.")
+        self.matrix_list.reordered.connect(self._tree_reordered)
+        self.matrix_list.setToolTip(f"{self.matrix_list.toolTip()}\nDrag matrices or sibling channels to reorder them. "
+                                   "Ctrl/Shift-click rows to select image-merge candidates without changing plotted channels.")
         self.rename_shortcut = QtGui.QShortcut(QtGui.QKeySequence("F2"), self.matrix_list)
         self.rename_shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.rename_shortcut.activated.connect(self._rename_selected)
         left = self.controls.layout()
         assert isinstance(left, QtWidgets.QVBoxLayout)
         left.removeWidget(self.info)
+        self.cursor_panel = CursorPanel(self.controls)
+        left.insertWidget(0, self.cursor_panel)
+        for source in (self.image_view, self.surface_view.canvas, self.overlay_profile):
+            source.cursor_samples.connect(self.cursor_panel.show_samples)
+        for source in (self.image_view, self.surface_view.canvas, self.profile_view):
+            source.single_cursor_sample.connect(self.cursor_panel.show_single_sample)
+        self.tabs.currentChanged.connect(self.cursor_panel.clear_samples)
+        self.overlay_profile.tabs.currentChanged.connect(self.cursor_panel.clear_samples)
+        self.profile_view.tabs.currentChanged.connect(self.cursor_panel.clear_samples)
         self.info.setParent(self.matrix_box)
         layout.addWidget(self.info)
         self.workspace_split.setSizes([270, 570])
@@ -484,7 +504,8 @@ class WorkspaceWindow(ViewerWindow):
     def _overlay(self) -> bool:
         checked = [entry for entry in self.entries if entry.visible]
         return (self._workspace_ready and self.multiple_matrix_mode.isChecked()
-                and (len(checked) > 1 or bool(checked and checked[0].uid != self.active_uid)))
+                and (len(checked) > 1 or bool(checked and (checked[0].uid != self.active_uid
+                     or self.reference_uid not in (None, checked[0].uid)))))
 
     def _display_mode_changed(self, multiple: bool) -> None:
         """Switch selection policy, retaining at most one checked channel in single mode."""
@@ -811,7 +832,7 @@ class WorkspaceWindow(ViewerWindow):
         if (not entry.visible or self.multiple_matrix_mode.isChecked() or not self.keep_same_shape_view.isChecked()
                 or previous is None or (previous[0] == entry.uid and pending is None)
                 or previous[1:] != self._view_shape(entry)
-                or entry.selection.mode == ViewMode.RAW):
+                or entry.selection.mode in (ViewMode.RAW, ViewMode.POINTS)):
             return
         if pending is not None:
             self._switch_view = (entry.uid, pending[1])
@@ -821,16 +842,17 @@ class WorkspaceWindow(ViewerWindow):
                        for box in boxes for x, y in (box.viewRange(),))
         camera = vtkCamera()
         camera.DeepCopy(self.surface_view.canvas.camera)
-        self._switch_view = (entry.uid, SwitchViewState(ranges, camera, not self.profile_view._derivative_reset,
-                                                       not self._surface_reset))
+        surface_frame = self.surface_view.canvas.frame
+        bounds = surface_frame.visible_bounds if not self._surface_reset and surface_frame is not None else None
+        self._switch_view = (entry.uid, SwitchViewState(ranges, camera, not self.profile_view._derivative_reset, bounds))
 
-    def _restore_switch_view(self, state: SwitchViewState) -> None:
+    def _restore_switch_view(self, state: SwitchViewState, keep_camera: bool) -> None:
         """Restore visible ranges without computing hidden derivatives or meshes."""
         boxes = (self.image_view.view_box, self.profile_view.view_box, self.profile_view.derivative_pane.view_box)
         for box, (x, y) in zip(boxes, state.ranges):
             box.setRange(xRange=x, yRange=y, padding=0)
         self.profile_view._derivative_reset = not state.derivative_ready
-        if state.surface_ready:
+        if keep_camera:
             self.surface_view.canvas.camera.DeepCopy(state.camera)
             self.surface_view.canvas.reset_camera_clipping_range()
             self.surface_view.canvas.render()
@@ -884,7 +906,19 @@ class WorkspaceWindow(ViewerWindow):
             self._render_workspace(reset=entry.visible)
         self._prepare_missing()
 
-    def _refresh_list(self) -> None:
+    def _tree_reordered(self, parent_uid: int | None, order: tuple[int, ...]) -> None:
+        """Apply the tree order to overlays, readouts, exports and merge candidates."""
+        groups = self._groups()
+        if parent_uid is None:
+            self.entries[:] = [entry for group in order for entry in groups[group]]
+        else:
+            members = {entry.uid: entry for entry in groups[parent_uid]}
+            groups[parent_uid] = [members[uid] for uid in order]
+            self.entries[:] = [entry for group in groups.values() for entry in group]
+        self._refresh_list(keep_current=True)
+        self._render_workspace()
+
+    def _refresh_list(self, *, keep_current: bool = False) -> None:
         # Row selection is an independent processing input, not plot visibility.
         selected_keys = {(int(item.data(0, QtCore.Qt.ItemDataRole.UserRole)), item.parent() is None)
                          for item in self.matrix_list.selectedItems()}
@@ -905,7 +939,7 @@ class WorkspaceWindow(ViewerWindow):
             for row, (group, members) in enumerate(groups.items()):
                 entry = next((member for member in members if member.uid == self.active_uid), members[0])
                 if rebuild:
-                    item = QtWidgets.QTreeWidgetItem()
+                    item = ChannelItem()
                     self.matrix_list.addTopLevelItem(item)
                 else:
                     item = self.matrix_list.topLevelItem(row)
@@ -949,7 +983,7 @@ class WorkspaceWindow(ViewerWindow):
                     choice = active_channel(member)
                     child = children.get(member.uid) if multiple_channels else item
                     if child is None:
-                        child = QtWidgets.QTreeWidgetItem(item)
+                        child = ChannelItem(item)
                         child.setData(0, QtCore.Qt.ItemDataRole.UserRole, member.uid)
                     child.setFlags(child.flags() | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
                     if multiple_channels:
@@ -974,7 +1008,7 @@ class WorkspaceWindow(ViewerWindow):
                     self._set_color_icon(swatch, QtGui.QColor(member.color))
                     swatch.setToolTip(f"Change color — {self._channel_label(member)}")
                     self.reference.addItem(self._channel_label(member), member.uid)
-                    if chosen:
+                    if chosen and not keep_current:
                         if preserve_selection:
                             self.matrix_list.setCurrentItem(child, 0, QtCore.QItemSelectionModel.SelectionFlag.NoUpdate)
                         else:
@@ -987,8 +1021,13 @@ class WorkspaceWindow(ViewerWindow):
                 while (node := iterator.value()) is not None:
                     node.setSelected((int(node.data(0, QtCore.Qt.ItemDataRole.UserRole)), node.parent() is None) in selected_keys)
                     iterator += 1
-        self.alignment_box.setVisible(self._overlay() and not any(item.visible and item.document.is_text for item in self.entries))
-        self.none_visible.setVisible(self.multiple_matrix_mode.isChecked())
+        multiple = self.multiple_matrix_mode.isChecked()
+        cursor_entries = tuple((item.uid, self._channel_label(item), item.color if multiple else None)
+                               for item in self.entries if item.visible and not item.document.is_text)
+        self.cursor_panel.set_entries(cursor_entries)
+        self.cursor_panel.setVisible(multiple or bool(cursor_entries))
+        self.alignment_box.setVisible(multiple)
+        self.none_visible.setVisible(multiple)
         self.remove_matrix.setEnabled(bool(self.entries))
         self.remove_action.setEnabled(bool(self.entries))
         self.remove_all.setEnabled(bool(self.entries))
@@ -1236,25 +1275,39 @@ class WorkspaceWindow(ViewerWindow):
         self._render_workspace()
 
     def _remove_selected(self) -> None:
-        entry = self._entry()
-        if entry is None:
+        groups = {int((item.parent() or item).data(0, QtCore.Qt.ItemDataRole.UserRole))
+                  for item in self.matrix_list.selectedItems()}
+        if not groups and (entry := self._entry()) is not None:
+            groups.add(entry.matrix_uid or entry.uid)
+        self._close_matrix_groups(groups)
+
+    def _close_matrix_groups(self, groups: set[int]) -> None:
+        """Close each selected source once, including its hidden and visible channels."""
+        remaining = [entry for entry in self.entries if (entry.matrix_uid or entry.uid) not in groups]
+        if len(remaining) == len(self.entries):
             return
-        index = self.entries.index(entry)
-        self._rebuild.stop()
-        self._latest[JobKind.FRAME] = -1
-        self._latest[JobKind.LOAD] = -1
-        group = entry.matrix_uid or entry.uid
-        removed = {member.uid for member in self.entries if (member.matrix_uid or member.uid) == group}
-        self.entries[:] = [member for member in self.entries if member.uid not in removed]
-        self.active_uid = None
-        self._loading_channel_uid = None
-        if self.reference_uid in removed:
-            self.reference_uid = self.entries[0].uid if self.entries else None
-        self._refresh_list()
-        if self.entries:
-            self._activate(next((member for member in self.entries if member.visible), self.entries[min(index, len(self.entries) - 1)]))
-        else:
+        if not remaining:
             self._remove_all()
+            return
+        active = self._entry()
+        index = self.entries.index(active) if active is not None else 0
+        next_index = sum((member.matrix_uid or member.uid) not in groups for member in self.entries[:index])
+        self.entries[:] = remaining
+        self.matrix_list.clearSelection()
+        if self.reference_uid is None or self._entry(self.reference_uid) is None:
+            self.reference_uid = next((member.uid for member in remaining if member.visible), remaining[0].uid)
+        if active in remaining:
+            self._refresh_list()
+            self._sync_alignment()
+            self._prepare_missing()
+            self._render_workspace()
+            return
+        self.active_uid = None
+        neighbor = remaining[min(next_index, len(remaining) - 1)]
+        replacement = next((member for member in remaining if member.visible), neighbor)
+        if self.single_matrix_mode.isChecked():
+            replacement.visible = True
+        self._activate(replacement)
 
     def _remove_all(self) -> None:
         self._switch_view = None
@@ -1266,6 +1319,7 @@ class WorkspaceWindow(ViewerWindow):
         self._split_choices = {}
         self._duplicate_choice = None
         self._rebuild.stop()
+        self._ply_action = None
         for kind in (JobKind.FRAME, JobKind.LOAD, JobKind.BUNDLE, JobKind.INSPECT, JobKind.FOURIER, JobKind.LAPLACE, JobKind.COMPLEX_MERGE, JobKind.DATA_CONVERSION):
             self._latest[kind] = -1
         self.entries.clear()
@@ -1538,6 +1592,7 @@ class WorkspaceWindow(ViewerWindow):
         self._pending_activation = None
         self._resolved_import_paths.clear()
         self._duplicate_choice = None
+        self._ply_action = None
         if not paths:
             return
         self._opening_modes = {}
@@ -1616,6 +1671,7 @@ class WorkspaceWindow(ViewerWindow):
             return
         if not self._pending_files:
             self._duplicate_choice = None
+            self._ply_action = None
             if self._pending_activation is not None:
                 uid, reset_selection = self._pending_activation
                 self._pending_activation = None
@@ -1678,7 +1734,17 @@ class WorkspaceWindow(ViewerWindow):
 
     def _choose_import(self, catalog: ImportCatalog, number: int) -> None:
         """Select archive members/ranges before allocating their numeric arrays."""
-        if catalog.tabular or len(catalog.members) > 1 or catalog.path.suffix.lower() == ".npz":
+        geometry = catalog.ply_geometry
+        if geometry is not None and geometry.needs_choice:
+            action = self._ply_action
+            if action is None:
+                action, remember = choose_ply_geometry(self, catalog.path.name, geometry)
+                if self._closing or self._latest.get(JobKind.INSPECT) != number:
+                    return
+                if remember:
+                    self._ply_action = action
+            choices = () if action == PlyAction.SKIP else (ImportChoice(None, ply_vertices_only=action == PlyAction.POINTS),)
+        elif catalog.tabular or len(catalog.members) > 1 or catalog.path.suffix.lower() == ".npz":
             dialog = ImportDialog(catalog, self)
             self._import_dialog = dialog
             try:
@@ -1768,7 +1834,7 @@ class WorkspaceWindow(ViewerWindow):
         except ValueError:
             selection = default_selection(document)
         shape = document.array.shape
-        if mode is not None or document.is_image or len(shape) != 2:
+        if mode is not None or document.is_image or document.is_xyz_source or len(shape) != 2:
             return selection
         count = 2 if 2 in shape and max(shape) > 2 else 3 if 3 in shape and max(shape) > 3 else 0
         if not count:
@@ -2105,6 +2171,7 @@ class WorkspaceWindow(ViewerWindow):
             self.raw_view.set_source_name(self._channel_label(entry))
 
     def _clear_views(self) -> None:
+        self.cursor_panel.clear_samples()
         if self._switch_view is None:
             self._last_single_view = None
         self._render_layers = ()
@@ -2194,6 +2261,11 @@ class WorkspaceWindow(ViewerWindow):
         self._rendering = True
         try:
             overlay = self._overlay()
+            matrix = self._single_surface_entry()
+            glossy = matrix.glossy_surface if matrix is not None else self._geometry_glossy
+            if self.surface_view.glossy_requested != glossy:
+                self.surface_view.set_glossy(glossy)
+                self._surface_dirty = True
             self._profile_uses_overlay = overlay
             self.profile_view.setVisible(not overlay)
             self.overlay_profile.setVisible(overlay)
@@ -2214,11 +2286,15 @@ class WorkspaceWindow(ViewerWindow):
                 if entry is not None and entry.frame is not None:
                     key = (entry.uid, id(entry.frame))
                     if self._single_render_key != key or reset:
+                        self.cursor_panel.clear_samples()
                         retained = self._switch_view[1] if self._switch_view is not None and self._switch_view[0] == entry.uid else None
+                        keep_camera = False
                         if retained is not None:
                             reset = self._reset_pending = False
-                            if retained.surface_ready:
-                                self._surface_reset = False
+                            if entry.selection.mode == ViewMode.MATRIX:
+                                keep_camera = (retained.surface_z_bounds is not None
+                                               and retained.surface_z_bounds == entry.frame.visible_bounds)
+                                self._surface_reset = not keep_camera
                         self._painting_active = True
                         try:
                             with self._single_view_context():
@@ -2228,7 +2304,7 @@ class WorkspaceWindow(ViewerWindow):
                         self._single_render_key = key
                         self._last_single_view = (entry.uid, *self._view_shape(entry))
                         if retained is not None:
-                            self._restore_switch_view(retained)
+                            self._restore_switch_view(retained, keep_camera)
                             self._switch_view = None
                     if entry.selection.mode in (ViewMode.SIGNAL, ViewMode.XY):
                         self.profile_view.title.setText(self._channel_label(entry))
@@ -2241,6 +2317,8 @@ class WorkspaceWindow(ViewerWindow):
             self._single_render_key = None
             layers = self._make_layers()
             changed = tuple(layer.signature for layer in layers) != tuple(layer.signature for layer in self._render_layers)
+            if changed:
+                self.cursor_panel.clear_samples()
             self._render_layers = layers
             selected_layer = next((layer for layer in layers if layer.uid == self.active_uid), None)
             if selected_layer is not None and self.auto_height.isChecked():
@@ -2594,11 +2672,14 @@ class WorkspaceWindow(ViewerWindow):
         sliced = self.export_target.currentText() == ExportTarget.SLICE
         choices = ((ExportLayout.XY_COLUMNS, ExportLayout.XY_ROWS) if sliced or mode == ViewMode.SIGNAL
                    else (ExportLayout.XYZ_COLUMNS, ExportLayout.XYZ_ROWS))
+        format_ = ExportFormat(self.export_format.currentData())
+        ply_supported = ExportLayout.XYZ_COLUMNS in choices
+        if format_ == ExportFormat.PLY and ply_supported:
+            choices = (ExportLayout.XYZ_COLUMNS,)
         with QtCore.QSignalBlocker(self.export_layout):
             self.export_layout.clear()
             self.export_layout.addItems([choice.value for choice in choices])
             self.export_layout.setCurrentText(previous_layout if previous_layout in choices else choices[0])
-        format_ = ExportFormat(self.export_format.currentData())
         storage = ("One MAT file, with one named variable per matrix." if format_ == ExportFormat.MAT
                    else "One XLSX workbook, with one worksheet per matrix." if format_ == ExportFormat.XLSX
                    else "One file per matrix; choose each filename in sequence. Cancel cancels the entire batch.")
@@ -2615,9 +2696,12 @@ class WorkspaceWindow(ViewerWindow):
         image_format = format_ in (ExportFormat.PNG, ExportFormat.BMP)
         if image_format:
             hint = f"{hint}\nPNG/BMP need one real 2D array: choose Selected matrix/channel. Use Export figure for an image of the overlay."
+        if format_ == ExportFormat.PLY:
+            hint += "\nBinary PLY saves XYZ vertices only." if ply_supported else "\nPLY requires XYZ geometry."
         self.export_hint.setText(hint)
         pending = bool(self._preparing) or self._rebuild.isActive() or not self._export_ready
         self.export_save.setEnabled(bool(layers) and not pending and not self._export_busy and not image_format
+                                    and (format_ != ExportFormat.PLY or ply_supported)
                                     and (not sliced or self._profile_selected))
 
     def _export_stem(self, suggested: str) -> str:
@@ -2854,6 +2938,20 @@ class WorkspaceWindow(ViewerWindow):
             return f"Saved: {path} | {len(sources)} matrices; {len(snapshots)} original arrays"
 
         self._submit(JobKind.EXPORT, write_bundle)
+
+    def _single_surface_entry(self) -> MatrixEntry | None:
+        """Find the displayed height field whose material choice belongs to this entry."""
+        if self._overlay():
+            return None
+        return next((entry for entry in self.entries if entry.visible and entry.selection.mode == ViewMode.MATRIX), None)
+
+    def _set_glossy_material(self, enabled: bool) -> None:
+        matrix = self._single_surface_entry()
+        if matrix is not None:
+            matrix.glossy_surface = enabled
+        else:
+            self._geometry_glossy = enabled
+        super()._set_glossy_material(enabled)
 
     def _refresh_surface(self) -> None:
         if self._overlay():

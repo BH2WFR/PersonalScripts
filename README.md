@@ -13,7 +13,7 @@ Most tools run on the command line. Some have a graphical interface.
 **Highlights** (see [Script List](#script-list) for the complete list; bold entries are key features):
 
 > - **Research**
->   - **A powerful matrix viewer** for 1D arrays, 2D matrices (with 2D, 3D, 1D slice, and 1D slice derivative views), and point clouds; supports `.npy`/`.npz`/`.mat`/`.csv`/`.xls`/`.xlsx` formats, opens images as 2D matrices, displays the magnitude and phase of complex matrices, applies Fourier and Laplace transforms, opens multiple matrices for comparison, and exports cropped matrices or matrix slices
+>   - **A powerful viewer for matrices, signals, point clouds, and 3D models** supports `.npy`, `.npz`, `.mat`, `.csv`, `.xls`, and `.xlsx` data, as well as PLY (`.ply`) and STEP (`.stp`) models. Explore 1D arrays, view 2D matrices as images or 3D surfaces, and inspect 1D slices and their derivatives. Open images as matrices, inspect the magnitude and phase of complex data, apply Fourier and Laplace transforms, compare multiple matrices, and export cropped matrices or slices.
 >   - Batch image cropping tool
 > - **Windows**
 >   - **One-click Windows event log clearing tool**
@@ -392,7 +392,7 @@ editing restrictions, or PDF/A identification. Source files are retained.
 
 | Script | Description | Requirements |
 |------|------|------|
-| [`tools/research/matrix-viewer.py`](tools/research/matrix-viewer.py) | **(GUI) Matrix and signal viewer for scientific research**<br />Explore 1D arrays, 2D matrices and point clouds from `.npy`, `.npz`, `.mat`, `.csv`, `.xls` and `.xlsx` files, or open images as matrices. Compare matrices side by side, switch between 2D, 3D, 1D slice and slice-derivative views, crop by coordinate or value range, and export matrices or slices. For complex data, inspect magnitude and phase, apply Fourier or Laplace transforms, and convert values to decibels. | **Python pkgs:** `numpy`, `opencv-python`, `Pillow`, `matplotlib`, `PySide6`, `pyqtgraph`, `pyvista`, `pyvistaqt`, `vtk`, `scipy`, `h5py`, `openpyxl`, `xlrd` |
+| [`tools/research/matrix-viewer.py`](tools/research/matrix-viewer.py) | **(GUI) Matrix and signal viewer for scientific research**<br />Explore 1D arrays, 2D matrices and point clouds from `.npy`, `.npz`, `.mat`, `.csv`, `.xls` and `.xlsx` files, open images as matrices and switch between channels, read and write PLY point clouds, and view PLY meshes and STEP models. Compare matrices in 2D, 3D, slice and slice-derivative views, inspect complex magnitude and phase, apply Fourier or Laplace transforms, convert values to decibels, crop by coordinate or value range, and export matrices or slices. | **Python pkgs:** `numpy`, `opencv-python`, `Pillow`, `matplotlib`, `PySide6`, `pyqtgraph`, `pyvista`, `pyvistaqt`, `vtk`, `scipy`, `h5py`, `openpyxl`, `xlrd`, `gmsh` (required only for STEP import) |
 | [`tools/research/pattern-generator.py`](tools/research/pattern-generator.py) | **Structured-light projection pattern generator:**<br />Generates sinusoidal stripes with selectable left/top-edge, center, or right/bottom-edge pixel sampling, plus standard Gray-code sequences.<br />Not intended for non-specialists. | **Python pkgs:** `opencv-python`, `numpy` |
 
 ### Test/Helper Scripts

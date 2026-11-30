@@ -11,58 +11,45 @@
 from PySide6.QtCore import (QCoreApplication, QDate, QDateTime, QLocale,
     QMetaObject, QObject, QPoint, QRect,
     QSize, QTime, QUrl, Qt)
-from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
-    QFont, QFontDatabase, QGradient, QIcon,
-    QImage, QKeySequence, QLinearGradient, QPainter,
-    QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QApplication, QHBoxLayout, QPushButton, QSizePolicy,
-    QWidget)
-
-from .qt_widgets import VerticalSeparator
+from PySide6.QtGui import (QAction, QBrush, QColor, QConicalGradient,
+    QCursor, QFont, QFontDatabase, QGradient,
+    QIcon, QImage, QKeySequence, QLinearGradient,
+    QPainter, QPalette, QPixmap, QRadialGradient,
+    QTransform)
+from PySide6.QtWidgets import (QApplication, QSizePolicy, QToolBar, QWidget)
 
 class Ui_CurveActions(object):
     def setupUi(self, CurveActions):
         if not CurveActions.objectName():
             CurveActions.setObjectName(u"CurveActions")
-        self.actions_layout = QHBoxLayout(CurveActions)
-        self.actions_layout.setSpacing(2)
-        self.actions_layout.setObjectName(u"actions_layout")
-        self.actions_layout.setContentsMargins(0, 0, 0, 0)
-        self.extrema_button = QPushButton(CurveActions)
+        CurveActions.setMovable(False)
+        CurveActions.setFloatable(False)
+        CurveActions.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.extrema_button = QAction(CurveActions)
         self.extrema_button.setObjectName(u"extrema_button")
-        font = QFont()
-        font.setBold(True)
-        self.extrema_button.setFont(font)
-
-        self.actions_layout.addWidget(self.extrema_button)
-
-        self.verticalseparator_inline = VerticalSeparator(CurveActions)
-        self.verticalseparator_inline.setObjectName(u"verticalseparator_inline")
-
-        self.actions_layout.addWidget(self.verticalseparator_inline)
-
-        self.y_lock_button = QPushButton(CurveActions)
+        self.actions_separator = QAction(CurveActions)
+        self.actions_separator.setObjectName(u"actions_separator")
+        self.actions_separator.setSeparator(True)
+        self.y_lock_button = QAction(CurveActions)
         self.y_lock_button.setObjectName(u"y_lock_button")
-
-        self.actions_layout.addWidget(self.y_lock_button)
-
-        self.fit = QPushButton(CurveActions)
+        self.y_lock_button.setCheckable(True)
+        self.fit = QAction(CurveActions)
         self.fit.setObjectName(u"fit")
-        sizePolicy = QSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        sizePolicy.setHorizontalStretch(0)
-        sizePolicy.setVerticalStretch(0)
-        sizePolicy.setHeightForWidth(self.fit.sizePolicy().hasHeightForWidth())
-        self.fit.setSizePolicy(sizePolicy)
-
-        self.actions_layout.addWidget(self.fit)
-
-        self.settings_button = QPushButton(CurveActions)
+        self.settings_button = QAction(CurveActions)
         self.settings_button.setObjectName(u"settings_button")
-        sizePolicy.setHeightForWidth(self.settings_button.sizePolicy().hasHeightForWidth())
-        self.settings_button.setSizePolicy(sizePolicy)
+        self.menu_separator = QAction(CurveActions)
+        self.menu_separator.setObjectName(u"menu_separator")
+        self.menu_separator.setSeparator(True)
+        self.canvas_menu = QAction(CurveActions)
+        self.canvas_menu.setObjectName(u"canvas_menu")
 
-        self.actions_layout.addWidget(self.settings_button)
-
+        CurveActions.addAction(self.extrema_button)
+        CurveActions.addAction(self.actions_separator)
+        CurveActions.addAction(self.y_lock_button)
+        CurveActions.addAction(self.fit)
+        CurveActions.addAction(self.settings_button)
+        CurveActions.addAction(self.menu_separator)
+        CurveActions.addAction(self.canvas_menu)
 
         self.retranslateUi(CurveActions)
 
@@ -70,13 +57,18 @@ class Ui_CurveActions(object):
     # setupUi
 
     def retranslateUi(self, CurveActions):
+        CurveActions.setWindowTitle(QCoreApplication.translate("CurveActions", u"Curve tools", None))
         self.extrema_button.setText(QCoreApplication.translate("CurveActions", u"Calculate extrema", None))
+        self.extrema_button.setIconText(QCoreApplication.translate("CurveActions", u"Extrema", None))
         self.y_lock_button.setText(QCoreApplication.translate("CurveActions", u"Lock Y range", None))
+        self.y_lock_button.setIconText(QCoreApplication.translate("CurveActions", u"Lock Y", None))
         self.fit.setText(QCoreApplication.translate("CurveActions", u"Fit curve", None))
+        self.fit.setIconText(QCoreApplication.translate("CurveActions", u"Fit", None))
         self.settings_button.setText(QCoreApplication.translate("CurveActions", u"View settings\u2026", None))
+        self.settings_button.setIconText(QCoreApplication.translate("CurveActions", u"Settings\u2026", None))
+        self.canvas_menu.setText(QCoreApplication.translate("CurveActions", u"Menu", None))
 #if QT_CONFIG(tooltip)
-        self.settings_button.setToolTip(QCoreApplication.translate("CurveActions", u"Signal / derivative style, colors and value markers.", None))
+        self.canvas_menu.setToolTip(QCoreApplication.translate("CurveActions", u"Open the current view's context menu", None))
 #endif // QT_CONFIG(tooltip)
-        pass
     # retranslateUi
 

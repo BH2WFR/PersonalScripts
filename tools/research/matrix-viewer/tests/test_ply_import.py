@@ -1,0 +1,126 @@
+"""PLY point-cloud geometry, precision and malformed input regressions."""
+
+from dataclasses import replace
+from importlib import import_module
+from pathlib import Path
+import struct
+import unittest
+
+import numpy as np
+from fixture_store import fixture_directory
+from test_data_model import model
+
+catalog = import_module("personal_matrix_viewer.import_catalog")
+
+
+class PlyImportTests(unittest.TestCase):
+    def fixture(self, encoding: str, header: str, data: bytes) -> Path:
+        path = fixture_directory("unit-files/ply") / f"{self._testMethodName}-{encoding}.PLY"
+        path.write_bytes(f"ply\nformat {encoding} 1.0\n{header}\nend_header\n".encode() + data)
+        return path
+
+    def test_xyz_attributes_and_empty_faces(self) -> None:
+        header = ("element vertex 2\nproperty uchar red\nproperty double z\nproperty float y\n"
+                  "property double x\nproperty list uchar int neighbors\nelement face 0\n"
+                  "property list uchar int vertex_indices")
+        precise = 1.000000000001
+        for encoding, order in (("ascii", ""), ("binary_little_endian", "<"), ("binary_big_endian", ">")):
+            data = (f"255 3 2 {precise} 1 1\n0 6 5 4 0\n".encode() if not order else
+                    struct.pack(order + "BdfdBiBdfdB", 255, 3, 2, precise, 1, 1, 0, 6, 5, 4, 0))
+            with self.subTest(encoding=encoding):
+                doc = model.load_document(self.fixture(encoding, header, data))
+                self.assertEqual(model.default_selection(doc).mode, model.ViewMode.POINTS)
+                np.testing.assert_array_equal(doc.array, [[precise, 2, 3], [4, 5, 6]])
+
+    def test_binary_scalar_vertices_and_camera_metadata(self) -> None:
+        header = ("element camera 1\nproperty float focal\nelement vertex 1\nproperty short y\n"
+                  "property double x\nproperty uint z\nproperty float nx")
+        for encoding, order in (("binary_little_endian", "<"), ("binary_big_endian", ">")):
+            data = struct.pack(order + "fhdIf", 1.5, -17, 1.000000000001, 4000000000, .25)
+            doc = model.load_document(self.fixture(encoding, header, data))
+            np.testing.assert_array_equal(doc.array, [[1.000000000001, -17, 4000000000]])
+
+    def test_mixed_geometry_requires_an_explicit_vertex_choice(self) -> None:
+        header = ("element edge 1\nproperty int vertex1\nproperty int vertex2\n"
+                  "element vertex 3\nproperty double x\nproperty float y\nproperty float z\n"
+                  "element face 1\nproperty list uchar int vertex_indices")
+        for encoding, order in (("ascii", ""), ("binary_little_endian", "<"), ("binary_big_endian", ">")):
+            data = (b"0 2\n1 2 3\n4 5 6\n7 8 9\n3 0 1 2\n" if not order else
+                    struct.pack(order + "iidffdffdffBiii", 0, 2, 1, 2, 3, 4, 5, 6, 7, 8, 9, 3, 0, 1, 2))
+            path = self.fixture(encoding, header, data)
+            info = catalog.inspect_source(path).ply_geometry
+            assert info is not None
+            self.assertEqual((info.points, info.edges, info.faces), (3, 1, 1))
+            with self.assertRaisesRegex(ValueError, "Open points only"):
+                model.load_document(path)
+            np.testing.assert_array_equal(model.load_document(path, ply_vertices_only=True).array,
+                                          [[1, 2, 3], [4, 5, 6], [7, 8, 9]])
+            topology = model.load_document(path, ply_vertices_only=False).topology
+            assert topology is not None
+            np.testing.assert_array_equal(topology.face_groups[0], [[0, 1, 2]])
+            np.testing.assert_array_equal(topology.edges, [[0, 2]])
+            faces, lines, verts = topology.render_cells(3, np.array([0, 2], dtype=np.int64))
+            np.testing.assert_array_equal(lines, [2, 0, 1])
+            self.assertEqual((faces.size, verts.size), (0, 0))
+
+    def test_crop_depends_on_loaded_faces_or_edges(self) -> None:
+        vertices = "element vertex 3\nproperty float x\nproperty float y\nproperty float z"
+        records = b"0 0 1\n1 1 2\n2 2 3\n"
+        crop = model.Crop(x_start=1, point_x=(1.5, None))
+        limits = model.Limits(0, 2, model.FilterMode.CLAMP)
+        for element, connections in (("element face 1\nproperty list uchar int vertex_indices", b"3 0 1 2\n"),
+                                     ("element edge 1\nproperty int vertex1\nproperty int vertex2", b"0 1\n")):
+            path = self.fixture("ascii", f"{vertices}\n{element}", records + connections)
+            for points_only in (True, False):
+                with self.subTest(element=element, points_only=points_only):
+                    doc = model.load_document(path, ply_vertices_only=points_only)
+                    self.assertEqual(doc.supports_crop, points_only)
+                    frame = model.prepare_frame(doc, model.default_selection(doc), limits, 32, crop)
+                    np.testing.assert_array_equal(frame.display_scalar, [2] if points_only else [1, 2, 3])
+                    self.assertEqual(frame.value_limits, limits if points_only else model.Limits())
+
+    def test_invalid_connectivity_can_still_open_as_points(self) -> None:
+        header = ("element vertex 3\nproperty float x\nproperty float y\nproperty float z\n"
+                  "element face 1\nproperty list uchar int vertex_index")
+        for record in (b"3 0 1 3\n", b"3 -1 0 1\n", b"2 0 1\n"):
+            path = self.fixture("ascii", header, b"0 0 0\n1 0 0\n0 1 0\n" + record)
+            with self.subTest(record=record), self.assertRaises(ValueError):
+                model.load_document(path, ply_vertices_only=False)
+            self.assertEqual(model.load_document(path, ply_vertices_only=True).array.shape, (3, 3))
+
+    def test_export_binary_ply_roundtrip(self) -> None:
+        export = import_module("personal_matrix_viewer.exporting")
+        for dtype in (">f8", "f2", ">u4", "i8"):
+            xyz = np.arange(15).reshape(5, 3).astype(dtype)
+            path = fixture_directory("unit-files/ply") / "roundtrip.ply"
+            path.write_bytes(export.serialize_array(xyz, export.ExportFormat.PLY))
+            np.testing.assert_array_equal(model.load_document(path).array, xyz)
+        with self.assertRaisesRegex(ValueError, "precision"):
+            export.serialize_array(np.array([[2**60 + 1, 0, 1]], dtype=np.int64), export.ExportFormat.PLY)
+
+    def test_original_cloud_export_preserves_assigned_coordinate_axes(self) -> None:
+        export = import_module("personal_matrix_viewer.exporting")
+        xyz = np.arange(15, dtype=np.int32).reshape(5, 3)
+        for source in (xyz, xyz.T):
+            doc = model.Document(Path("cloud.npy"), source)
+            selection = replace(model.default_selection(doc, model.ViewMode.POINTS), coordinate_order=(2, 0, 1))
+            frame = model.prepare_frame(doc, selection, model.Limits(), 32, model.Crop(x_start=2))
+            for target, expected in ((export.ExportTarget.ORIGINAL, xyz), (export.ExportTarget.RESULT, xyz[2:])):
+                options = export.ExportOptions(target=target, layout=export.ExportLayout.XYZ_COLUMNS)
+                snapshot = export.prepare_export(doc, selection, frame, options)
+                np.testing.assert_array_equal(snapshot.values, expected[:, (2, 0, 1)])
+
+    def test_bad_payload(self) -> None:
+        xyz = "element vertex 1\nproperty float x\nproperty float y\nproperty float z"
+        no_points = self.fixture("ascii", "element edge 2\nproperty int vertex1\nproperty int vertex2", b"0 1\n1 2\n")
+        with self.assertRaisesRegex(ValueError, "Points: 0.*Explicit edges: 2.*Faces: 0"):
+            catalog.inspect_source(no_points)
+        for header, encoding, data in (
+            (xyz.replace("vertex 1", "vertex 0"), "ascii", b""),
+            (xyz.replace("float x", "float nx"), "ascii", b"1 2 3\n"),
+            (xyz, "ascii", b"1 2 x\n"),
+            (xyz, "ascii", b"1 2 3\n1 2 3\n"),
+            (xyz, "binary_little_endian", bytes(11)),
+        ):
+            with self.subTest(header=header, encoding=encoding), self.assertRaises(ValueError):
+                model.load_document(self.fixture(encoding, header, data))

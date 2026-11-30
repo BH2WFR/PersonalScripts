@@ -1,0 +1,22 @@
+ply
+format ascii 1.0
+comment Tilted quad with a separate wire and an isolated vertex
+element vertex 7
+property float x
+property float y
+property float z
+element face 1
+property list uchar int vertex_indices
+element edge 1
+property int vertex1
+property int vertex2
+end_header
+0 0 0
+2 0 0
+2 2 1
+0 2 1
+3 0 1
+3 2 2
+4 1 1
+4 0 1 2 3
+4 5

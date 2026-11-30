@@ -89,6 +89,7 @@ class MatrixEntry:
     matrix_uid: int = 0
     image_key: str | None = None
     align_z: Alignment = Alignment.ORIGINAL
+    glossy_surface: bool = False
 
     @property
     def label(self) -> str:
@@ -191,7 +192,7 @@ def load_file(path: Path, key: str | None = None, choices: tuple[ImportChoice, .
         for choice in choices:
             document = load_document(path, choice.key, region=choice.region,
                                      header=choice.header, delimiter=choice.delimiter,
-                                     allow_3d=choice.split_axis is not None)
+                                     allow_3d=choice.split_axis is not None, ply_vertices_only=choice.ply_vertices_only)
             if path.suffix.lower() == ".npz":
                 document = replace(document, include_file_prefix=choice.include_file_prefix)
             if choice.split_axis is None:

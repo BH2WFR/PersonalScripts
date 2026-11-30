@@ -10,9 +10,34 @@ from dataclasses import replace
 from PySide6 import QtCore, QtWidgets
 
 from .import_catalog import ImportCatalog, ImportChoice, ImportMember, SplitAxis
+from .ply_loader import PlyAction, PlyGeometry
 from .table_data import HeaderMode, TableRange
 from .ui_import_dialog import Ui_ImportDialog
 from .ui_split_array_dialog import Ui_SplitArrayDialog
+
+
+def choose_ply_geometry(parent: QtWidgets.QWidget, filename: str, geometry: PlyGeometry) -> tuple[PlyAction, bool]:
+    """Return the chosen PLY interpretation and whether to reuse it in this batch."""
+    dialog = QtWidgets.QMessageBox(parent)
+    dialog.setWindowTitle("Open PLY geometry")
+    dialog.setIcon(QtWidgets.QMessageBox.Icon.Question)
+    dialog.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+    dialog.setText(f"{filename}\n{geometry.summary()}")
+    apply_all = QtWidgets.QCheckBox("Apply to all remaining mixed-geometry PLY files in this batch", dialog)
+    apply_all.setChecked(True)
+    dialog.setCheckBox(apply_all)
+    open_points = dialog.addButton(PlyAction.POINTS.value, QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    mesh = dialog.addButton(PlyAction.GEOMETRY.value, QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    cancel = dialog.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
+    dialog.setDefaultButton(mesh)
+    dialog.setEscapeButton(cancel)
+    dialog.exec()
+    clicked = dialog.clickedButton()
+    choice = (PlyAction.GEOMETRY if clicked is mesh else
+              PlyAction.POINTS if clicked is open_points else PlyAction.SKIP)
+    remember = apply_all.isChecked()
+    dialog.deleteLater()
+    return choice, remember
 
 
 class ImportDialog(QtWidgets.QDialog, Ui_ImportDialog):

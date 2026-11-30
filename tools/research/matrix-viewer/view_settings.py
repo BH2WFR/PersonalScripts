@@ -123,6 +123,16 @@ class ViewSettingsDialog(QtWidgets.QDialog, Ui_ViewSettingsDialog):
         spatial = mode in (ViewMode.MATRIX, ViewMode.POINTS)
         window.color_lock_button.setEnabled(ready and spatial)
         overlay = window._overlay()
+        surfaces = [item.frame.surface for item in window.entries
+                    if item.visible and item.frame is not None and item.frame.surface is not None]
+        glossy_available = any(surface.glossy_eligible for surface in surfaces)
+        window.mesh_lines.setVisible(any(surface.lines is not None for surface in surfaces))
+        with QtCore.QSignalBlocker(window.mesh_lines):
+            window.mesh_lines.setChecked(window.surface_view.show_mesh_lines)
+        window.glossy_material.setEnabled(glossy_available)
+        with QtCore.QSignalBlocker(window.glossy_material):
+            window.glossy_material.setChecked(glossy_available and window.surface_view.glossy_requested)
+        window.material_color_button.setEnabled(window.glossy_material.isChecked() and not overlay)
         for view, button in self.scaling_buttons.items():
             button.setEnabled(window.scaling.available(view))
         self.source.setText(f"Editing: {window._channel_label(entry)}" if entry else "No matrix selected")

@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, cast
 import numpy as np
 from PySide6 import QtCore, QtWidgets
 from utils.qt_styles import set_button_style
+from utils.qt_widgets import show_cursor_tooltip
 
 from .data_model import Array, RealArray, ViewMode
 from .workspace import MatrixEntry, Setting, active_channel
@@ -51,12 +52,18 @@ def capture_view_properties(window: "WorkspaceWindow", entry: MatrixEntry) -> Vi
     frame = entry.frame
     if frame is None or entry.document.is_text or entry.selection.mode not in (ViewMode.MATRIX, ViewMode.POINTS):
         return ViewProperties()
-    color_rows: list[tuple[str, str]] = [("Shared by", "2D image / 3D surface"),
+    glossy = frame.surface is not None and frame.surface.glossy_eligible and window.glossy_material.isChecked()
+    color_rows: list[tuple[str, str]] = [("Scalar color mapping", "2D image only" if glossy else "2D image / 3D View"),
         ("Expand-only lock", str(window.color_range_lock.isChecked()))]
+    if glossy:
+        material = window.surface_view.canvas.material
+        color_rows.append(("3D glossy material", entry.color if window._overlay() else material.color))
     if not entry.visible:
         color_rows.append(("Current color range", "Not displayed (hidden channel)"))
     elif window._overlay():
         color_rows.append(("Current color range", "Not applicable: solid-color overlay"))
+    elif glossy and entry.selection.mode == ViewMode.POINTS:
+        color_rows.append(("Current color range", "Not applicable: glossy material"))
     elif frame.composite:
         color_rows.append(("Current color range", "Not applicable: original image colors"))
     else:
@@ -318,6 +325,11 @@ class MatrixPropertiesDialog(QtWidgets.QDialog, Ui_MatrixPropertiesDialog):
               ("File size", file_size), ("Complex", str(document.is_complex)),
               ("Writeable", str(source.flags.writeable)),
               ("Contiguous", f"C: {source.flags.c_contiguous}; F: {source.flags.f_contiguous}")])
+        if document.is_xyz_source:
+            topology = document.topology
+            group("Loaded geometry", [("Vertices", f"{len(document.array):,}"),
+                  ("Explicit edge segments", f"{len(topology.edges) if topology else 0:,}"),
+                  ("Polygon faces", f"{sum(len(cells) for cells in topology.face_groups) if topology else 0:,}")])
         if document.image_source is not None:
             image = document.image_source
             group("Image", [("File format", image.metadata.format), ("Stored mode", image.metadata.mode),
@@ -331,6 +343,11 @@ class MatrixPropertiesDialog(QtWidgets.QDialog, Ui_MatrixPropertiesDialog):
             ("Channel axis", str(selection.channel_axis) if selection.channel_axis is not None else "Not applicable")]
         if selection.coordinate_axis is not None:
             coordinate_rows.append(("Coordinate table", f"Axis {selection.coordinate_axis}; X/Y/Z order {selection.coordinate_order}"))
+        if selection.mode == ViewMode.POINTS:
+            for axis, (low, high) in (("X", crop.point_x), ("Y", crop.point_y)):
+                coordinate_rows.append((f"{axis} coordinate crop (inclusive)",
+                                        f"{low if low is not None else 'unbounded'} .. "
+                                        f"{high if high is not None else 'unbounded'}"))
         group("Current interpretation", [("Channel", active_channel(entry).label),
               ("Mode", entry.selection.mode.value), ("Visible", str(entry.visible)),
               ("Prepared shape", str(frame.scalar.shape) if frame is not None else "Not prepared"),
@@ -359,8 +376,17 @@ class MatrixPropertiesDialog(QtWidgets.QDialog, Ui_MatrixPropertiesDialog):
         self.statistics.setColumnWidth(0, 430)
         self.statistics.setRootIsDecorated(True)
         self.statistics.setAlternatingRowColors(True)
+        for tree in (self.metadata, self.statistics):
+            tree.itemDoubleClicked.connect(self._copy_cell)
         close = self.form_close
         close.rejected.connect(self.reject)
+
+    def _copy_cell(self, item: QtWidgets.QTreeWidgetItem, column: int) -> None:
+        """Copy the full text of the clicked property or statistic cell."""
+        text = item.text(column)
+        if text:
+            QtWidgets.QApplication.clipboard().setText(text)
+            show_cursor_tooltip("Copied to clipboard", duration_ms=600, parent=item.treeWidget())
 
     def _calculate(self) -> None:
         self.calculate.setEnabled(False)

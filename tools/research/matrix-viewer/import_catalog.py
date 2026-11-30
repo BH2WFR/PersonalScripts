@@ -18,9 +18,10 @@ from .array_validation import NUMERIC_KINDS, STRING_KINDS, validate_shape
 from .csv_loader import detect_delimiter
 from .excel_io import EXCEL_EXTENSIONS, PREVIEW_COLUMNS, PREVIEW_ROWS, inspect_excel
 from .mat_loader import inspect_mat
+from .ply_loader import PlyGeometry, inspect_ply
 from .table_data import HeaderMode, TableRange
 
-INSPECT_EXTENSIONS = frozenset({".npy", ".npz", ".mat", ".csv", ".txt", *EXCEL_EXTENSIONS})
+INSPECT_EXTENSIONS = frozenset({".npy", ".npz", ".mat", ".csv", ".txt", ".ply", *EXCEL_EXTENSIONS})
 
 
 class SplitAxis(IntEnum):
@@ -53,6 +54,7 @@ class ImportChoice:
     delimiter: str | None = None
     split_axis: SplitAxis | None = None
     include_file_prefix: bool = True
+    ply_vertices_only: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,7 @@ class ImportCatalog:
     text: bool = False
     delimiter: str | None = None
     preferred_key: str | None = None
+    ply_geometry: PlyGeometry | None = None
 
 
 def _numpy_member(stream: IO[bytes], key: str | None, label: str) -> ImportMember:
@@ -93,7 +96,7 @@ def inspect_source(path: Path, key: str | None = None) -> ImportCatalog:
     """Inspect dimensions/types and small table previews without decoding arrays.
 
     Args:
-        path: NPY/NPZ/MAT/XLSX/XLSM/XLS/CSV/TXT input.
+        path: NPY/NPZ/MAT/XLSX/XLSM/XLS/CSV/TXT or PLY input.
         key: Optional preferred archive member; unknown names are errors.
 
     Returns:
@@ -109,6 +112,10 @@ def inspect_source(path: Path, key: str | None = None) -> ImportCatalog:
     text = suffix in (".csv", ".txt")
     tabular = text or suffix in EXCEL_EXTENSIONS
     members: list[ImportMember] = []
+    if suffix == ".ply":
+        geometry = inspect_ply(path)
+        member = ImportMember(None, path.name, (geometry.points, 3), "PLY vertices")
+        return ImportCatalog(path, (member,), ply_geometry=geometry)
     if suffix == ".npy":
         with path.open("rb") as stream:
             members = [_numpy_member(stream, None, path.name)]

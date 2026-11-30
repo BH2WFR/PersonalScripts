@@ -1,85 +1,57 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ui version="4.0">
  <class>WorkspaceActions</class>
- <widget class="QWidget" name="WorkspaceActions">
-  <layout class="QHBoxLayout" name="tab_actions_layout">
-   <property name="leftMargin">
-    <number>0</number>
-   </property>
-   <property name="topMargin">
-    <number>0</number>
-   </property>
-   <property name="rightMargin">
-    <number>0</number>
-   </property>
-   <property name="bottomMargin">
-    <number>0</number>
-   </property>
-   <property name="spacing">
-    <number>2</number>
-   </property>
-   <item>
-    <widget class="QPushButton" name="extrema_button">
-     <property name="font">
-      <font>
-       <bold>true</bold>
-      </font>
-     </property>
-     <property name="text">
-      <string>Calculate extrema</string>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="VerticalSeparator" name="tab_actions_separator" />
-   </item>
-   <item>
-    <widget class="QPushButton" name="color_lock_button">
-     <property name="text">
-      <string>Lock color range</string>
-     </property>
-     <property name="checkable">
-      <bool>true</bool>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="QPushButton" name="profile_y_lock_button">
-     <property name="text">
-      <string>Lock Y range</string>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="QPushButton" name="profile_fit_button">
-     <property name="text">
-      <string>Fit curve</string>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="QPushButton" name="spatial_fit_button">
-     <property name="text">
-      <string>Fit view</string>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="QPushButton" name="view_settings_button">
-     <property name="text">
-      <string>View settings…</string>
-     </property>
-    </widget>
-   </item>
-  </layout>
+ <widget class="QToolBar" name="WorkspaceActions">
+  <property name="windowTitle"><string>View tools</string></property>
+  <property name="movable"><bool>false</bool></property>
+  <property name="floatable"><bool>false</bool></property>
+  <property name="toolButtonStyle"><enum>Qt::ToolButtonStyle::ToolButtonTextOnly</enum></property>
+  <action name="extrema_button">
+   <property name="text"><string>Calculate extrema</string></property>
+   <property name="iconText"><string>Extrema</string></property>
+  </action>
+  <action name="tab_actions_separator">
+   <property name="separator"><bool>true</bool></property>
+  </action>
+  <action name="color_lock_button">
+   <property name="text"><string>Lock color range</string></property>
+   <property name="iconText"><string>Lock color</string></property>
+   <property name="checkable"><bool>true</bool></property>
+  </action>
+  <action name="profile_y_lock_button">
+   <property name="text"><string>Lock Y range</string></property>
+   <property name="iconText"><string>Lock Y</string></property>
+   <property name="checkable"><bool>true</bool></property>
+  </action>
+  <action name="profile_fit_button">
+   <property name="text"><string>Fit curve</string></property>
+   <property name="iconText"><string>Fit</string></property>
+  </action>
+  <action name="spatial_fit_button">
+   <property name="text"><string>Fit view</string></property>
+   <property name="iconText"><string>Fit</string></property>
+  </action>
+  <action name="view_settings_button">
+   <property name="text"><string>View settings…</string></property>
+   <property name="iconText"><string>Settings…</string></property>
+  </action>
+  <action name="menu_separator">
+   <property name="separator"><bool>true</bool></property>
+  </action>
+  <action name="canvas_menu">
+   <property name="text"><string>Menu</string></property>
+   <property name="toolTip"><string>Open the current view's context menu</string></property>
+  </action>
+  <addaction name="extrema_button"/>
+  <addaction name="tab_actions_separator"/>
+  <addaction name="color_lock_button"/>
+  <addaction name="profile_y_lock_button"/>
+  <addaction name="profile_fit_button"/>
+  <addaction name="spatial_fit_button"/>
+  <addaction name="view_settings_button"/>
+  <addaction name="menu_separator"/>
+  <addaction name="canvas_menu"/>
  </widget>
- <customwidgets>
-  <customwidget>
-   <class>VerticalSeparator</class>
-   <extends>QFrame</extends>
-   <header>.qt_widgets</header>
-  </customwidget>
- </customwidgets>
- <resources />
- <connections />
+ <resources/>
+ <connections/>
 </ui>

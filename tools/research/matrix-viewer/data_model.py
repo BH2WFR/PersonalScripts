@@ -1,7 +1,7 @@
 """Load numeric data and prepare linked views without changing source values.
 
 Requirements: numpy, opencv-python, Pillow, scipy, h5py and openpyxl;
-xlrd for legacy XLS input.
+xlrd for legacy XLS input and gmsh for STEP geometry.
 Usage: imported by the viewer; CPU preparation can run in a worker thread.
 Numeric rank 3 is accepted only on request for splitting before workspace use.
 Unicode/byte strings use raw-only frames with no numeric buffers or meshes.
@@ -32,6 +32,9 @@ from .excel_io import EXCEL_EXTENSIONS, read_excel
 from .table_data import HeaderMode, TableRange
 from .array_validation import STRING_KINDS, validate_numeric_array, validate_source_array
 from .mat_loader import read_mat
+from .mesh_geometry import MeshTopology
+from .ply_loader import read_ply
+from .step_loader import read_step
 from .coordinates import AxisCoordinates, AxisMap
 
 if TYPE_CHECKING:
@@ -169,6 +172,13 @@ class Document:
     split_axis: int | None = None
     # Import display preference only; source path and archive key stay intact.
     include_file_prefix: bool = True
+    is_xyz_source: bool = False
+    topology: MeshTopology | None = None
+
+    @property
+    def supports_crop(self) -> bool:
+        """PLY opened with connectivity keeps its complete geometry in every view."""
+        return self.topology is None or self.path.suffix.lower() != ".ply"
 
     @property
     def is_text(self) -> bool:
@@ -244,13 +254,23 @@ class Crop:
 
     An end of None means the last source index. Y bounds apply only to matrices;
     signal mode uses X. Bounds always refer to the original selected array,
-    so applying another crop never accumulates offsets.
+    so applying another crop never accumulates offsets. Point-cloud X/Y limits
+    use the assigned coordinate columns in source units, with open ends allowed.
     """
 
     x_start: int = 0
     x_end: int | None = None
     y_start: int = 0
     y_end: int | None = None
+    point_x: tuple[float | None, float | None] = (None, None)
+    point_y: tuple[float | None, float | None] = (None, None)
+
+    def __post_init__(self) -> None:
+        for axis, (low, high) in (("X", self.point_x), ("Y", self.point_y)):
+            if any(v is not None and not np.isfinite(v) for v in (low, high)):
+                raise ValueError(f"{axis} bounds must be finite or blank.")
+            if low is not None and high is not None and low > high:
+                raise ValueError(f"{axis} minimum must not exceed its maximum.")
 
 
 @dataclass(frozen=True)
@@ -268,6 +288,9 @@ class SurfaceData:
     valid: BoolArray
     sampled_shape: tuple[int, int]
     colors: ColorArray | None = None
+    lines: IndexArray | None = None
+    verts: IndexArray | None = None
+    glossy_eligible: bool = False
 
 
 @dataclass(frozen=True)
@@ -279,6 +302,8 @@ class Frame:
     Raw retains selected cells before complex conversion or filtering.
     XY curves retain original X in x_values; clouds retain XYZ source records
     in point_coordinates, independently of their sampled display geometry.
+    A spatially cropped cloud maps these records back to their original indices
+    through point_source_indices.
     """
 
     scalar: RealArray
@@ -299,6 +324,9 @@ class Frame:
     x_grid: AxisCoordinates | None = None
     y_grid: AxisCoordinates | None = None
     xy: bool = False
+    point_source_indices: IndexArray | None = None
+    # Full-resolution finite displayed extrema, before color-range padding.
+    visible_bounds: tuple[float, float] | None = None
 
     @property
     def numeric_raw(self) -> Array | None:
@@ -320,17 +348,18 @@ class Frame:
 
 def load_document(path: Path, key: str | None = None, *, region: TableRange = TableRange(),
                   header: HeaderMode = HeaderMode.AUTO, delimiter: str | None = None,
-                  allow_3d: bool = False) -> Document:
+                  allow_3d: bool = False, ply_vertices_only: bool | None = None) -> Document:
     """Read one array or image, preserving numeric precision and image channels.
 
     Args:
-        path: Existing NPY, NPZ, MAT, Excel, numeric CSV/TXT or supported image file.
+        path: Existing NPY, NPZ, MAT, Excel, numeric CSV/TXT, PLY, STEP or image file.
         key: NPZ member, MAT variable or image matrix label. None chooses the
             first usable array, RGB grayscale for color images, or monochrome.
         region: One-based inclusive original table range for Excel/CSV/TXT only.
         header: Table header treatment, applied after selecting the range.
         delimiter: CSV/TXT delimiter; None auto-detects.
         allow_3d: Accept numeric rank 3 only for explicit splitting by load_file.
+        ply_vertices_only: True extracts vertices, False includes connectivity; None requires a choice for mixed PLY.
 
     Returns:
         Document containing numeric data, with RGB(A) image channel ordering.
@@ -343,7 +372,8 @@ def load_document(path: Path, key: str | None = None, *, region: TableRange = Ta
         Prints image loading, header and decoder diagnostics to the console.
     """
     try:
-        return _read_document(path, key, region, header, delimiter, allow_3d=allow_3d)
+        return _read_document(path, key, region, header, delimiter, allow_3d=allow_3d,
+                              ply_vertices_only=ply_vertices_only)
     except Exception as exc:
         if isinstance(exc, FileNotFoundError):
             reason = "The file does not exist or is no longer accessible."
@@ -363,7 +393,7 @@ def load_document(path: Path, key: str | None = None, *, region: TableRange = Ta
 
 
 def _read_document(path: Path, key: str | None, region: TableRange, header: HeaderMode,
-                   delimiter: str | None, *, allow_3d: bool = False) -> Document:
+                   delimiter: str | None, *, allow_3d: bool = False, ply_vertices_only: bool | None = None) -> Document:
     """Decode one source; the public boundary adds file context to failures."""
     if path.is_dir():
         raise IsADirectoryError(str(path))
@@ -398,6 +428,16 @@ def _read_document(path: Path, key: str | None, region: TableRange, header: Head
                 else:
                     details = "\n".join(problems)
                     raise ValueError(f"The NPZ archive has no supported nonempty 1D/2D numeric arrays.\n{details}")
+    elif suffix == ".ply":
+        points, topology = read_ply(path, vertices_only=ply_vertices_only)
+        provenance = ("PLY mesh: original XYZ vertices and connectivity." if topology is not None
+                      else "PLY point cloud: original XYZ coordinates.")
+        return Document(path, points, csv_headers=("X", "Y", "Z"), is_xyz_source=True,
+                        topology=topology, import_provenance=provenance)
+    elif suffix in (".stp", ".step"):
+        points, topology = read_step(path)
+        return Document(path, points, csv_headers=("X", "Y", "Z"), is_xyz_source=True,
+                        topology=topology, import_provenance="STEP display mesh: tessellated XYZ coordinates in mm.")
     elif suffix == ".npy":
         with path.open("rb") as stream:
             if stream.read(len(np.lib.format.MAGIC_PREFIX)) != np.lib.format.MAGIC_PREFIX:
@@ -577,6 +617,8 @@ def default_selection(document: Document, mode: ViewMode | None = None,
         return Selection(ViewMode.RAW, rank - 1, 0 if rank == 2 else None, None, 0, (0,) * rank)
     if mode == ViewMode.RAW:
         raise ValueError("Raw-only interpretation is reserved for string arrays.")
+    if mode is None and document.is_xyz_source:
+        mode = ViewMode.POINTS
     if mode is not None and mode in (ViewMode.XY, ViewMode.POINTS):
         count = 2 if mode == ViewMode.XY else 3
         if rank != 2 or count not in shape or np.iscomplexobj(document.array):
@@ -720,7 +762,7 @@ def _surface(data: RealArray, valid: BoolArray, max_edge: int,
         remap[used] = np.arange(len(used))
         cells[:, 1:] = remap[cells[:, 1:]]
     return SurfaceData(points[used], faces, yy.ravel()[used] + y_start, xx.ravel()[used] + x_start,
-                       mask.ravel()[used], (ny, nx))
+                       mask.ravel()[used], (ny, nx), glossy_eligible=True)
 
 
 def apply_value_limits(values: RealArray, valid: BoolArray, limits: Limits) -> tuple[RealArray, BoolArray, ClipArray]:
@@ -764,7 +806,7 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
         limits: Inclusive bounds; either hide or visually clamp outlying values.
             Nonfinite values always form gaps. Original scalar values remain intact.
         max_edge: Maximum surface edge length; zero keeps every sample.
-        crop: Inclusive source-index region; defaults to the complete array.
+        crop: Inclusive source-index region and optional point-cloud X/Y limits.
         max_points: Point-cloud preview limit; zero displays every valid point.
 
     Returns:
@@ -780,7 +822,9 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
                      empty, np.empty(0, dtype=np.int8), Limits(), raw=document.array)
     if max_edge < 0 or max_edge == 1:
         raise ValueError("Surface edge limit must be zero (full resolution) or at least 2.")
-    if is_phase_view(document, selection):
+    if not document.supports_crop:
+        crop, limits = Crop(), Limits()
+    elif is_phase_view(document, selection):
         limits = Limits()
     if limits.lower is not None and limits.upper is not None and limits.lower > limits.upper:
         raise ValueError("Filter minimum must not exceed maximum.")
@@ -789,6 +833,7 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
     if max_points < 0:
         raise ValueError("Point limit must be nonnegative.")
     coordinates: RealArray | None = None
+    point_source_indices: IndexArray | None = None
     x_values: RealArray | None = None
     x_grid = document.axes[selection.x_axis] if document.axes else None
     y_grid = document.axes[selection.y_axis] if document.axes and selection.y_axis is not None else None
@@ -801,11 +846,26 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
         samples = document.numeric_array.T if axis == 0 else document.numeric_array
         raw = samples[_crop_slice(crop.x_start, crop.x_end, len(samples), "Sample"), :][:, selection.coordinate_order]
         coordinate_data = cast(RealArray, raw)
-        scalar, rgb = coordinate_data[:, -1], None
         if selection.mode == ViewMode.XY:
             x_values = coordinate_data[:, 0]
         else:
+            if crop.point_x != (None, None) or crop.point_y != (None, None):
+                keep = np.ones(len(raw), dtype=np.bool_)
+                for axis, (low, high) in enumerate((crop.point_x, crop.point_y)):
+                    if low is None and high is None:
+                        continue
+                    values = coordinate_data[:, axis]
+                    keep &= np.isfinite(values)
+                    if low is not None:
+                        keep &= values >= low
+                    if high is not None:
+                        keep &= values <= high
+                local = np.flatnonzero(keep)
+                point_source_indices = local.astype(np.int64, copy=False) + crop.x_start
+                coordinate_data = coordinate_data[local]
+                raw = coordinate_data
             coordinates = coordinate_data
+        scalar, rgb = coordinate_data[:, -1], None
     else:
         raw = _extract_raw(document, selection, crop)
         scalar, rgb = _extract(document, selection, crop)
@@ -821,7 +881,8 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
         valid &= np.isfinite(x_values)
     display_scalar, valid, clip_kind = apply_value_limits(scalar, valid, limits)
     finite = display_scalar[valid]
-    low, high = (float(np.min(finite)), float(np.max(finite))) if finite.size else (0.0, 1.0)
+    visible_bounds = (finite.min().item(), finite.max().item()) if finite.size else None
+    low, high = (float(visible_bounds[0]), float(visible_bounds[1])) if visible_bounds is not None else (0.0, 1.0)
     if low == high:
         padding = max(abs(low) * 1e-6, 0.5)
         low, high = low - padding, high + padding
@@ -833,17 +894,22 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
             display = np.where(valid, display_scalar, np.nan)
         else:
             color_data = rgb if rgb is not None else scalar[..., None]
-            color = np.asarray(color_data, dtype=np.float64)
             # Derived luminance is float64 but retains the original image units.
             color_dtype = source.pixels.dtype if monochrome and source is not None else color_data.dtype
-            if np.issubdtype(color_dtype, np.integer):
-                integer_dtype = cast(np.dtype[IntegerScalar], color_dtype)
-                color = color / np.iinfo(integer_dtype).max
-            color = np.nan_to_num(np.clip(color, 0, 1))
-            rgba = np.ones((*scalar.shape, 4), dtype=np.float64)
-            rgba[..., :3] = color[..., :3]
-            rgba[..., 3] = valid * (color[..., 3] if color.shape[-1] == 4 else 1)
-            display = (rgba * 255).astype(np.uint8)
+            if color_data.dtype == np.uint8 and color_dtype == np.uint8:
+                color_bytes = color_data
+            else:
+                scaled = np.array(color_data, dtype=np.float64, copy=True)
+                if np.issubdtype(color_dtype, np.integer):
+                    scaled /= np.iinfo(cast(np.dtype[IntegerScalar], color_dtype)).max
+                np.clip(scaled, 0, 1, out=scaled)
+                np.nan_to_num(scaled, copy=False)
+                scaled *= 255
+                color_bytes = scaled.astype(np.uint8)
+            display = np.empty((*scalar.shape, 4), dtype=np.uint8)
+            display[..., :3] = color_bytes[..., :3]
+            np.multiply(valid, color_bytes[..., 3] if color_bytes.shape[-1] == 4 else 255,
+                        out=display[..., 3], dtype=np.uint8)
         surface = _surface(scalar, valid, max_edge, crop.x_start, crop.y_start)
         if x_grid is not None:
             surface.points[:, 0] = x_grid.mapping.array(surface.points[:, 0])
@@ -862,15 +928,22 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
                 outline |= (region != 0) & (interior == 0)
     elif coordinates is not None:
         indices = np.flatnonzero(valid).astype(np.int64, copy=False)
-        if max_points and len(indices) > max_points:
+        topology = document.topology if selection.coordinate_axis == 1 else None
+        if topology is None and max_points and len(indices) > max_points:
             indices = indices[np.linspace(0, len(indices) - 1, max_points, dtype=np.int64)]
-        surface = SurfaceData(np.asarray(coordinates[indices], dtype=np.float64),
-                              np.empty(0, dtype=np.int64), indices + crop.x_start,
-                              np.zeros(len(indices), dtype=np.int64), valid[indices], (1, len(indices)))
+        rows = indices + crop.x_start if point_source_indices is None else point_source_indices[indices]
+        faces, lines, verts = (topology.render_cells(len(document.array), rows) if topology is not None
+                               else (np.empty(0, dtype=np.int64), None, None))
+        step_geometry = (document.is_xyz_source and selection.coordinate_axis == 1
+                         and document.path.suffix.lower() in {".step", ".stp"})
+        surface = SurfaceData(np.asarray(coordinates[indices], dtype=np.float64), faces, rows,
+                              np.zeros(len(indices), dtype=np.int64), valid[indices], (1, len(indices)),
+                              lines=lines, verts=verts, glossy_eligible=topology is not None or step_geometry)
     return Frame(scalar, valid, display, (low, high), surface, composite,
                  display_scalar, clip_kind, limits, outline,
                  crop.x_start, crop.y_start if selection.mode == ViewMode.MATRIX else 0,
-                 raw, x_values, coordinates, x_grid, y_grid, selection.mode == ViewMode.XY)
+                 raw, x_values, coordinates, x_grid, y_grid, selection.mode == ViewMode.XY,
+                 point_source_indices, visible_bounds)
 
 
 def export_array(frame: Frame, mode: ExportMode = ExportMode.PROCESSED) -> RealArray:

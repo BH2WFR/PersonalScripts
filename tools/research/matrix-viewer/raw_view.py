@@ -13,7 +13,7 @@ from typing import cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from .data_model import Frame, ImageMember, ImageSource, SourceArray
+from .data_model import Frame, ImageMember, ImageSource, IndexArray, SourceArray
 from .ui_raw_data_view import Ui_RawDataView
 
 MAX_COPY_CELLS = 1_000_000
@@ -35,6 +35,7 @@ class ArrayTableModel(QtCore.QAbstractTableModel):
         super().__init__(parent)
         self.array: SourceArray | None = None
         self.row_start = 0
+        self.source_rows: IndexArray | None = None
         self.column_start = 0
         self.column_labels: tuple[str, ...] = ()
         self.hexadecimal = False
@@ -57,6 +58,7 @@ class ArrayTableModel(QtCore.QAbstractTableModel):
         self.array = raw[:, None] if raw.ndim == 1 else raw
         coordinates = frame.point_coordinates is not None or frame.xy
         self.row_start = frame.x_start if raw.ndim == 1 or coordinates else frame.y_start
+        self.source_rows = frame.point_source_indices
         self.column_start = 0 if raw.ndim == 1 or coordinates else frame.x_start
         self.column_labels = (("X", "Y", "Z") if frame.point_coordinates is not None else
                               ("X", "Y") if frame.xy else labels)
@@ -107,6 +109,7 @@ class ArrayTableModel(QtCore.QAbstractTableModel):
         """Release source data when the last matrix leaves the workspace."""
         self.beginResetModel()
         self.array = None
+        self.source_rows = None
         self.column_labels = ()
         self.hexadecimal = self.hex_available = False
         self.endResetModel()
@@ -152,11 +155,15 @@ class ArrayTableModel(QtCore.QAbstractTableModel):
         if role != QtCore.Qt.ItemDataRole.DisplayRole:
             return None
         if orientation == QtCore.Qt.Orientation.Vertical:
-            return str(self.row_start + section)
+            return str(self.source_row(section)) if 0 <= section < self.rowCount() else None
         source_column = self.column_start + section
         if source_column < len(self.column_labels):
             return f"{source_column}: {self.column_labels[source_column]}"
         return str(source_column)
+
+    def source_row(self, row: int) -> int:
+        """Return the original record number for a visible table row."""
+        return self.row_start + row if self.source_rows is None else int(self.source_rows[row])
 
 
 class RawDataView(QtWidgets.QWidget, Ui_RawDataView):
@@ -247,7 +254,8 @@ class RawDataView(QtWidgets.QWidget, Ui_RawDataView):
         array = self.model.array
         if array is None:
             return
-        self.row.setRange(self.model.row_start, self.model.row_start + self.model.rowCount() - 1)
+        count = self.model.rowCount()
+        self.row.setRange(self.model.source_row(0) if count else 0, self.model.source_row(count - 1) if count else 0)
         self.column.setRange(self.model.column_start, self.model.column_start + self.model.columnCount() - 1)
         self._set_column_width(self.column_width.value())
 
@@ -291,7 +299,13 @@ class RawDataView(QtWidgets.QWidget, Ui_RawDataView):
                 header.resizeSection(column, width)
 
     def _go_to(self) -> None:
-        index = self.model.index(self.row.value() - self.model.row_start, self.column.value() - self.model.column_start)
+        if not self.model.rowCount():
+            return
+        row = self.row.value() - self.model.row_start
+        if self.model.source_rows is not None:
+            row = min(int(self.model.source_rows.searchsorted(self.row.value())), self.model.rowCount() - 1)
+            self.row.setValue(self.model.source_row(row))
+        index = self.model.index(row, self.column.value() - self.model.column_start)
         self.table.setCurrentIndex(index)
         self.table.scrollTo(index, QtWidgets.QAbstractItemView.ScrollHint.PositionAtCenter)
 

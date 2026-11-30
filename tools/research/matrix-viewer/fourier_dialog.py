@@ -70,12 +70,14 @@ class FourierDialog(QtWidgets.QDialog, Ui_FourierDialog):
             self.direction.setCurrentIndex(self.direction.findData(TransformDirection.INVERSE))
         matrix = selection.mode == ViewMode.MATRIX
         self.range.addItem("Full 2D matrix" if matrix else "Full 1D signal", TransformRange.FULL)
-        self.range.addItem("Cropped 2D matrix (X/Y + Z bounds)" if matrix else
-                           "Cropped 1D signal (X + value bounds)", TransformRange.CROP)
+        if document.supports_crop:
+            self.range.addItem("Cropped 2D matrix (X/Y + Z bounds)" if matrix else
+                               "Cropped 1D signal (X + value bounds)", TransformRange.CROP)
         if selection.mode == ViewMode.MATRIX and index is not None:
             identity = f"{'Row' if row else 'Column'} {index}"
             self.range.addItem(f"Full 1D Slice — {identity}", TransformRange.FULL_SLICE)
-            self.range.addItem(f"Cropped 1D Slice — {identity} (X/Y + Z bounds)", TransformRange.SLICE)
+            if document.supports_crop:
+                self.range.addItem(f"Cropped 1D Slice — {identity} (X/Y + Z bounds)", TransformRange.SLICE)
         for key in document.keys:
             if key not in (ImageMember.RGB_COLOR, ImageMember.RGBA_COLOR, ImageMember.MONO_COLOR):
                 self.channel.addItem(key, key)
@@ -212,8 +214,9 @@ class FourierDialog(QtWidgets.QDialog, Ui_FourierDialog):
         restricted = full_complex or phase
         matrix = self.selection.mode == ViewMode.MATRIX
         extent = ("X/Y only" if matrix else "X only") if restricted else ("X/Y + Z bounds" if matrix else "X + value bounds")
-        self.range.setItemText(self.range.findData(TransformRange.CROP),
-                               f"Cropped {'2D matrix' if matrix else '1D signal'} ({extent})")
+        cropped = self.range.findData(TransformRange.CROP)
+        if cropped >= 0:
+            self.range.setItemText(cropped, f"Cropped {'2D matrix' if matrix else '1D signal'} ({extent})")
         sliced = self.range.findData(TransformRange.SLICE)
         if sliced >= 0:
             self.range.setItemText(sliced, f"Cropped 1D Slice — {'Row' if self.row else 'Column'} {self.index} ({extent})")

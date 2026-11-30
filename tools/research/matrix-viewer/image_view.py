@@ -25,6 +25,7 @@ from pyqtgraph.graphicsItems.ViewBox.ViewBox import ViewBox
 from .data_model import DEFAULT_CLIP_COLOR, ColorArray, Frame, format_sample
 from .plot_support import AxisFooterLabel, EndpointAxis, NavigationViewBox, RangeLabel, compact_axis, graphics_scene, pyside_graphics_view
 from .workspace import RenderLayer
+from .cursor_readings import raster_sample
 from .value_markers import MarkerStyle, nonfinite_mask
 from .coordinates import AxisMap
 from .render_style import DEFAULT_POINT_SIZE, ImageStyle
@@ -32,6 +33,19 @@ from .ui_image_view import Ui_ImageView
 
 PLOT_CONTENT_MARGIN = 2
 IMAGE_FIT_PADDING = 0.02
+# Qt's raster engine uses signed 16-bit coordinates for large image draws.
+QT_RASTER_MAX_EDGE = 32767
+
+
+class MatrixImageItem(pg.ImageItem):
+    """Let Qt shrink display-ready color pixels while keeping magnified samples sharp."""
+
+    def paint(self, painter: QtGui.QPainter, *args: object) -> None:
+        if self.image is not None and self.image.ndim == 3 and not self.autoDownsample:
+            transform = painter.deviceTransform()
+            shrink = max(abs(transform.m11()), abs(transform.m22())) < 1
+            painter.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform, shrink)
+        super().paint(painter, *args)
 
 
 def _color_map(name: str, *, source: str | None = None) -> pg.ColorMap:
@@ -47,6 +61,9 @@ class ImageView(QtWidgets.QWidget, Ui_ImageView):
     Args:
         parent: Optional owning Qt widget.
     """
+
+    cursor_samples = QtCore.Signal(str, str, object)
+    single_cursor_sample = QtCore.Signal(str, str, str, str)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -93,8 +110,7 @@ class ImageView(QtWidgets.QWidget, Ui_ImageView):
         self.view_box.setAspectLocked(True)
         self.plot.setMenuEnabled(False)
         self.view_box.setMouseMode(ViewBox.PanMode)
-        self.item = pg.ImageItem(axisOrder="row-major")
-        self.item.setOpts(autoDownsample=True)
+        self.item = MatrixImageItem(axisOrder="row-major")
         self.plot.addItem(self.item)
         self.points = pg.ScatterPlotItem()
         self.plot.addItem(self.points)
@@ -139,9 +155,12 @@ class ImageView(QtWidgets.QWidget, Ui_ImageView):
         self.frame = frame
         self._axis_labels(frame)
         self.readout.setText("Move over the image to inspect a pixel")
-        self.item.setImage(frame.image, autoLevels=False, levels=(0, 255) if frame.composite else levels)
         # Pixel centers coincide with the integer coordinates of the 3D mesh.
         h, w = frame.scalar.shape
+        direct_color = frame.composite and max(h, w) <= QT_RASTER_MAX_EDGE
+        color_levels = None if direct_color else (0, 255)
+        self.item.setImage(frame.image, autoLevels=False, levels=color_levels if frame.composite else levels,
+                           autoDownsample=not direct_color)
         self.item.setRect(frame.x_mapping.forward(frame.x_start - 0.5), frame.y_mapping.forward(frame.y_start - 0.5),
                           w * frame.x_mapping.scale, h * frame.y_mapping.scale)
         self.bar.setVisible(not frame.composite)
@@ -150,7 +169,7 @@ class ImageView(QtWidgets.QWidget, Ui_ImageView):
             # setOpts supports clearing the LUT; setLookupTable's annotation omits None.
             # Override any initial deferred colorbar levels after setImage, so
             # the first RGB(A) image is not saturated into an all-white preview.
-            self.item.setOpts(lut=None, levels=(0, 255))
+            self.item.setOpts(lut=None, levels=color_levels)
         else:
             self._cmap = _color_map(cmap, source="matplotlib")
             self.bar.setColorMap(self._cmap)
@@ -457,21 +476,17 @@ class ImageView(QtWidgets.QWidget, Ui_ImageView):
 
     def _hover(self, position: QtCore.QPointF) -> None:
         if self._layers:
+            if not self.view_box.sceneBoundingRect().contains(position.x(), position.y()):
+                return
             point = self.view_box.mapSceneToView(position)
-            labels = [f"Display x={point.x():.6g}, y={point.y():.6g}"]
-            for layer in self._layers:
-                frame = layer.frame
-                column = math.floor(frame.x_mapping.then(layer.x).inverse(point.x()) + 0.5)
-                row = math.floor(frame.y_mapping.then(layer.y).inverse(point.y()) + 0.5)
-                x, y = column - frame.x_start, row - frame.y_start
-                if 0 <= x < frame.scalar.shape[1] and 0 <= y < frame.scalar.shape[0]:
-                    suffix = (" [nonfinite marker; original value]" if layer.markers.show_nonfinite
-                              and not np.isfinite(frame.scalar[y, x]) else " [hidden/nonfinite]" if not frame.valid[y, x] else "")
-                    labels.append(f"{layer.label}: source ({column}, {row}), value={format_sample(frame.scalar, y, x)}{suffix}")
-            self.readout.setText(" | ".join(labels))
+            samples = tuple(sample for layer in self._layers
+                            if (sample := raster_sample(layer, point.x(), point.y())) is not None)
+            self.readout.setText(f"Display X={point.x():.6g}  Y={point.y():.6g}")
+            self.cursor_samples.emit("Col, row", "Value", samples)
             return
         if self.frame is None or not self.plot.sceneBoundingRect().contains(position.x(), position.y()):
             self.readout.setText("Outside image")
+            self.single_cursor_sample.emit("Col, row", "Value", "—", "—")
             return
         point = self.item.mapFromScene(position.x(), position.y())
         # mapFromScene is in image-local coordinates (pixel edges, not centers).
@@ -479,6 +494,7 @@ class ImageView(QtWidgets.QWidget, Ui_ImageView):
         h, w = self.frame.scalar.shape
         if not (0 <= x < w and 0 <= y < h):
             self.readout.setText("Outside image")
+            self.single_cursor_sample.emit("Col, row", "Value", "—", "—")
             return
         value = format_sample(self.frame.scalar, y, x)
         suffix = "  [filtered / nonfinite]" if not self.frame.valid[y, x] else ""
@@ -488,7 +504,8 @@ class ImageView(QtWidgets.QWidget, Ui_ImageView):
             suffix = f"  [clamped to {format_sample(self.frame.display_scalar, y, x)}]"
         label = "luminance" if self.frame.composite else "value"
         column, row = x + self.frame.x_start, y + self.frame.y_start
-        coordinates = (f"{self.frame.x_grid.label()}={self.frame.x_mapping.forward(column):.6g}   "
-                       f"{self.frame.y_grid.label('Y')}={self.frame.y_mapping.forward(row):.6g}   "
-                       if self.frame.x_grid is not None and self.frame.y_grid is not None else "")
-        self.readout.setText(f"{coordinates}column={column}   row={row}   {label}={value}{suffix}")
+        display = self.view_box.mapSceneToView(position)
+        x_label = self.frame.x_grid.label() if self.frame.x_grid is not None else "X"
+        y_label = self.frame.y_grid.label("Y") if self.frame.y_grid is not None else "Y"
+        self.readout.setText(f"Display {x_label}={display.x():.6g}  {y_label}={display.y():.6g}")
+        self.single_cursor_sample.emit("Col, row", label.capitalize(), f"{column}, {row}", value + suffix)

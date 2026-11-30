@@ -17,11 +17,127 @@ class _ViewItemOptionFields(Protocol):
     checkState: QtCore.Qt.CheckState
 
 
+class ChannelItem(QtWidgets.QTreeWidgetItem):
+    """Sort siblings by manual position while Qt preserves selection and cell widgets."""
+
+    rank: int = 0
+
+    def __lt__(self, other: QtWidgets.QTreeWidgetItem) -> bool:
+        return self.rank < other.rank if isinstance(other, ChannelItem) else super().__lt__(other)
+
+
 class ChannelTree(QtWidgets.QTreeWidget):
     """Expose whether the current mouse click targeted a native check indicator."""
 
     checkbox_click: bool = False
     selection_gesture: bool = False
+    reordered = QtCore.Signal(object, object)
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setDragDropMode(QtWidgets.QAbstractItemView.DragDropMode.InternalMove)
+        self.setDefaultDropAction(QtCore.Qt.DropAction.MoveAction)
+        self.setDropIndicatorShown(False)
+        self._drag_ids: set[int] = set()
+        self._drag_parent: int | None = None
+        self._indicator = QtWidgets.QRubberBand(QtWidgets.QRubberBand.Shape.Line, self.viewport())
+
+    def startDrag(self, supportedActions: QtCore.Qt.DropAction) -> None:
+        """Drag selected siblings as a block. A selected matrix includes its children."""
+        if self.checkbox_click:
+            return
+        rows = [item for item in self.selectedItems() if item.parent() is None or not item.parent().isSelected()]
+        if not rows or any(item.parent() is not rows[0].parent() for item in rows):
+            return
+        role = QtCore.Qt.ItemDataRole.UserRole
+        parent = rows[0].parent()
+        self._drag_parent = int(parent.data(0, role)) if parent is not None else None
+        self._drag_ids = {int(item.data(0, role)) for item in rows}
+        drag = QtGui.QDrag(self)
+        drag.setMimeData(self.mimeData(rows))
+        try:
+            drag.exec(QtCore.Qt.DropAction.MoveAction)
+        finally:
+            self._drag_ids.clear()
+            self._indicator.hide()
+            drag.deleteLater()
+
+    def _drop_slot(self, point: QtCore.QPoint) -> tuple[QtWidgets.QTreeWidgetItem, int, int] | None:
+        """Resolve a viewport position to a sibling insertion slot and its screen Y."""
+        if not self.viewport().rect().contains(point):
+            return None
+        target = self.itemAt(point)
+        root = self.invisibleRootItem()
+        if target is None:
+            target = root.child(root.childCount() - 1)
+            if target is None:
+                return None
+            while target.isExpanded() and target.childCount():
+                target = target.child(target.childCount() - 1)
+            after = True
+        else:
+            after = point.y() >= self.visualItemRect(target).center().y()
+        parent = target.parent()
+        if self._drag_parent is None:
+            if parent is not None:
+                target, after = parent, True
+            parent = root
+        elif parent is None and int(target.data(0, QtCore.Qt.ItemDataRole.UserRole)) == self._drag_parent:
+            return target, 0, self.visualItemRect(target).bottom()
+        elif parent is None or int(parent.data(0, QtCore.Qt.ItemDataRole.UserRole)) != self._drag_parent:
+            return None
+        slot = parent.indexOfChild(target) + int(after)
+        if after:
+            while target.isExpanded() and target.childCount():
+                target = target.child(target.childCount() - 1)
+        rect = self.visualItemRect(target)
+        return parent, slot, rect.bottom() if after else rect.top()
+
+    def dragEnterEvent(self, event: QtGui.QDragEnterEvent) -> None:
+        if event.source() is self and self._drag_ids:
+            event.setDropAction(QtCore.Qt.DropAction.MoveAction)
+            event.accept()
+        else:
+            event.ignore()  # Let the window handle files dropped over the tree.
+
+    def dragMoveEvent(self, event: QtGui.QDragMoveEvent) -> None:
+        super().dragMoveEvent(event)  # Retain native edge auto-scroll.
+        slot = self._drop_slot(event.position().toPoint()) if event.source() is self and self._drag_ids else None
+        if slot is None:
+            self._indicator.hide()
+            event.ignore()
+            return
+        self._indicator.setGeometry(0, max(0, slot[2] - 1), self.viewport().width(), 2)
+        self._indicator.show()
+        event.setDropAction(QtCore.Qt.DropAction.MoveAction)
+        event.accept()
+
+    def dragLeaveEvent(self, event: QtGui.QDragLeaveEvent) -> None:
+        self._indicator.hide()
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event: QtGui.QDropEvent) -> None:
+        slot = self._drop_slot(event.position().toPoint()) if event.source() is self and self._drag_ids else None
+        if slot is None:
+            event.ignore()
+            return
+        parent, index, _ = slot
+        siblings = [parent.child(i) for i in range(parent.childCount())]
+        role = QtCore.Qt.ItemDataRole.UserRole
+        moved = [item for item in siblings if int(item.data(0, role)) in self._drag_ids]
+        if len(moved) != len(self._drag_ids):
+            event.ignore()
+            return
+        before = [item for item in siblings[:index] if int(item.data(0, role)) not in self._drag_ids]
+        after = [item for item in siblings[index:] if int(item.data(0, role)) not in self._drag_ids]
+        ordered = before + moved + after
+        if ordered != siblings:
+            for rank, item in enumerate(ordered):
+                cast(ChannelItem, item).rank = rank
+            parent.sortChildren(0, QtCore.Qt.SortOrder.AscendingOrder)
+            self.reordered.emit(self._drag_parent, tuple(int(item.data(0, role)) for item in ordered))
+        event.setDropAction(QtCore.Qt.DropAction.MoveAction)
+        event.accept()
 
     def check_rect(self, item: QtWidgets.QTreeWidgetItem) -> QtCore.QRect:
         """Return the native checkbox rectangle, or an empty rectangle for groups."""

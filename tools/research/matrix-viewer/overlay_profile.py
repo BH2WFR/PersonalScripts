@@ -6,11 +6,11 @@ Each layer keeps independent nonfinite colors and clipping emphasis.
 Render snapshots carry shared multi-mode line widths/sample diameters and
 per-channel rendering modes, line patterns, point shapes and colors. All style
 changes reuse numerical derivative caches. Clipping caps remain solid emphasis.
-Hover readouts use one header line for source coordinates and an elided matrix
-name; full readings remain in the tooltip without resizing the plot.
+The header shows aligned X; the workspace cursor table reports each source sample.
 Derivative omission/jump totals share the header; explanations stay in tooltips.
 """
 
+from bisect import bisect_left
 from time import perf_counter
 
 import numpy as np
@@ -18,6 +18,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 import pyqtgraph as pg
 
 from .clipping import clip_curve
+from .cursor_readings import CursorSample
 from .data_model import FloatArray, RealArray
 from .derivatives import DerivativeResult, differentiate
 from .profile_view import CurvePane, ProfileView, _compact_sample, profile_pen
@@ -30,10 +31,12 @@ class OverlayProfile(ProfileView):
     """Overlay independent matrices while retaining the normal profile controls."""
 
     settings_changed = QtCore.Signal()
+    cursor_samples = QtCore.Signal(str, str, object)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         self._series: tuple[ProfileSeries, ...] = ()
         self._cache: dict[tuple[object, ...], DerivativeResult] = {}
+        self._cursor_indices: dict[tuple[object, ...], np.ndarray] = {}
         self._drawn: list[tuple[object, ...] | None] = [None, None]
         self._items: list[list[pg.PlotDataItem]] = [[], []]
         super().__init__(parent)
@@ -58,6 +61,7 @@ class OverlayProfile(ProfileView):
             reset: Fit the currently visible curve canvas.
         """
         if tuple(item.key for item in series) != tuple(item.key for item in self._series):
+            self.cursor_samples.emit("Source X", "dy/dx" if self.tabs.currentIndex() == 1 else "Y", ())
             self.signal_pane.invalidate_extrema()
             self.derivative_pane.invalidate_extrema()
             self.derivative_note.setText("Not calculated" if series else "No selection")
@@ -69,6 +73,7 @@ class OverlayProfile(ProfileView):
         for pane in (self.signal_pane, self.derivative_pane):
             pane.plot_item.getAxis("bottom").enableAutoSIPrefix(not physical)
         active = {item.key for item in series}
+        self._cursor_indices = {key: order for key, order in self._cursor_indices.items() if key in active}
         self._cache = {key: value for key, value in self._cache.items() if key in active}
         self._draw_signal()
         self.signal_pane.range_notes.setVisible(bool(series))
@@ -224,37 +229,42 @@ class OverlayProfile(ProfileView):
 
     def _hover_series(self, position: QtCore.QPointF, derivative: bool) -> None:
         pane = self.derivative_pane if derivative else self.signal_pane
-        if not pane.plot_item.sceneBoundingRect().contains(position.x(), position.y()):
+        if not pane.view_box.sceneBoundingRect().contains(position.x(), position.y()):
             return
         point = pane.view_box.mapSceneToView(position)
         pane.crosshair.setValue(point.x())
         pane.crosshair.show()
-        labels = [f"Display X={point.x():.6g}"]
-        nearest: tuple[float, str, str] | None = None
+        self.readout.setText(f"Display X={point.x():.6g}")
+        samples: list[CursorSample] = []
         for series in self._series:
-            source_x = np.asarray(series.source_x, dtype=np.float64)
-            finite = np.flatnonzero(np.isfinite(source_x))
-            if not len(finite):
+            source_x = series.source_x
+            order = self._cursor_indices.get(series.key)
+            if order is None:
+                finite = np.flatnonzero(np.isfinite(source_x))
+                order = finite[np.argsort(source_x[finite], kind="stable")]
+                self._cursor_indices[series.key] = order
+            if not len(order):
                 continue
             target = series.mapping.inverse(point.x())
-            if target < np.min(source_x[finite]) or target > np.max(source_x[finite]):
+            if target < source_x[order[0]] or target > source_x[order[-1]]:
                 continue
-            index = int(finite[np.argmin(np.abs(source_x[finite] - target))])
-            result = self._cache.get(series.key)
-            value = (f"dy/dx={result.values[index]:.8g}" if result is not None and result.valid[index] else "undefined") if derivative else f"Y={_compact_sample(series.values, index)}"
-            reading = f"X={_compact_sample(series.source_x, index)}, {value}"
-            labels.append(f"{series.label}: source {reading}")
-            shown = (float(result.values[index]) if result is not None and result.valid[index] else float("nan")) if derivative else float(series.shown[index])
-            distance = abs(shown - point.y()) if np.isfinite(shown) and series.valid[index] else float("inf")
-            if nearest is None or distance < nearest[0]:
-                nearest = (distance, series.label, reading)
-        if nearest is None:
-            self.readout.setText(labels[0])
-        else:
-            name_width = max(30, self.readout.width() - self.readout.fontMetrics().horizontalAdvance(nearest[2]) - 18)
-            name = self.readout.fontMetrics().elidedText(nearest[1], QtCore.Qt.TextElideMode.ElideMiddle, name_width)
-            self.readout.setText(f"{name} | {nearest[2]}")
-        self.readout.setToolTip("\n".join(labels))
+            # Search only finite samples, including for unsorted XY input.
+            right = bisect_left(order, target, key=source_x.__getitem__)
+            index = int(order[right])
+            if right and target - source_x[order[right - 1]] < source_x[index] - target:
+                index = int(order[right - 1])
+            if derivative:
+                result = self._cache.get(series.key)
+                value = ("pending" if result is None else
+                         _compact_sample(result.values, index) if result.valid[index] else "undefined")
+            else:
+                value = _compact_sample(series.values, index)
+                if series.clipped[index]:
+                    value += f" → {_compact_sample(series.shown, index)}"
+                elif not series.valid[index] and np.isfinite(series.values[index]):
+                    value += " (hidden)"
+            samples.append(CursorSample(series.layer.uid, _compact_sample(source_x, index), value))
+        self.cursor_samples.emit("Source X", "dy/dx" if derivative else "Y", tuple(samples))
 
     def _hover(self, position: QtCore.QPointF) -> None:
         self._hover_series(position, False)

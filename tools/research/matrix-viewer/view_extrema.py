@@ -4,16 +4,13 @@ Requirements: existing NumPy/PySide6. Rendering retains its own finite range
 calculations. This module scans full-resolution samples only after a button
 click, includes source infinities, applies finite-value crop/clamp settings,
 and rejects stale results after data/slice changes. No timers or polling.
-Busy actions transfer keyboard focus to their own tab bar before disabling,
-preventing Qt from focusing tree color buttons and scrolling away checkboxes.
 """
 
 from dataclasses import dataclass
-from functools import partial
 from typing import TYPE_CHECKING
 
 import numpy as np
-from PySide6 import QtCore
+from PySide6 import QtCore, QtWidgets
 
 from .data_model import BoolArray, RealArray, ViewMode
 from .profile_view import CurvePane, ProfileView
@@ -104,24 +101,24 @@ class ViewExtrema(QtCore.QObject):
         self.window = window
         self._jobs: dict[int, _Job] = {}
         self._number = 0
-        window.extrema_button.clicked.connect(self.calculate_current)
+        window.extrema_button.triggered.connect(self.calculate_current)
         for profile in (window.profile_view, window.overlay_profile):
-            profile.extrema_button.clicked.connect(partial(self.calculate_profile, profile))
+            profile.extrema_button.triggered.connect(lambda _checked=False, pane=profile: self.calculate_profile(pane))
         self.sync_buttons()
 
     def sync_buttons(self) -> None:
         """Enable calculations only for a prepared data view and an idle worker."""
         ready = any(entry.visible and entry.frame is not None and not entry.document.is_text
                     for entry in self.window.entries)
-        for button, tabs in ((self.window.extrema_button, self.window.tabs),
+        focused = QtWidgets.QApplication.focusWidget()
+        for action, tabs in ((self.window.extrema_button, self.window.tabs),
                              (self.window.profile_view.extrema_button, self.window.profile_view.tabs),
                              (self.window.overlay_profile.extrema_button, self.window.overlay_profile.tabs)):
-            if self._jobs and button.hasFocus():
-                # Disabling a focused widget advances through the global tab
-                # chain, which can reveal an offscreen matrix color button.
+            if self._jobs and isinstance(focused, QtWidgets.QToolButton) and focused.defaultAction() is action:
                 tabs.tabBar().setFocus(QtCore.Qt.FocusReason.OtherFocusReason)
-            button.setEnabled(ready and not self._jobs)
-            button.setText("Calculating…" if self._jobs else "Calculate extrema")
+            action.setEnabled(ready and not self._jobs)
+            action.setText("Calculating…" if self._jobs else "Calculate extrema")
+            action.setIconText("Calculating…" if self._jobs else "Extrema")
 
     def calculate_current(self) -> None:
         """Calculate full-resolution values of the visible matrix(s) or 1D page."""

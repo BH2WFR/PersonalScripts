@@ -132,15 +132,15 @@ class Ui_ViewerWindow(object):
 
         self.matrix_panel_actions = QHBoxLayout()
         self.matrix_panel_actions.setObjectName(u"matrix_panel_actions")
-        self.none_visible = QPushButton(self.matrix_box)
-        self.none_visible.setObjectName(u"none_visible")
-
-        self.matrix_panel_actions.addWidget(self.none_visible)
-
         self.remove_matrix = QToolButton(self.matrix_box)
         self.remove_matrix.setObjectName(u"remove_matrix")
 
         self.matrix_panel_actions.addWidget(self.remove_matrix)
+
+        self.none_visible = QPushButton(self.matrix_box)
+        self.none_visible.setObjectName(u"none_visible")
+
+        self.matrix_panel_actions.addWidget(self.none_visible)
 
 
         self.matrix_panel_layout.addLayout(self.matrix_panel_actions)
@@ -391,21 +391,61 @@ class Ui_ViewerWindow(object):
 
         self.index_crop_form.setLayout(1, QFormLayout.FieldRole, self.crop_y_fields)
 
+        self.crop_point_x_label = QLabel(self.crop_box)
+        self.crop_point_x_label.setObjectName(u"crop_point_x_label")
+
+        self.index_crop_form.setWidget(2, QFormLayout.LabelRole, self.crop_point_x_label)
+
+        self.crop_point_x_fields = QHBoxLayout()
+        self.crop_point_x_fields.setObjectName(u"crop_point_x_fields")
+        self.crop_point_x_min = QLineEdit(self.crop_box)
+        self.crop_point_x_min.setObjectName(u"crop_point_x_min")
+
+        self.crop_point_x_fields.addWidget(self.crop_point_x_min)
+
+        self.crop_point_x_max = QLineEdit(self.crop_box)
+        self.crop_point_x_max.setObjectName(u"crop_point_x_max")
+
+        self.crop_point_x_fields.addWidget(self.crop_point_x_max)
+
+
+        self.index_crop_form.setLayout(2, QFormLayout.FieldRole, self.crop_point_x_fields)
+
+        self.crop_point_y_label = QLabel(self.crop_box)
+        self.crop_point_y_label.setObjectName(u"crop_point_y_label")
+
+        self.index_crop_form.setWidget(3, QFormLayout.LabelRole, self.crop_point_y_label)
+
+        self.crop_point_y_fields = QHBoxLayout()
+        self.crop_point_y_fields.setObjectName(u"crop_point_y_fields")
+        self.crop_point_y_min = QLineEdit(self.crop_box)
+        self.crop_point_y_min.setObjectName(u"crop_point_y_min")
+
+        self.crop_point_y_fields.addWidget(self.crop_point_y_min)
+
+        self.crop_point_y_max = QLineEdit(self.crop_box)
+        self.crop_point_y_max.setObjectName(u"crop_point_y_max")
+
+        self.crop_point_y_fields.addWidget(self.crop_point_y_max)
+
+
+        self.index_crop_form.setLayout(3, QFormLayout.FieldRole, self.crop_point_y_fields)
+
         self.crop_apply = QPushButton(self.crop_box)
         self.crop_apply.setObjectName(u"crop_apply")
 
-        self.index_crop_form.setWidget(2, QFormLayout.LabelRole, self.crop_apply)
+        self.index_crop_form.setWidget(4, QFormLayout.LabelRole, self.crop_apply)
 
         self.crop_reset = QPushButton(self.crop_box)
         self.crop_reset.setObjectName(u"crop_reset")
 
-        self.index_crop_form.setWidget(2, QFormLayout.FieldRole, self.crop_reset)
+        self.index_crop_form.setWidget(4, QFormLayout.FieldRole, self.crop_reset)
 
         self.crop_info = QLabel(self.crop_box)
         self.crop_info.setObjectName(u"crop_info")
         self.crop_info.setWordWrap(True)
 
-        self.index_crop_form.setWidget(3, QFormLayout.SpanningRole, self.crop_info)
+        self.index_crop_form.setWidget(5, QFormLayout.SpanningRole, self.crop_info)
 
 
         self.viewer_controls_layout.addWidget(self.crop_box)
@@ -692,10 +732,10 @@ class Ui_ViewerWindow(object):
 #if QT_CONFIG(tooltip)
         self.multiple_matrix_mode.setToolTip(QCoreApplication.translate("ViewerWindow", u"Use channel checkboxes to overlay compatible matrices/channels. Row clicks only choose the editing target.", None))
 #endif // QT_CONFIG(tooltip)
-        self.none_visible.setText(QCoreApplication.translate("ViewerWindow", u"Hide all", None))
 #if QT_CONFIG(tooltip)
         self.remove_matrix.setToolTip(QCoreApplication.translate("ViewerWindow", u"Close the selected matrix and its channels. The source file is unchanged.", None))
 #endif // QT_CONFIG(tooltip)
+        self.none_visible.setText(QCoreApplication.translate("ViewerWindow", u"Hide all", None))
 #if QT_CONFIG(tooltip)
         self.matrix_list.setToolTip(QCoreApplication.translate("ViewerWindow", u"Single matrix: click a channel or single-channel matrix to show it. Multichannel matrices expand without changing visibility. Multiple matrices: click rows to edit and use checkboxes to combine channels. F2 renames the matrix.", None))
 #endif // QT_CONFIG(tooltip)
@@ -730,6 +770,12 @@ class Ui_ViewerWindow(object):
         self.crop_x_to.setText(QCoreApplication.translate("ViewerWindow", u"to", None))
         self.crop_y_fields_label.setText(QCoreApplication.translate("ViewerWindow", u"Y range", None))
         self.crop_y_to.setText(QCoreApplication.translate("ViewerWindow", u"to", None))
+        self.crop_point_x_label.setText(QCoreApplication.translate("ViewerWindow", u"X coordinate", None))
+        self.crop_point_x_min.setPlaceholderText(QCoreApplication.translate("ViewerWindow", u"Minimum", None))
+        self.crop_point_x_max.setPlaceholderText(QCoreApplication.translate("ViewerWindow", u"Maximum", None))
+        self.crop_point_y_label.setText(QCoreApplication.translate("ViewerWindow", u"Y coordinate", None))
+        self.crop_point_y_min.setPlaceholderText(QCoreApplication.translate("ViewerWindow", u"Minimum", None))
+        self.crop_point_y_max.setPlaceholderText(QCoreApplication.translate("ViewerWindow", u"Maximum", None))
         self.crop_apply.setText(QCoreApplication.translate("ViewerWindow", u"Apply crop", None))
         self.crop_reset.setText(QCoreApplication.translate("ViewerWindow", u"Restore full range", None))
         self.crop_info.setText(QCoreApplication.translate("ViewerWindow", u"X: columns / samples; Y: rows. Source indices are retained.", None))
@@ -763,7 +809,7 @@ class Ui_ViewerWindow(object):
         self.viewer_controls_maximum_cloud_points_label.setText(QCoreApplication.translate("ViewerWindow", u"Maximum cloud points", None))
         self.viewer_controls_hint.setText(QCoreApplication.translate("ViewerWindow", u"Grid size limits 2D points and 3D sampling. Set 0 for all samples. Image pixels, profiles and numeric exports retain full resolution.", None))
         self.tabs.setTabText(self.tabs.indexOf(self.primary_view), QCoreApplication.translate("ViewerWindow", u"2D image", None))
-        self.tabs.setTabText(self.tabs.indexOf(self.secondary_view), QCoreApplication.translate("ViewerWindow", u"3D surface", None))
+        self.tabs.setTabText(self.tabs.indexOf(self.secondary_view), QCoreApplication.translate("ViewerWindow", u"3D View", None))
         self.tabs.setTabText(self.tabs.indexOf(self.raw_view), QCoreApplication.translate("ViewerWindow", u"Raw data", None))
         self.profile_selector_profile_inline.setText(QCoreApplication.translate("ViewerWindow", u"Profile", None))
         self.profile_direction.setItemText(0, QCoreApplication.translate("ViewerWindow", u"Row", None))

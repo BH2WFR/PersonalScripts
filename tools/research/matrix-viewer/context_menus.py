@@ -175,6 +175,20 @@ class WorkspaceMenus(QtCore.QObject):
     def _view_requested(self, view: FigureView, point: QtCore.QPoint) -> None:
         self._popup(self.view_menu(view), point)
 
+    def bind_toolbar(self, toolbar: QtWidgets.QToolBar, action: QtGui.QAction, tabs: QtWidgets.QTabWidget) -> None:
+        """Open the active tab's canvas or table menu below its toolbar button."""
+        def show() -> None:
+            rect = toolbar.actionGeometry(action)
+            point = toolbar.mapToGlobal(rect.bottomLeft() + QtCore.QPoint(0, 1))
+            if tabs.currentWidget() is self.window.raw_view:
+                self._popup(self.raw_menu(), point)
+            elif tabs is self.window.tabs and self.window._layout_mode not in (ViewMode.SIGNAL, ViewMode.XY):
+                self._view_requested(FigureView.SURFACE if tabs.currentIndex() == 1 else FigureView.IMAGE, point)
+            else:
+                self._view_requested(FigureView.DERIVATIVE if tabs.currentIndex() == 1 else FigureView.SIGNAL, point)
+
+        action.triggered.connect(show)
+
     def _raw_requested(self, point: QtCore.QPoint) -> None:
         self._popup(self.raw_menu(), self.window.raw_view.table.viewport().mapToGlobal(point))
 
@@ -287,8 +301,9 @@ class WorkspaceMenus(QtCore.QObject):
         multiple = window.multiple_matrix_mode.isChecked()
         menu.addSection("File")
         self._file_actions(menu)
-        menu.addSection("View")
-        menu.addAction(window.keep_same_shape_view)
+        if (entry.selection.mode if entry is not None else window._layout_mode) != ViewMode.POINTS:
+            menu.addSection("View")
+            menu.addAction(window.keep_same_shape_view)
         if entry is not None:
             menu.addSection("Selected matrix")
             self._properties(menu, (entry,))
@@ -319,7 +334,7 @@ class WorkspaceMenus(QtCore.QObject):
         self._bundle_exports(export)
         menu.addSeparator()
         if entry is not None:
-            menu.addAction(window.remove_action)
+            self._add(menu, "Close", partial(window._close_matrix_groups, {entry.matrix_uid or entry.uid}))
         menu.addAction(window.remove_all)
         return menu
 
@@ -442,14 +457,25 @@ class WorkspaceMenus(QtCore.QObject):
         self._add(colors, "Lock colors (single matrix mode)", lock.toggle,
                   checked=lock.isChecked(), enabled=lock.isEnabled())
         colors.menuAction().setToolTip("Colors of the active channel; color range is shared by 2D/3D. Background applies to all plots.")
-        colors.addSection("Scalar colors")
         overlay = window._overlay()
+        glossy = view == FigureView.SURFACE and window.glossy_material.isChecked()
+        if view == FigureView.SURFACE and window.glossy_material.isEnabled():
+            colors.addSection("3D lighting")
+            action = self._add(colors, "Glossy material", window.glossy_material.toggle, checked=glossy)
+            action.setToolTip(window.glossy_material.toolTip())
+            if not window.mesh_lines.isHidden():
+                self._add(colors, window.mesh_lines.text(), window.mesh_lines.toggle,
+                          enabled=window.mesh_lines.isEnabled(), checked=window.mesh_lines.isChecked())
+            self._add(colors, "Material color…", window.material_color_button.click, enabled=glossy and not overlay)
+            self._add(colors, "Light position…", window.surface_view.choose_light_position, enabled=glossy)
+            self._add(colors, "Reset light position", window.surface_view.reset_light, enabled=glossy)
+        colors.addSection("Scalar colors")
         scalar = active is not None and active.frame is not None and not active.frame.composite
-        self._combo_menu(colors, "Color map", window.colormap, not overlay and scalar)
+        self._combo_menu(colors, "Color map", window.colormap, not glossy and not overlay and scalar)
         self._add(colors, "Color range…", partial(window.scaling.show_for, view),
-                  enabled=window.scaling.color_available())
+                  enabled=not glossy and window.scaling.color_available())
         self._add(colors, "Lock color range (2D / 3D, expand only)", window.color_range_lock.toggle,
-                  enabled=window.scaling.color_available(), checked=window.color_range_lock.isChecked())
+                  enabled=not glossy and window.scaling.color_available(), checked=window.color_range_lock.isChecked())
         colors.addSection("Overlay")
         color = self._add(colors, "Solid color…", window._choose_layer_color, enabled=overlay)
         color.setToolTip("Per-channel solid color used for overlaid matrices.")
@@ -542,7 +568,8 @@ class WorkspaceMenus(QtCore.QObject):
         pane = profile.derivative_pane if view == FigureView.DERIVATIVE else profile.signal_pane
         self._add(menu, "Fit this view", partial(window.scaling.fit_view, view), enabled=ready)
         self._add(menu, "Fit all views", window._fit_views, enabled=ready)
-        menu.addAction(window.keep_same_shape_view)
+        if window._layout_mode != ViewMode.POINTS:
+            menu.addAction(window.keep_same_shape_view)
         active = window._entry()
         appearance_ready = (ready and active is not None and active.visible and active.frame is not None
                             and window.controls.isEnabled())
@@ -630,7 +657,7 @@ class WorkspaceMenus(QtCore.QObject):
         limits = menu.addMenu("Reset data limits")
         limits.setEnabled(editable)
         limits.menuAction().setToolTip("Reset limits for the active matrix/channel.")
-        self._add(limits, "Index crop", window._reset_crop)
+        self._add(limits, "Index crop", window._reset_crop, enabled=window.crop_box.isEnabled())
         self._add(limits, "Value bounds", window._reset_value_bounds,
                   enabled=editable and window.revert_value_bounds.isEnabled())
 

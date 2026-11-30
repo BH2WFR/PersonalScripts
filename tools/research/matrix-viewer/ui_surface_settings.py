@@ -16,7 +16,8 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QFormLayout, QGroupBox,
-    QLabel, QSizePolicy, QSlider, QWidget)
+    QLabel, QPushButton, QSizePolicy, QSlider,
+    QWidget)
 
 from utils.qt_widgets import (NoWheelComboBox, NoWheelDoubleSpinBox)
 
@@ -72,6 +73,22 @@ class Ui_SurfaceSettings(object):
 
         self.surface.setWidget(5, QFormLayout.SpanningRole, self.parallel)
 
+        self.glossy_material = QCheckBox(SurfaceSettings)
+        self.glossy_material.setObjectName(u"glossy_material")
+
+        self.surface.setWidget(6, QFormLayout.LabelRole, self.glossy_material)
+
+        self.material_color_button = QPushButton(SurfaceSettings)
+        self.material_color_button.setObjectName(u"material_color_button")
+        self.material_color_button.setEnabled(False)
+
+        self.surface.setWidget(6, QFormLayout.FieldRole, self.material_color_button)
+
+        self.mesh_lines = QCheckBox(SurfaceSettings)
+        self.mesh_lines.setObjectName(u"mesh_lines")
+
+        self.surface.setWidget(7, QFormLayout.SpanningRole, self.mesh_lines)
+
 #if QT_CONFIG(shortcut)
         self.style_label.setBuddy(self.surface_style)
         self.point_size_2_label.setBuddy(self.point_size)
@@ -99,5 +116,17 @@ class Ui_SurfaceSettings(object):
         self.height_slider.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Logarithmic height multiplier, synchronized with the numeric value.", None))
 #endif // QT_CONFIG(tooltip)
         self.parallel.setText(QCoreApplication.translate("SurfaceSettings", u"Orthographic projection", None))
+        self.glossy_material.setText(QCoreApplication.translate("SurfaceSettings", u"Glossy material", None))
+#if QT_CONFIG(tooltip)
+        self.glossy_material.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Light matrix surfaces, STEP models and PLY meshes. Drag the red sphere to move the light across the view. Scroll over it (or Shift+scroll anywhere) to move toward or away from the camera. Shift+left drag orbits the light.", None))
+#endif // QT_CONFIG(tooltip)
+        self.material_color_button.setText(QCoreApplication.translate("SurfaceSettings", u"Material color\u2026", None))
+#if QT_CONFIG(tooltip)
+        self.material_color_button.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Base color in single-matrix mode. Overlays use each layer's color.", None))
+#endif // QT_CONFIG(tooltip)
+        self.mesh_lines.setText(QCoreApplication.translate("SurfaceSettings", u"Show mesh lines", None))
+#if QT_CONFIG(tooltip)
+        self.mesh_lines.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Show explicit line segments and polygon outlines. Z coloring and glossy material remember separate choices.", None))
+#endif // QT_CONFIG(tooltip)
     # retranslateUi
 

@@ -100,8 +100,8 @@ LAYOUT_MARGIN_METRICS: frozenset[QtWidgets.QStyle.PixelMetric] = frozenset((
     QtWidgets.QStyle.PixelMetric.PM_LayoutBottomMargin,
 ))
 SIGNAL_HINT = "1D wheel: zoom X · Ctrl+wheel: zoom XY · Left drag: pan"
-SURFACE_HINT = "3D middle / Ctrl+left: orbit · Ctrl+middle: pan · Right / Alt+left / Alt+middle: roll"
-FILE_FILTER = "Matrices and images (*.npy *.npz *.mat *.xlsx *.xlsm *.xls *.csv *.txt *.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp);;Excel workbooks (*.xlsx *.xlsm *.xls);;MATLAB arrays (*.mat);;Text tables (*.csv *.txt);;All files (*)"
+SURFACE_HINT = "3D middle / Ctrl+left: orbit at cursor · Ctrl+middle: pan · Right / Alt+left / Alt+middle: roll at cursor"
+FILE_FILTER = "Matrices, geometry and images (*.npy *.npz *.mat *.xlsx *.xlsm *.xls *.csv *.txt *.ply *.stp *.step *.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp);;3D geometry (*.ply *.stp *.step);;Excel workbooks (*.xlsx *.xlsm *.xls);;MATLAB arrays (*.mat);;Text tables (*.csv *.txt);;All files (*)"
 
 
 class _StyleOptionFields(Protocol):
@@ -434,6 +434,14 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.surface_style = surface_settings_ui.surface_style
         self.surface_style.addItems([style.value for style in SurfaceStyle])
         self.surface_style.currentIndexChanged.connect(self._presentation_changed)
+        self.glossy_material = surface_settings_ui.glossy_material
+        self.mesh_lines = surface_settings_ui.mesh_lines
+        self.mesh_lines.setChecked(self.surface_view.show_mesh_lines)
+        self.mesh_lines.toggled.connect(self._set_mesh_lines)
+        self.material_color_button = surface_settings_ui.material_color_button
+        self._set_color_icon(self.material_color_button, QtGui.QColor(self.surface_view.canvas.material.color))
+        self.glossy_material.toggled.connect(self._set_glossy_material)
+        self.material_color_button.clicked.connect(self._choose_material_color)
         sampling = self.viewer_controls_sampling
         self.sampling_form = sampling
         self.max_edge.setRange(0, MAX_QT_INDEX)
@@ -482,6 +490,26 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.sampling_hint = hint
         self.surface_controls = surface_box
 
+    def _set_glossy_material(self, enabled: bool) -> None:
+        self.surface_view.set_glossy(enabled)
+        with QtCore.QSignalBlocker(self.mesh_lines):
+            self.mesh_lines.setChecked(self.surface_view.show_mesh_lines)
+        self.material_color_button.setEnabled(enabled)
+        self._surface_dirty = True
+        self._refresh_surface()
+
+    def _set_mesh_lines(self, visible: bool) -> None:
+        self.surface_view.set_mesh_lines(visible)
+        self._surface_dirty = True
+        self._refresh_surface()
+
+    def _choose_material_color(self) -> None:
+        material = self.surface_view.canvas.material
+        color = QtWidgets.QColorDialog.getColor(QtGui.QColor(material.color), self, "Single-matrix material color")
+        if color.isValid():
+            self.surface_view.set_material_color(color.name())
+            self._set_color_icon(self.material_color_button, color)
+
     def _choose_clip_color(self) -> None:
         color = QtWidgets.QColorDialog.getColor(self._clip_color, self, "Clipping color")
         if color.isValid():
@@ -499,17 +527,20 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
 
     def _sync_marker_controls(self) -> None:
         cloud = self.mode.currentData() == ViewMode.POINTS.value
+        can_crop = self.document is not None and self.document.supports_crop
+        self.crop_box.setEnabled(can_crop)
+        self.viewer_controls_filter_box.setEnabled(can_crop)
         phase = (self.document is not None and self.document.is_complex
                  and self.display_channel.currentData() == Component.PHASE)
         for widget in (self.filter_low, self.filter_high, self.filter_mode, self.apply_value_bounds,
                        self.revert_value_bounds, self.highlight_clipped):
-            widget.setEnabled(not phase)
+            widget.setEnabled(can_crop and not phase)
         self.filter_hint.setText("Phase does not use Z/value bounds. X/Y cropping remains available." if phase else
                                 "Clamp retains boundary values. Highlighting is optional; nonfinite and clipped samples stay excluded from derivatives.")
         self.show_nonfinite.setEnabled(not cloud)
         self.nonfinite_color_row.setEnabled(self.show_nonfinite.isChecked() and not cloud)
         self.nonfinite_size.setEnabled(self.show_nonfinite.isChecked() and not cloud)
-        self.clip_color_button.setEnabled(self.highlight_clipped.isChecked() and not phase)
+        self.clip_color_button.setEnabled(can_crop and self.highlight_clipped.isChecked() and not phase)
 
     def _choose_nonfinite_color(self, kind: NonfiniteKind) -> None:
         color = QtWidgets.QColorDialog.getColor(self._nonfinite_colors[kind], self, f"{kind.value} marker color")
@@ -531,6 +562,11 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
     def _bind_crop_controls(self) -> None:
         form = self.index_crop_form
         self.crop_form = form
+        form.setRowVisible(self.crop_point_x_label, False)
+        form.setRowVisible(self.crop_point_y_label, False)
+        for field in (self.crop_point_x_min, self.crop_point_x_max, self.crop_point_y_min, self.crop_point_y_max):
+            field.setToolTip("Inclusive source coordinate. Leave blank for no limit.")
+            field.returnPressed.connect(self._apply_crop)
         for spin in (self.crop_x_start, self.crop_x_end, self.crop_y_start, self.crop_y_end):
             spin.setRange(0, MAX_QT_INDEX)
             spin.setKeyboardTracking(False)
@@ -589,10 +625,13 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         all_channels = all_channels and target != ExportTarget.SLICE
         complex_input = document.is_complex
         keep_complex = complex_input and not channel_only and (original or all_channels or self.export_complex.isChecked())
-        self.export_xy.setEnabled(not original)
-        self.export_z.setEnabled(not original and not keep_complex)
+        self.export_xy.setEnabled(document.supports_crop and not original)
+        self.export_z.setEnabled(document.supports_crop and not original and not keep_complex)
         self.export_form.setRowVisible(self.export_complex, complex_input and not original and not channel_only and not all_channels)
-        self.export_xy.setText("Apply X / Y crop" if matrix else "Apply sample-index crop")
+        crop_label = "Apply X / Y crop" if matrix else "Apply sample-index crop"
+        if selection.mode == ViewMode.POINTS:
+            crop_label = "Apply point index and X / Y crop"
+        self.export_xy.setText(crop_label)
         choices = [ExportLayout.ARRAY]
         shape = ((document.image_source.pixels.shape if document.image_source is not None else document.array.shape)
                  if all_channels else document.array.shape if original else frame.scalar.shape)
@@ -604,18 +643,23 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
                 choices.extend((ExportLayout.XY_COLUMNS, ExportLayout.XY_ROWS))
             elif (len(shape) == 2 if original else matrix or selection.mode == ViewMode.POINTS):
                 choices.extend((ExportLayout.XYZ_COLUMNS, ExportLayout.XYZ_ROWS))
+        format_ = ExportFormat(self.export_format.currentData())
+        ply_supported = ExportLayout.XYZ_COLUMNS in choices
+        if format_ == ExportFormat.PLY and ply_supported:
+            choices = [ExportLayout.XYZ_COLUMNS]
         previous_layout = self.export_layout.currentText()
         with QtCore.QSignalBlocker(self.export_layout):
             self.export_layout.clear()
             self.export_layout.addItems([layout.value for layout in choices])
-            self.export_layout.setCurrentText(previous_layout if previous_layout in choices else ExportLayout.ARRAY.value)
-        format_ = ExportFormat(self.export_format.currentData())
+            self.export_layout.setCurrentText(previous_layout if previous_layout in choices else choices[0].value)
         text_format = format_ in (ExportFormat.CSV, ExportFormat.TXT)
         image_format = format_ in (ExportFormat.PNG, ExportFormat.BMP)
         supported = not (len(shape) > 2
                          and (text_format or format_ == ExportFormat.XLSX))
         hint = ("Original source values; ignores crop and bounds. Array layout keeps the source shape."
                 if original else "Full resolution, current displayed component. Bounds use the applied Clamp / Hide mode; gaps become NaN.")
+        if not document.supports_crop:
+            hint = "Full PLY vertex table. Open points only to enable cropping."
         if all_channels:
             hint = ("All source channels, preserving their original order and axes."
                     " Crop applies to the spatial/sample axes; value bounds apply independently to every channel."
@@ -634,7 +678,12 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         if not supported:
             hint = f"{hint}\nText / Excel support 1D/2D only. Select an image channel or use NPY / MAT."
         if self.export_layout.currentText() in (ExportLayout.XYZ_COLUMNS, ExportLayout.XYZ_ROWS):
-            hint = f"{hint}\nXYZ = source column, row, value. Nonfinite points are omitted."
+            description = "XYZ uses the assigned coordinate columns/rows." if selection.mode == ViewMode.POINTS else "XYZ = source column, row, value."
+            hint = f"{hint}\n{description} Nonfinite points are omitted."
+        if format_ == ExportFormat.PLY:
+            supported = ply_supported
+            hint += ("\nBinary PLY saves XYZ vertices only." if supported else
+                     "\nPLY requires a point cloud or a real 2D matrix in XYZ layout.")
         if format_ == ExportFormat.MAT:
             hint = f"{hint}\nMAT variable: matrix. 1D arrays are saved as column vectors."
         if format_ == ExportFormat.XLSX:
@@ -692,10 +741,17 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.crop_y_start.setEnabled(matrix)
         self.crop_y_end.setEnabled(matrix)
         self.crop_form.setRowVisible(1, matrix)
+        cloud = self.mode.currentData() == ViewMode.POINTS.value
+        self.crop_form.setRowVisible(self.crop_point_x_label, cloud)
+        self.crop_form.setRowVisible(self.crop_point_y_label, cloud)
+        self.crop_box.setTitle("Crop point cloud (inclusive)" if cloud else "Crop by source index (inclusive)")
+        self.crop_x_fields_label.setText("Point index" if cloud else "X range")
+        for field in (self.crop_point_x_min, self.crop_point_x_max, self.crop_point_y_min, self.crop_point_y_max):
+            field.clear()
         self._crop = Crop()
 
     def _apply_crop(self) -> None:
-        if self.document is None:
+        if self.document is None or not self.document.supports_crop:
             return
         matrix = self.mode.currentIndex() == 0
         x_start, x_end = self.crop_x_start.value(), self.crop_x_end.value()
@@ -703,11 +759,21 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         if x_start > x_end or (matrix and y_start > y_end):
             self.statusBar().showMessage("Invalid crop: each start index must be no greater than its end index.")
             return
-        self._crop = Crop(x_start, x_end, y_start if matrix else 0, y_end if matrix else None)
+        try:
+            crop = Crop(x_start, x_end, y_start if matrix else 0, y_end if matrix else None)
+            if self.mode.currentData() == ViewMode.POINTS.value:
+                crop = replace(crop, point_x=(self._bound(self.crop_point_x_min), self._bound(self.crop_point_x_max)),
+                               point_y=(self._bound(self.crop_point_y_min), self._bound(self.crop_point_y_max)))
+        except ValueError as exc:
+            QtWidgets.QMessageBox.warning(self, "Invalid coordinate crop", str(exc))
+            return
+        self._crop = crop
         self._reset_pending = True
         self._schedule_frame()
 
     def _reset_crop(self) -> None:
+        if self.document is None or not self.document.supports_crop:
+            return
         self._configure_crop()
         self._reset_pending = True
         self._schedule_frame()
@@ -828,7 +894,8 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         all_channels = self._export_all_channels() and target != ExportTarget.SLICE
         options = ExportOptions(target,
                                 ExportLayout(self.export_layout.currentText()),
-                                self.export_xy.isChecked(), self.export_z.isChecked() and self.export_z.isEnabled(),
+                                self.export_xy.isChecked() and self.export_xy.isEnabled(),
+                                self.export_z.isChecked() and self.export_z.isEnabled(),
                                 self.profile_direction.currentIndex() == 0, self._export_profile_index(),
                                 not self._export_channel_only() and (self.export_complex.isChecked() or all_channels),
                                 all_channels)
@@ -1339,10 +1406,12 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.surface_controls.setVisible(not signal)
         self.sampling_controls.setVisible(not signal)
         self.sampling_form.setRowVisible(self.grid_sampling_controls, mode == ViewMode.MATRIX)
-        self.sampling_form.setRowVisible(self.max_points, mode == ViewMode.POINTS)
+        mesh = mode == ViewMode.POINTS and document.topology is not None and self.coordinate_axis.currentData() == 1
+        self.sampling_form.setRowVisible(self.max_points, mode == ViewMode.POINTS and not mesh)
         self.sampling_hint.setText(
             "Grid size limits 2D points and 3D sampling. Set 0 for all samples. Image pixels, profiles and numeric exports retain full resolution."
-            if mode == ViewMode.MATRIX else "Limit rendered cloud points; 0 draws all points. Raw data and numeric exports retain full resolution.")
+            if mode == ViewMode.MATRIX else "Mesh preview keeps all retained vertices and their complete faces and edges."
+            if mesh else "Limit rendered cloud points; 0 draws all points. Raw data and numeric exports retain full resolution.")
         self.slice_appearance.setVisible(mode == ViewMode.MATRIX)
         self._sync_marker_controls()
 
@@ -1378,7 +1447,8 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
 
     def _value_limits(self, selection: Selection) -> Limits:
         """Read current bounds, ignoring any stale settings for complex phase."""
-        if self.document is not None and (self.document.is_text or is_phase_view(self.document, selection)):
+        if self.document is not None and (not self.document.supports_crop or self.document.is_text
+                                          or is_phase_view(self.document, selection)):
             return Limits()
         return Limits(self._bound(self.filter_low), self._bound(self.filter_high),
                       FilterMode(self.filter_mode.currentText()))
@@ -1507,13 +1577,19 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self._refresh_control_visibility()
         self.surface_controls.setEnabled(matrix or cloud)
         self.max_edge.setEnabled(matrix)
-        self.max_points.setEnabled(cloud)
-        self.surface_style.setEnabled(matrix)
+        mesh = frame.surface is not None and frame.surface.lines is not None
+        self.max_points.setEnabled(cloud and not mesh)
+        self.surface_style.setEnabled(matrix or mesh)
         self.point_size.setEnabled(matrix or cloud)
         crop_text = f"X: {frame.x_start}..{frame.x_start + frame.scalar.shape[-1] - 1}"
         if matrix:
             crop_text = f"{crop_text}; Y: {frame.y_start}..{frame.y_start + frame.scalar.shape[0] - 1}"
-        self.crop_info.setText(f"Displayed {crop_text}\nShape: {frame.scalar.shape}. Ends included; original indices.")
+        if self.document is not None and not self.document.supports_crop:
+            self.crop_info.setText("Open this PLY with “Open points only” to enable cropping.")
+        elif cloud:
+            self.crop_info.setText(f"{frame.scalar.size:,} points in crop. Empty coordinate bounds are unrestricted.")
+        else:
+            self.crop_info.setText(f"Displayed {crop_text}\nShape: {frame.scalar.shape}. Ends included; original indices.")
         visible = int(np.count_nonzero(frame.valid))
         self.statusBar().showMessage(
             f"Ready | Visible samples: {visible:,} / {frame.scalar.size:,}"
@@ -1563,7 +1639,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
                 self.vertical.addWidget(self.profile_area)
                 self.profile_layout.setContentsMargins(0, CONTENT_MARGIN, 0, 0)
             self.tabs.setTabText(0, "1D plot" if signal else "2D image")
-            self.tabs.setTabText(1, "1D Derivative" if signal else "3D point cloud" if cloud else "3D surface")
+            self.tabs.setTabText(1, "1D Derivative" if signal else "3D View")
             self.tabs.setTabVisible(0, not cloud and mode != ViewMode.RAW)
             self.tabs.setTabEnabled(0, not cloud and mode != ViewMode.RAW)
             self.tabs.setTabVisible(1, mode != ViewMode.RAW)
@@ -1753,12 +1829,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
                 pane.plot_item.setLabel("bottom", grid.label())
 
     def _projection_changed(self) -> None:
-        canvas = self.surface_view.canvas
-        if self.parallel.isChecked():
-            canvas.renderer.enable_parallel_projection()
-        else:
-            canvas.renderer.disable_parallel_projection()
-        canvas.render()
+        self.surface_view.canvas.set_parallel_projection(self.parallel.isChecked())
 
     def _theme_changed(self) -> None:
         dark = self.theme.currentIndex() == 0
@@ -1835,7 +1906,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         """
         urls = event.mimeData().urls()
         if any(url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in
-               IMAGE_EXTENSIONS | TEXT_EXTENSIONS | EXCEL_EXTENSIONS | {".npy", ".npz", ".mat"} for url in urls):
+               IMAGE_EXTENSIONS | TEXT_EXTENSIONS | EXCEL_EXTENSIONS | {".npy", ".npz", ".mat", ".ply", ".step", ".stp"} for url in urls):
             event.acceptProposedAction()
 
     def dropEvent(self, event: QtGui.QDropEvent) -> None:

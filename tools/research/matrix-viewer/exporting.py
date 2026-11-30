@@ -46,6 +46,7 @@ class ExportFormat(StrEnum):
     """Output formats; NPZ is for workspace bundles, TXT is tab-separated."""
 
     NPY = "npy"
+    PLY = "ply"
     NPZ = "npz"
     MAT = "mat"
     XLSX = "xlsx"
@@ -123,13 +124,20 @@ def prepare_export(document: Document, selection: Selection, frame: Frame,
     cloud = False
     xy = False
     selected = frame
+    if not document.supports_crop:
+        options = replace(options, crop_xy=False, bound_values=False)
     all_channels = options.preserve_channels and options.target != ExportTarget.SLICE
     source = document.image_source.pixels if all_channels and document.image_source is not None else document.numeric_array
     if options.target == ExportTarget.ORIGINAL:
-        values = source.copy()
+        if selection.mode == ViewMode.POINTS and options.layout in (ExportLayout.XYZ_COLUMNS, ExportLayout.XYZ_ROWS):
+            records = source.T if selection.coordinate_axis == 0 else source
+            values = records[:, selection.coordinate_order]
+            cloud = True
+        else:
+            values = source.copy()
         parts.append("original")
     else:
-        if not options.crop_xy:
+        if not options.crop_xy and document.supports_crop:
             selected = prepare_frame(document, selection, frame.value_limits, 2, Crop(), max_points=1)
         origin_x, origin_y = selected.x_start, selected.y_start
         mode = ExportMode.PROCESSED if options.bound_values else ExportMode.CROP
@@ -191,7 +199,8 @@ def prepare_export(document: Document, selection: Selection, frame: Frame,
             parts.append("result")
         if options.crop_xy:
             width = selected.scalar.shape[-1]
-            parts.append(f"x{selected.x_start}-{selected.x_start + width - 1}")
+            parts.append(f"points-{width}" if selected.point_source_indices is not None else
+                         f"x{selected.x_start}-{selected.x_start + width - 1}")
             if selected.scalar.ndim == 2:
                 parts.append(f"y{selected.y_start}-{selected.y_start + selected.scalar.shape[0] - 1}")
         if options.bound_values:
@@ -255,7 +264,7 @@ def serialize_array(values: Array, format_: ExportFormat) -> bytes:
 
     Args:
         values: Numeric snapshot; complex text must be split by the caller.
-        format_: NPY, MATLAB Level 5, XLSX, CSV/TXT, or normalized PNG/BMP.
+        format_: NPY, MATLAB Level 5, XLSX, CSV/TXT, XYZ PLY, or normalized PNG/BMP.
 
     Returns:
         Complete file contents. MAT/XLSX store 'matrix' and 1D as a column.
@@ -265,6 +274,27 @@ def serialize_array(values: Array, format_: ExportFormat) -> bytes:
         ValueError: Text with complex or higher-dimensional data, unsupported MAT
             precision, or unsupported format. Use NPY for exact arbitrary dtypes.
     """
+    if format_ == ExportFormat.PLY:
+        if values.ndim != 2 or values.shape[1] != 3 or not len(values) or values.dtype.kind not in "biuf":
+            raise ValueError("PLY point-cloud export requires a nonempty N × 3 real XYZ table.")
+        if not np.isfinite(values).all():
+            raise ValueError("PLY export requires finite XYZ coordinates.")
+        kind = values.dtype.kind
+        types = {"i1": "char", "i2": "short", "i4": "int", "u1": "uchar", "u2": "ushort", "u4": "uint",
+                 "f4": "float", "f8": "double"}
+        code = "u1" if kind == "b" else f"{kind}{values.dtype.itemsize}"
+        if code not in types:
+            code = "f4" if code == "f2" else "f8"
+        coordinates = np.ascontiguousarray(values, dtype="<" + code)
+        if not np.can_cast(values.dtype, coordinates.dtype, casting="safe") or (kind in "iu" and values.dtype.itemsize > 4):
+            with np.errstate(invalid="ignore", over="ignore"):
+                if not np.array_equal(coordinates.astype(values.dtype), values):
+                    raise ValueError("These coordinates exceed the precision of PLY. Use NPY to preserve them.")
+        buffer = BytesIO()
+        properties = "".join(f"property {types[code]} {axis}\n" for axis in "xyz")
+        buffer.write(f"ply\nformat binary_little_endian 1.0\nelement vertex {len(values)}\n{properties}end_header\n".encode("ascii"))
+        buffer.write(memoryview(coordinates).cast("B"))
+        return buffer.getvalue()
     if format_ == ExportFormat.NPY:
         buffer = BytesIO()
         np.save(buffer, values, allow_pickle=False)

@@ -73,6 +73,25 @@
      </property>
     </widget>
    </item>
+   <item row="6" column="0">
+    <widget class="QCheckBox" name="glossy_material">
+     <property name="text"><string>Glossy material</string></property>
+      <property name="toolTip"><string>Light matrix surfaces, STEP models and PLY meshes. Drag the red sphere to move the light across the view. Scroll over it (or Shift+scroll anywhere) to move toward or away from the camera. Shift+left drag orbits the light.</string></property>
+    </widget>
+   </item>
+   <item row="6" column="1">
+    <widget class="QPushButton" name="material_color_button">
+     <property name="enabled"><bool>false</bool></property>
+     <property name="text"><string>Material color…</string></property>
+     <property name="toolTip"><string>Base color in single-matrix mode. Overlays use each layer's color.</string></property>
+    </widget>
+   </item>
+   <item row="7" column="0" colspan="2">
+    <widget class="QCheckBox" name="mesh_lines">
+     <property name="text"><string>Show mesh lines</string></property>
+     <property name="toolTip"><string>Show explicit line segments and polygon outlines. Z coloring and glossy material remember separate choices.</string></property>
+    </widget>
+   </item>
   </layout>
   <property name="title">
    <string>3D rendering</string>

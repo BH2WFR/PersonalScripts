@@ -51,8 +51,9 @@ class LaplaceDialog(QtWidgets.QDialog, Ui_LaplaceDialog):
         source = self.form_source
         source.setText(f"Source: {source_name}\n{document.array.shape} · {document.array.dtype}")
         form = self.form_form
-        for value in (TransformRange.FULL, TransformRange.CROP):
-            self.range_selector.addItem(value.value, value)
+        self.range_selector.addItem(TransformRange.FULL.value, TransformRange.FULL)
+        if document.supports_crop:
+            self.range_selector.addItem(TransformRange.CROP.value, TransformRange.CROP)
         self.spacing.setText(f"{document.axes[selection.x_axis].spacing:.15g}" if document.axes else "1")
         self.spacing.setEnabled(selection.mode != ViewMode.XY)
         if selection.mode == ViewMode.XY:
@@ -133,7 +134,7 @@ class LaplaceDialog(QtWidgets.QDialog, Ui_LaplaceDialog):
                     dt = float("nan")
             self.estimate.setText(f"Output: {self.output_count.value()} complex samples; dt = {dt:.9g}. Full complex input; double-precision inverse.")
             return
-        self.bounds.setEnabled((not np.iscomplexobj(self.document.array) or self.component.isChecked())
+        self.bounds.setEnabled(self.document.supports_crop and (not np.iscomplexobj(self.document.array) or self.component.isChecked())
                                and not is_phase_view(self.document, self.selection))
         auto = self.auto_sigma.isChecked()
         self.sigma_min.setEnabled(not auto)
