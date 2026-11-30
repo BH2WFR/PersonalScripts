@@ -3,6 +3,10 @@ pathspec>=0.12,<2
 PyYAML>=6.0,<7
 cryptography
 
+# Portable runtime maintenance
+distlib
+filelock
+
 # Tool runtime dependencies
 boto3
 litellm

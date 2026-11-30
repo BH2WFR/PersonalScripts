@@ -101,13 +101,13 @@ Most scripts support both interactive mode and command-line arguments. Run `pyth
 
     `requirements-internal.txt` is for internal project use only.
 
-- **Optional portable Python environment.** The Conda setup above is sufficient for local use. To bundle Python and the tools' dependencies, run this command from the project root on a build machine with Git, uv, distlib and filelock installed:
+- **Optional portable Python environment.** To build a release, install the project requirements and make Git and uv available on PATH. Open the menu from the project root:
 
   ```sh
   conda run --no-capture-output -n base python package-project.py
   ```
 
-  For automation, run `python package-project.py build-runtime` to rebuild `deps/python/` or `python package-project.py package` to create the current platform's archive in `BUILD/`. Both commands run without prompts. Packaging reuses a verified runtime or builds one from `requirements.txt` as needed. Add `--with-resources` to include local tools and OCR models, or `--refresh` to force a runtime rebuild before packaging. The flags can be combined.
+  You can also use the Python in `deps/python/` to run either command. `build-runtime` updates dependencies in place. `package` checks the runtime, updates it if needed and creates the archive in `BUILD/`. Use Conda Python with `package --refresh` to rebuild CPython and all dependencies before packaging. Add `--with-resources` to include local tools and OCR models.
 
 - **Windows:**
 

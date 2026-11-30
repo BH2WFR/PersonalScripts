@@ -25,11 +25,14 @@ class ReleaseTests(unittest.TestCase):
         # None means the operation must not run. A bool is its expected argument.
         cases = (
             ([], [""], None, None),
-            ([], ["1"], True, None),
+            ([], ["1"], False, None),
             ([], ["2", "y"], False, True),
             ([], ["2", "n"], False, False),
             ([], ["2", ""], False, False),
-            (["build-runtime"], [], True, None),
+            ([], ["3", ""], True, False),
+            ([], ["3", "y"], True, True),
+            (["build-runtime"], [], False, None),
+            (["build-runtime", "--refresh"], [], True, None),
             (["package"], [], False, False),
             (["package", "--with-resources"], [], False, True),
             (["package", "--refresh"], [], True, False),
@@ -47,6 +50,7 @@ class ReleaseTests(unittest.TestCase):
                     self.subTest(args=args, answers=answers),
                     patch.object(sys, "argv", ["package-project.py", *args]),
                     patch("builtins.input", side_effect=answers) as prompt,
+                    patch.object(builder.Environment, "get_conda_env", return_value="base"),
                     patch.object(builder.Environment, "check_commands", return_value=True),
                     patch.object(builder, "BUILD", build),
                     patch.object(builder, "prepare_runtime") as prepare,
@@ -65,7 +69,7 @@ class ReleaseTests(unittest.TestCase):
                         write.assert_called_once_with(resources)
 
     def test_invalid_command_combinations_exit_before_work(self) -> None:
-        for args in (["unknown"], ["build-runtime", "--with-resources"], ["build-runtime", "--refresh"]):
+        for args in (["unknown"], ["build-runtime", "--with-resources"]):
             with (
                 self.subTest(args=args),
                 patch.object(sys, "argv", ["package-project.py", *args]),
@@ -78,6 +82,83 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 2)
             menu.assert_not_called()
             check.assert_not_called()
+
+    def test_update_reuses_cpython_and_next_build_only_verifies(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            runtime = Path(folder) / "python"
+            python = builder.interpreter(runtime)
+            python.parent.mkdir(parents=True)
+            python.write_bytes(b"original interpreter")
+            marker = runtime / builder.RECEIPT
+            marker.write_text(f"v2 {builder.TARGET} cpython-{builder.PYTHON_VERSION} old\n")
+            requirements = Path(folder) / "requirements.txt"
+            requirements.write_text("gmsh\n")
+            with (
+                patch.multiple(builder, RUNTIME=runtime, REQUIREMENTS=requirements),
+                patch.object(builder.subprocess, "run") as run,
+                patch.object(builder, "staging_directory") as stage,
+                patch.object(sys, "executable", str(python)),
+                patch.dict(sys.modules, {"distlib.scripts": None}),
+                patch.object(builder, "check_runtime") as verify,
+            ):
+                builder.prepare_runtime(refresh=False)
+                install, rewrite = run.call_args_list
+                command = install.args[0]
+                self.assertEqual(command[:4], ["uv", "pip", "install", "--python"])
+                self.assertEqual(command[4], python)
+                self.assertIn("--exact", command)
+                self.assertEqual(command[-2:], ["-r", requirements])
+                self.assertEqual(python.read_bytes(), b"original interpreter")
+                self.assertEqual(rewrite.args[0], [python, "-I", ROOT / "_portable_entry_points.py", runtime])
+                stage.assert_not_called()
+
+                verify.reset_mock()
+                builder.prepare_runtime(refresh=False)
+                verify.assert_called_once_with(runtime)
+                self.assertEqual(run.call_count, 2)
+
+    def test_failed_in_place_update_leaves_receipt_pending_for_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            runtime = Path(folder) / "python"
+            python = builder.interpreter(runtime)
+            python.parent.mkdir(parents=True)
+            python.touch()
+            receipt = f"v2 {builder.TARGET} cpython-{builder.PYTHON_VERSION} old\n"
+            (runtime / builder.RECEIPT).write_text(receipt)
+            with (
+                patch.object(builder, "RUNTIME", runtime),
+                patch.object(builder.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "uv")),
+                self.assertRaises(subprocess.CalledProcessError),
+            ):
+                builder.prepare_runtime(refresh=False)
+            self.assertTrue(python.exists())
+            self.assertEqual((runtime / builder.RECEIPT).read_text(), receipt.replace(" old", " pending"))
+            self.assertEqual(list(Path(folder).iterdir()), [runtime])
+            with (
+                patch.object(builder, "RUNTIME", runtime),
+                patch.object(builder.subprocess, "run") as run,
+                patch.object(builder, "check_runtime"),
+            ):
+                builder.prepare_runtime(refresh=False)
+                self.assertEqual(run.call_args_list[0].args[0][4], python)
+                self.assertNotIn("pending", (runtime / builder.RECEIPT).read_text())
+
+    def test_clean_rebuild_requires_conda_before_work_or_resource_prompt(self) -> None:
+        for args, answers in (([], ["3"]), (["package", "--refresh"], []), (["build-runtime", "--refresh"], [])):
+            with (
+                self.subTest(args=args),
+                patch.object(sys, "argv", ["package-project.py", *args]),
+                patch("builtins.input", side_effect=answers),
+                patch.object(builder.Environment, "get_conda_env", return_value=None),
+                patch.object(builder.Environment, "check_commands") as check,
+                patch.object(builder, "prepare_runtime") as prepare,
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(io.StringIO()) as error,
+            ):
+                self.assertEqual(builder.main(), 1)
+                self.assertIn("conda run", error.getvalue())
+                check.assert_not_called()
+                prepare.assert_not_called()
 
     @unittest.skipUnless(os.name == "nt", "Windows ACL inheritance")
     def test_staging_inherits_the_same_permissions_as_an_ordinary_directory(self) -> None:

@@ -4,7 +4,6 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 import hashlib
-from importlib.metadata import distributions
 import os
 import platform
 from pathlib import Path
@@ -20,24 +19,24 @@ from utils import *
 
 HELP = """PROJECT RELEASE PACKAGER
 
-Build the portable Python runtime in deps/python or create a release archive in
-BUILD for the current platform. Packaging reuses a verified runtime or builds
-one from requirements.txt, and can include local tools and OCR models.
+Update the dependencies in deps/python in place or create a release archive
+in BUILD for the current platform. The first build installs portable CPython.
 
 Requirements:
-  Python 3.13+, uv, distlib and filelock. Packaging also requires Git.
+  Python 3.13+, uv on PATH and filelock. Packaging also requires Git.
+  Use Conda Python for a clean rebuild (--refresh).
   Internet access on the first build, or populated uv caches.
 
 Usage:
   python package-project.py
-  python package-project.py build-runtime
+  python package-project.py build-runtime [--refresh]
   python package-project.py package [--with-resources] [--refresh]
 
   No arguments open the menu. Both commands run without prompts.
-  build-runtime     Rebuild deps/python and exit.
+  build-runtime     Verify or update deps/python and exit.
   package           Create the archive, reusing the runtime when possible.
   --with-resources  Include deps/tools and deps/ocr-models when present.
-  --refresh         Rebuild the runtime before packaging.
+  --refresh         Build a fresh runtime from scratch.
   Passing packaging flags alone also selects package.
 """
 
@@ -70,43 +69,6 @@ def staging_directory(parent: Path, prefix: str) -> Iterator[Path]:
         shutil.rmtree(stage)
 
 
-def make_entry_points_portable(directory: Path) -> None:
-    """Recreate installed wheel entry points relative to the bundled interpreter."""
-    try:
-        # distlib is installed in the build environment only.
-        from distlib.scripts import ScriptMaker  # pyright: ignore[reportMissingImports]
-    except ImportError as exc:
-        raise ValueError("Install the build dependency: python -m pip install distlib") from exc
-
-    python = interpreter(directory)
-    purelib = subprocess.check_output(
-        [python, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"], text=True
-    ).strip()
-    windows = os.name == "nt"
-    scripts = directory / ("Scripts" if windows else "bin")
-
-    class PortableScriptMaker(ScriptMaker):
-        # distlib uses this class attribute to write the launcher's shebang.
-        executable = r"<launcher_dir>\..\python.exe" if windows else "/usr/bin/python3"
-
-    maker = PortableScriptMaker(None, str(scripts))
-    maker.clobber = True
-    maker.variants.intersection_update({""})
-    for distribution in distributions(path=[purelib]):
-        for entry in distribution.entry_points:
-            if entry.group not in {"console_scripts", "gui_scripts"}:
-                continue
-            destination = scripts / (entry.name + ".exe" if windows else entry.name)
-            if destination.parent != scripts or not destination.is_file():
-                continue
-            maker.make(f"{entry.name} = {entry.value}", options={"gui": entry.group == "gui_scripts"})
-            if not windows:
-                _, body = destination.read_bytes().split(b"\n", 1)
-                destination.write_bytes(
-                    b"#!/bin/sh\n'''exec' \"$(dirname -- \"$0\")/python3\" \"$0\" \"$@\"\n' '''\n" + body
-                )
-
-
 def check_runtime(directory: Path) -> None:
     """Check installed dependency metadata and run the launcher with this Python."""
     python = interpreter(directory)
@@ -117,14 +79,34 @@ def check_runtime(directory: Path) -> None:
                    stdout=subprocess.DEVNULL, check=True)
 
 
+def install_runtime_dependencies(directory: Path, signature: str) -> None:
+    """Sync and validate the target, recording success only after its launchers work."""
+    python = interpreter(directory)
+    subprocess.run(["uv", "pip", "install", "--python", python, "--exact",
+                    "--break-system-packages", "pip", "-r", REQUIREMENTS], check=True)
+    subprocess.run([python, "-I", ROOT / "_portable_entry_points.py", directory], check=True)
+    check_runtime(directory)
+    (directory / RECEIPT).write_text(signature, encoding="utf-8")
+
+
 def prepare_runtime(refresh: bool) -> None:
-    """Verify a cached runtime or publish a freshly installed one after checks."""
-    signature = f"v2 {TARGET} cpython-{PYTHON_VERSION} {hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()}\n"
+    """Update a managed runtime in place, or publish a new standalone installation."""
+    runtime_id = f"v2 {TARGET} cpython-{PYTHON_VERSION}"
+    signature = f"{runtime_id} {hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()}\n"
     marker = RUNTIME / RECEIPT
     if RUNTIME.is_symlink() or RUNTIME.is_junction() or (RUNTIME.exists() and not marker.is_file()):
         raise ValueError(f"{RUNTIME} already exists outside this packager's management.")
-    if not refresh and marker.is_file() and marker.read_text(encoding="utf-8") == signature:
-        check_runtime(RUNTIME)
+    receipt = marker.read_text(encoding="utf-8") if marker.is_file() else ""
+    if RUNTIME.exists() and not refresh:
+        if not receipt.startswith(runtime_id + " ") or not interpreter(RUNTIME).is_file():
+            raise ValueError("The existing runtime is incompatible or incomplete. Rebuild it with "
+                             "conda run -n base python package-project.py build-runtime --refresh")
+        if receipt == signature:
+            check_runtime(RUNTIME)
+            return
+        print("Updating portable runtime dependencies in place...", flush=True)
+        marker.write_text(f"{runtime_id} pending\n", encoding="utf-8")
+        install_runtime_dependencies(RUNTIME, signature)
         return
 
     RUNTIME.parent.mkdir(exist_ok=True)
@@ -135,11 +117,7 @@ def prepare_runtime(refresh: bool) -> None:
         if len(candidates) != 1:
             raise ValueError(f"Expected one standalone CPython installation in {stage}.")
         candidate = candidates[0]
-        subprocess.run(["uv", "pip", "install", "--python", interpreter(candidate),
-                        "--break-system-packages", "-r", REQUIREMENTS], check=True)
-        make_entry_points_portable(candidate)
-        check_runtime(candidate)
-        (candidate / RECEIPT).write_text(signature, encoding="utf-8")
+        install_runtime_dependencies(candidate, signature)
         previous = stage / "previous"
         if RUNTIME.exists():
             RUNTIME.rename(previous)
@@ -207,20 +185,26 @@ def main() -> int:
     parser.add_argument("--refresh", action="store_true")
     args = parser.parse_args()
     packaging_flags = args.with_resources or args.refresh
-    if args.command == "build-runtime" and packaging_flags:
-        parser.error("--with-resources and --refresh are packaging options; use them with package")
+    if args.command == "build-runtime" and args.with_resources:
+        parser.error("--with-resources is a packaging option; use it with package")
     Console.print_banner("PROJECT RELEASE PACKAGER")
     interactive = args.command is None and not packaging_flags
     task = args.command or "package"
     if interactive:
         task = Menu.select([
-            MenuOption(["1"], "Build the portable Python runtime", "build-runtime"),
+            MenuOption(["1"], "Update portable runtime dependencies", "build-runtime"),
             MenuOption(["2"], "Create a project release archive", "package"),
+            MenuOption(["3"], "Rebuild Python runtime and create release archive", "rebuild-package"),
         ], prompt="Select a task (Enter to exit)")
         if task is None:
             return 0
 
-    package = task == "package"
+    refresh = args.refresh or task == "rebuild-package"
+    if refresh and Environment.get_conda_env() is None:
+        print("A clean rebuild requires Conda Python. Start the packager with:\n"
+              "  conda run --no-capture-output -n base python package-project.py", file=sys.stderr)
+        return 1
+    package = task != "build-runtime"
     commands = [CmdCheck("uv", hints={"any": "Install uv on the build machine."})]
     if package:
         commands.append(CmdCheck("git"))
@@ -240,7 +224,7 @@ def main() -> int:
     try:
         BUILD.mkdir(exist_ok=True)
         with FileLock(BUILD / "package-project.lock", timeout=0):
-            prepare_runtime(refresh=args.refresh or not package)
+            prepare_runtime(refresh=refresh)
             if not package:
                 print(f"{FLGreen}Runtime ready:{CRst} {FGray}{RUNTIME}{CRst}")
                 return 0
