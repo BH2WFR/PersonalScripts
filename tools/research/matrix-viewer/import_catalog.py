@@ -5,7 +5,6 @@ Usage: inspect_source runs in a worker; only chosen members are then decoded.
 Numeric rank-3 arrays are selectable for explicit splitting along a chosen axis.
 """
 
-import csv
 from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
@@ -15,7 +14,7 @@ from zipfile import ZipFile
 import numpy as np
 
 from .array_validation import NUMERIC_KINDS, STRING_KINDS, validate_shape
-from .csv_loader import detect_delimiter
+from .csv_loader import detect_delimiter, text_records
 from .excel_io import EXCEL_EXTENSIONS, PREVIEW_COLUMNS, PREVIEW_ROWS, inspect_excel
 from .mat_loader import inspect_mat
 from .ply_loader import PlyGeometry, inspect_ply
@@ -92,6 +91,23 @@ def _numpy_member(stream: IO[bytes], key: str | None, label: str) -> ImportMembe
     return ImportMember(key, label, shape, kind, error)
 
 
+def inspect_text(path: Path, delimiter: str | None = None) -> tuple[str, ImportMember]:
+    """Stream exact table dimensions and keep just its top-left preview cells."""
+    preview: list[tuple[str, ...]] = []
+    rows = columns = 0
+    with path.open("r", encoding="utf-8-sig", newline="") as stream:
+        if delimiter is None:
+            delimiter = detect_delimiter(stream.read(8192))
+            stream.seek(0)
+        for rows, record in enumerate(text_records(stream, delimiter), 1):
+            columns = max(columns, len(record))
+            if rows <= PREVIEW_ROWS:
+                preview.append(tuple(record[:PREVIEW_COLUMNS]))
+    if not rows or not columns:
+        raise ValueError("The text file contains no table records.")
+    return delimiter, ImportMember(None, path.name, (rows, columns), "Text table", preview=tuple(preview))
+
+
 def inspect_source(path: Path, key: str | None = None) -> ImportCatalog:
     """Inspect dimensions/types and small table previews without decoding arrays.
 
@@ -134,18 +150,8 @@ def inspect_source(path: Path, key: str | None = None) -> ImportCatalog:
         members = [ImportMember(item.name, item.name, item.shape, "Worksheet", preview=item.preview)
                    for item in inspect_excel(path)]
     elif text:
-        preview: list[tuple[str, ...]] = []
-        rows, columns = 0, 0
-        with path.open("r", encoding="utf-8-sig", newline="") as stream:
-            delimiter = detect_delimiter(stream.read(8192))
-            stream.seek(0)
-            for rows, record in enumerate(csv.reader(stream, delimiter=delimiter, strict=True), 1):
-                columns = max(columns, len(record))
-                if len(preview) < PREVIEW_ROWS:
-                    preview.append(tuple(record[:PREVIEW_COLUMNS]))
-        if rows == 0 or columns == 0:
-            raise ValueError("The text file contains no table records.")
-        members = [ImportMember(None, path.name, (rows, columns), "Text table", preview=tuple(preview))]
+        delimiter, member = inspect_text(path)
+        members = [member]
     else:
         raise ValueError(f"Unsupported table/archive format: {suffix}")
     if not members:

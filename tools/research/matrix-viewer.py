@@ -272,7 +272,7 @@ Channel derivatives load on demand. Colors are red/green/blue, black M and dark
 yellow A; filtering and derivative jump checks apply to each channel separately.
 Raw data is available as a read-only spreadsheet. Two-row/column tables can
 be XY signals; three-row/column tables can be XYZ point clouds. CSV/TXT accepts
-UTF-8, comma/semicolon/tab separators, an optional textual header and empty
+UTF-8, comma/semicolon/tab or whitespace separators, an optional textual header and empty
 cells (NaN). Point clouds retain physical XYZ proportions by default.
 TXT files must contain numeric CSV-style tables; unrecognized text reports a
 load error. Raw table columns default to 48 px and can be adjusted below the table.

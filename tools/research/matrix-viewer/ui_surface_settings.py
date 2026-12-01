@@ -118,7 +118,7 @@ class Ui_SurfaceSettings(object):
         self.parallel.setText(QCoreApplication.translate("SurfaceSettings", u"Orthographic projection", None))
         self.glossy_material.setText(QCoreApplication.translate("SurfaceSettings", u"Glossy material", None))
 #if QT_CONFIG(tooltip)
-        self.glossy_material.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Light matrix surfaces, STEP models and PLY meshes. Drag the red sphere to move the light across the view. Scroll over it (or Shift+scroll anywhere) to move toward or away from the camera. Shift+left drag orbits the light.", None))
+        self.glossy_material.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Light matrix surfaces, XYZ point clouds, PLY meshes and STEP models. Drag the red sphere to move the light across the view. Scroll over it (or Shift+scroll anywhere) to move toward or away from the camera. Shift+left drag orbits the light.", None))
 #endif // QT_CONFIG(tooltip)
         self.material_color_button.setText(QCoreApplication.translate("SurfaceSettings", u"Material color\u2026", None))
 #if QT_CONFIG(tooltip)

@@ -61,6 +61,18 @@ class CSVCoordinateTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 model.load_document(self._csv(text))
 
+    def test_whitespace_xyz_inspection_and_loading(self) -> None:
+        catalog = importlib.import_module("personal_matrix_viewer.import_catalog")
+        path = self.folder / "xyz.txt"
+        path.write_text("X Y Z\n  -9.2   -60.01 464.2\n-8.5\t -59   463\n", encoding="utf-8")
+        detected = catalog.inspect_source(path)
+        self.assertEqual(detected.members[0].shape, (3, 3))
+        self.assertEqual(detected.members[0].preview[1], ("-9.2", "-60.01", "464.2"))
+        self.assertEqual(catalog.inspect_text(path, ",")[1].shape, (3, 1))
+        doc = model.load_document(path)
+        self.assertEqual(doc.csv_headers, ("X", "Y", "Z"))
+        np.testing.assert_array_equal(doc.array, [[-9.2, -60.01, 464.2], [-8.5, -59, 463]])
+
     def test_xy_rows_columns_swapping_and_crop(self) -> None:
         """Coordinate layout is explicit and cropping preserves original X units."""
         source = np.array([[10, 2], [12, 4], [20, 8], [21, 16]], dtype=np.int64)
@@ -84,6 +96,7 @@ class CSVCoordinateTests(unittest.TestCase):
             doc = preserve_document(model.Document(Path("cloud.npy"), array), "unit-inputs/test_csv_coordinates")
             selection = model.default_selection(doc, model.ViewMode.POINTS)
             frame = model.prepare_frame(doc, selection, model.Limits(), 512, max_points=2)
+            self.assertTrue(frame.surface.glossy_eligible)
             np.testing.assert_array_equal(frame.surface.points, source[[0, 4]])
             np.testing.assert_array_equal(frame.surface.rows, [0, 4])
             self.assertEqual(frame.surface.faces.size, 0)

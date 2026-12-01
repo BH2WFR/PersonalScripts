@@ -2190,6 +2190,8 @@ class WorkspaceWindow(ViewerWindow):
     def _set_view_layout(self, mode: ViewMode) -> None:
         if not (self._overlay() and self._painting_active):
             super()._set_view_layout(mode)
+            if self._workspace_ready:
+                self.cursor_panel.set_spatial(mode in (ViewMode.MATRIX, ViewMode.POINTS))
 
     def _sync_frame_controls(self) -> None:
         if self._view_override is None:
@@ -2275,7 +2277,7 @@ class WorkspaceWindow(ViewerWindow):
                 return
             if any(entry.visible and entry.document.is_text for entry in self.entries):
                 self._clear_views()
-                super()._set_view_layout(ViewMode.RAW)
+                self._set_view_layout(ViewMode.RAW)
                 self.profile_controls.hide()
                 self.overlay_profile.hide()
                 self._sync_raw_view()
@@ -2329,7 +2331,7 @@ class WorkspaceWindow(ViewerWindow):
                 self._surface_dirty = True
             visible = next((entry for entry in self.entries if entry.visible), None)
             mode = family(visible.selection.mode) if visible is not None else self._layout_mode or ViewMode.MATRIX
-            super()._set_view_layout(mode)
+            self._set_view_layout(mode)
             self.overlay_profile.set_external_tabs(mode == ViewMode.SIGNAL)
             self.overlay_profile.set_derivative_enabled(mode != ViewMode.POINTS)
             if mode == ViewMode.SIGNAL and self.tabs.currentIndex() in (0, 1):
@@ -2940,10 +2942,11 @@ class WorkspaceWindow(ViewerWindow):
         self._submit(JobKind.EXPORT, write_bundle)
 
     def _single_surface_entry(self) -> MatrixEntry | None:
-        """Find the displayed height field whose material choice belongs to this entry."""
+        """Keep each single 3D source's material choice with its matrix entry."""
         if self._overlay():
             return None
-        return next((entry for entry in self.entries if entry.visible and entry.selection.mode == ViewMode.MATRIX), None)
+        return next((entry for entry in self.entries if entry.visible and entry.selection.mode in
+                     (ViewMode.MATRIX, ViewMode.POINTS)), None)
 
     def _set_glossy_material(self, enabled: bool) -> None:
         matrix = self._single_surface_entry()

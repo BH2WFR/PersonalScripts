@@ -4,30 +4,60 @@ Requirements: numpy. Usage: imported by data_model for CSV documents.
 """
 
 import csv
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from .table_data import HeaderMode, TableData, TableRange, numeric_table
 
 CSV_DELIMITERS = ",;\t"
+WHITESPACE = " "
 
 
 def detect_delimiter(sample: str) -> str:
-    """Infer comma/semicolon/tab even with a preamble before the actual table."""
+    """Recognize numeric whitespace tables as well as quoted CSV dialects."""
     try:
-        return csv.Sniffer().sniff(sample, delimiters=CSV_DELIMITERS).delimiter
+        candidate = csv.Sniffer().sniff(sample, delimiters=CSV_DELIMITERS).delimiter
     except csv.Error:
-        return max(CSV_DELIMITERS, key=sample.count)
+        candidate = max(CSV_DELIMITERS, key=sample.count)
+    if candidate in ",;" and candidate in sample:
+        return candidate
+    for line in sample.splitlines():
+        # A numeric field containing two space-separated numbers cannot be
+        # a single TSV cell. Retain true TSV delimiters (including empty cells).
+        if any(len(field.split()) > 1 for field in line.split("\t")):
+            try:
+                for token in line.split():
+                    float(token)
+            except ValueError:
+                continue
+            return WHITESPACE
+    return candidate
+
+
+def text_records(lines: Iterable[str], delimiter: str) -> Iterator[list[str]]:
+    """Yield logical records for both inspection and import, retaining blank rows."""
+    if delimiter == WHITESPACE:
+        for line in lines:
+            yield line.split()
+        return
+    if delimiter not in tuple(CSV_DELIMITERS):
+        raise ValueError("Choose comma, semicolon, tab or whitespace as the text delimiter.")
+    reader = csv.reader(lines, delimiter=delimiter, strict=True)
+    try:
+        yield from reader
+    except csv.Error as exc:
+        raise ValueError(f"CSV line {reader.line_num}: {exc}") from exc
 
 
 def read_csv(path: Path, region: TableRange = TableRange(), header: HeaderMode = HeaderMode.AUTO,
              delimiter: str | None = None) -> TableData:
-    """Load a UTF-8 numeric table with comma, semicolon or tab separators.
+    """Load a UTF-8 numeric table using CSV delimiters or whitespace-separated fields.
 
     Args:
         path: Existing CSV file; a UTF-8 BOM and blank records are accepted.
         region: One-based inclusive source record/column bounds, before headers.
         header: First selected nonblank record treatment; auto detection by default.
-        delimiter: Comma, semicolon or tab; None infers from the file sample.
+        delimiter: Comma, semicolon, tab or WHITESPACE; None detects the format.
 
     Returns:
         A 2D numeric array. Entirely textual first records are column headers;
@@ -38,16 +68,10 @@ def read_csv(path: Path, region: TableRange = TableRange(), header: HeaderMode =
         OSError: File access failure. UnicodeError: Input is not UTF-8.
     """
     region.validate()
-    if delimiter is not None and delimiter not in tuple(CSV_DELIMITERS):
-        raise ValueError("CSV delimiter must be comma, semicolon or tab.")
     with path.open("r", encoding="utf-8-sig", newline="") as stream:
         if delimiter is None:
             delimiter = detect_delimiter(stream.read(8192))
             stream.seek(0)
-        reader = csv.reader(stream, delimiter=delimiter, strict=True)
-        try:
-            records = ((number, row) for number, row in enumerate(reader, 1)
-                       if row and not (len(row) == 1 and not row[0].strip()))
-            return numeric_table(records, region, header, f"{path.name} (CSV)")
-        except csv.Error as exc:
-            raise ValueError(f"CSV line {reader.line_num}: {exc}") from exc
+        records = ((number, row) for number, row in enumerate(text_records(stream, delimiter), 1)
+                   if row and not (len(row) == 1 and not row[0].strip()))
+        return numeric_table(records, region, header, f"{path.name} (CSV)")

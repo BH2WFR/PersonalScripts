@@ -1,15 +1,18 @@
 """Select archive members or worksheet/text ranges before loading numeric data.
 
-Requirements: PySide6. Usage: shown after background metadata inspection;
-the dialog performs no disk I/O and never materializes source arrays.
+Requirements: PySide6. Usage: the dialog caches small previews by delimiter.
+File inspection runs on background workers without materializing source arrays.
 NPZ imports choose whether display names include the source filename.
 """
 
 from dataclasses import replace
+from functools import partial
 
 from PySide6 import QtCore, QtWidgets
 
-from .import_catalog import ImportCatalog, ImportChoice, ImportMember, SplitAxis
+from .app import Job, JobKind
+from .csv_loader import WHITESPACE
+from .import_catalog import ImportCatalog, ImportChoice, ImportMember, SplitAxis, inspect_text
 from .ply_loader import PlyAction, PlyGeometry
 from .table_data import HeaderMode, TableRange
 from .ui_import_dialog import Ui_ImportDialog
@@ -56,7 +59,10 @@ class ImportDialog(QtWidgets.QDialog, Ui_ImportDialog):
         self.setupUi(self)
         self.catalog = catalog
         self._current = -1
-        self._choices = [ImportChoice(item.key, delimiter=catalog.delimiter) for item in catalog.members]
+        self._choices = [ImportChoice(item.key) for item in catalog.members]
+        self._text_cache = {catalog.delimiter: catalog.members[0]} if catalog.text else {}
+        self._preview_jobs: dict[int, Job] = {}
+        self._preview_ready = True
         self.setModal(True)
         self.resize(780, 690 if catalog.tabular else 400)
         source = self.form_source
@@ -100,7 +106,8 @@ class ImportDialog(QtWidgets.QDialog, Ui_ImportDialog):
             field.setSpecialValueText("Last")
         for mode in HeaderMode:
             self.header.addItem(mode.value, mode)
-        for label, value in (("Automatic", None), ("Comma", ","), ("Semicolon", ";"), ("Tab", "\t")):
+        for label, value in (("Automatic", None), ("Comma", ","), ("Semicolon", ";"),
+                             ("Tab", "\t"), ("Whitespace", WHITESPACE)):
             self.delimiter.addItem(label, value)
         self.form.setRowVisible(self.delimiter, catalog.text)
         self.range_box.setVisible(catalog.tabular)
@@ -115,6 +122,8 @@ class ImportDialog(QtWidgets.QDialog, Ui_ImportDialog):
         self.buttons.rejected.connect(self.reject)
         self.members.currentItemChanged.connect(self._current_changed)
         self.members.itemChanged.connect(self._update_open)
+        if catalog.text:
+            self.delimiter.currentIndexChanged.connect(self._refresh_text_preview)
         initial = next((index for index, member in enumerate(catalog.members)
                         if not member.error and (catalog.preferred_key is None or member.key == catalog.preferred_key)), 0)
         initial_item = self.members.topLevelItem(initial)
@@ -141,14 +150,62 @@ class ImportDialog(QtWidgets.QDialog, Ui_ImportDialog):
         self.end_row.setValue(choice.region.row_end or 0)
         self.end_column.setValue(choice.region.column_end or 0)
         self.header.setCurrentIndex(self.header.findData(choice.header))
-        self.delimiter.setCurrentIndex(self.delimiter.findData(choice.delimiter))
-        rows = self.catalog.members[self._current].preview
+        if self.catalog.text:
+            with QtCore.QSignalBlocker(self.delimiter):
+                self.delimiter.setCurrentIndex(0 if choice.delimiter is None else self.delimiter.findData(choice.delimiter))
+            self._refresh_text_preview()
+        else:
+            self._show_cells(self.catalog.members[self._current].preview)
+
+    def _show_cells(self, rows: tuple[tuple[str, ...], ...]) -> None:
         self.preview.setRowCount(len(rows))
         self.preview.setColumnCount(max((len(row) for row in rows), default=0))
         self.preview.clearContents()
         for y, row in enumerate(rows):
             for x, value in enumerate(row):
                 self.preview.setItem(y, x, QtWidgets.QTableWidgetItem(value))
+
+    def _refresh_text_preview(self) -> None:
+        """Show the selected dialect's cached preview or request one background scan."""
+        delimiter = self.delimiter.currentData() or self.catalog.delimiter
+        if delimiter is None or self._current < 0:
+            return
+        member = self._text_cache.get(delimiter)
+        shape = member.shape if member is not None else ()
+        self._preview_ready = bool(shape)
+        item = self.members.topLevelItem(self._current)
+        assert item is not None
+        with QtCore.QSignalBlocker(self.members):
+            item.setText(1, str(shape[0]) if shape else "—")
+            item.setText(2, str(shape[1]) if shape else "—")
+            item.setText(3, (member.error or member.kind) if member else "Reading preview…")
+            item.setToolTip(1, f"Original shape: {shape}" if shape else "")
+            item.setToolTip(3, member.error if member else "")
+        self._show_cells(member.preview if member else ())
+        self._update_open()
+        index = self.delimiter.findData(delimiter)
+        if member is None and index not in self._preview_jobs:
+            job = Job(index, JobKind.INSPECT, partial(inspect_text, self.catalog.path, delimiter))
+            self._preview_jobs[index] = job
+            job.signals.done.connect(self._text_preview_done)
+            job.signals.failed.connect(self._text_preview_failed)
+            QtCore.QThreadPool.globalInstance().start(job)
+
+    @QtCore.Slot(int, str, object)
+    def _text_preview_done(self, index: int, _kind: str, result: tuple[str, ImportMember]) -> None:
+        self._preview_jobs.pop(index, None)
+        delimiter, member = result
+        self._cache_text_preview(delimiter, member)
+
+    @QtCore.Slot(int, str, str)
+    def _text_preview_failed(self, index: int, _kind: str, message: str) -> None:
+        self._preview_jobs.pop(index, None)
+        self._cache_text_preview(self.delimiter.itemData(index), ImportMember(None, self.catalog.path.name, (), "Text table", message))
+
+    def _cache_text_preview(self, delimiter: str, member: ImportMember) -> None:
+        self._text_cache[delimiter] = member
+        if delimiter == (self.delimiter.currentData() or self.catalog.delimiter):
+            self._refresh_text_preview()
 
     def _check_all(self, checked: bool) -> None:
         for index, member in enumerate(self.catalog.members):
@@ -159,7 +216,7 @@ class ImportDialog(QtWidgets.QDialog, Ui_ImportDialog):
     def _update_open(self) -> None:
         button = self.buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Open)
         assert button is not None
-        button.setEnabled(any((item := self.members.topLevelItem(index)) is not None
+        button.setEnabled(self._preview_ready and any((item := self.members.topLevelItem(index)) is not None
                              and item.checkState(0) == QtCore.Qt.CheckState.Checked
                              for index in range(self.members.topLevelItemCount())))
 
@@ -173,6 +230,8 @@ class ImportDialog(QtWidgets.QDialog, Ui_ImportDialog):
 
     def accept(self) -> None:
         """Validate each checked range before closing; invalid input stays editable."""
+        if not self._preview_ready:
+            return
         try:
             choices = self.choices()
             if not choices:

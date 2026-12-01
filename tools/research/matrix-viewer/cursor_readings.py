@@ -49,12 +49,18 @@ class CursorPanel(QtWidgets.QWidget):
         self.table.setRootIsDecorated(False)
         self.table.setUniformRowHeights(True)
         self.table.setHeaderLabels(["Matrix / channel", "Source", "Value"])
-        self.table.setFixedHeight(self.table.header().sizeHint().height() + 2 * self.table.frameWidth())
         self.table.setTextElideMode(QtCore.Qt.TextElideMode.ElideMiddle)
-        self.table.header().setStretchLastSection(False)
-        self.table.header().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
-        for column, width in ((1, "0000, 0000"), (2, "−0.12345678")):
-            self.table.setColumnWidth(column, self.fontMetrics().horizontalAdvance(width) + 16)
+        header = self.table.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Interactive)
+        self.table.setHorizontalScrollMode(QtWidgets.QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self._manual_widths: tuple[int, ...] = ()
+        self._spatial = False
+        self._fitting_widths = False
+        header.sectionResized.connect(self._column_resized)
+        header.viewport().installEventFilter(self)
+        self.table.horizontalScrollBar().rangeChanged.connect(self._update_table_height)
+        self._update_table_height()
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -65,6 +71,60 @@ class CursorPanel(QtWidgets.QWidget):
         self.toggle.toggled.connect(self._expand)
         self.toggle.setChecked(True)
         self.hide()
+
+    def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        """Refit columns when the header gains or loses horizontal space."""
+        if (event.type() == QtCore.QEvent.Type.Resize and isinstance(event, QtGui.QResizeEvent)
+                and watched is self.table.header().viewport()
+                and event.size().width() != event.oldSize().width()):
+            self._fit_columns()
+        return super().eventFilter(watched, event)
+
+    def set_spatial(self, spatial: bool) -> None:
+        """Reserve room for coordinate pairs throughout a 2D or 3D view."""
+        if self._spatial != spatial:
+            self._spatial = spatial
+            if not self._manual_widths:
+                self._fit_columns()
+
+    def _fit_columns(self) -> None:
+        if self._fitting_widths:
+            return
+        header = self.table.header()
+        width = header.viewport().width()
+        if width <= 0:
+            return
+        weights = self._manual_widths or ((7, 8, 5) if self._spatial else (2, 1, 1))
+        total = sum(weights)
+        minimum = header.minimumSectionSize()
+        sizes = [max(minimum, width * weight // total) for weight in weights]
+        difference = width - sum(sizes)
+        if difference >= 0:
+            sizes[0] += difference
+        else:
+            # Keep the header filled down to Qt's minimum width for each column.
+            for column in sorted(range(len(sizes)), key=sizes.__getitem__, reverse=True):
+                shrink = min(-difference, sizes[column] - minimum)
+                sizes[column] -= shrink
+                difference += shrink
+        self._fitting_widths = True
+        try:
+            for column, size in enumerate(sizes):
+                self.table.setColumnWidth(column, size)
+        finally:
+            self._fitting_widths = False
+
+    def _column_resized(self) -> None:
+        if not self._fitting_widths:
+            self._manual_widths = tuple(self.table.columnWidth(i) for i in range(self.table.columnCount()))
+
+    def _update_table_height(self) -> None:
+        """Keep up to four rows visible even when manual widths require a scrollbar."""
+        bar = self.table.horizontalScrollBar()
+        scroll_height = bar.sizeHint().height() if bar.maximum() > bar.minimum() else 0
+        rows = min(self.table.topLevelItemCount(), 4)
+        self.table.setFixedHeight(self.table.header().sizeHint().height() + 2 * self.table.frameWidth()
+                                  + rows * max(1, self.table.sizeHintForRow(0)) + scroll_height)
 
     def _expand(self, expanded: bool) -> None:
         self.toggle.setArrowType(QtCore.Qt.ArrowType.DownArrow if expanded else QtCore.Qt.ArrowType.RightArrow)
@@ -82,8 +142,7 @@ class CursorPanel(QtWidgets.QWidget):
                     row.setData(0, QtCore.Qt.ItemDataRole.DecorationRole, QtGui.QColor(color))
                 self._rows[uid] = row
             self._entries = entries
-            self.table.setFixedHeight(self.table.header().sizeHint().height() + 2 * self.table.frameWidth()
-                                      + min(len(entries), 4) * max(1, self.table.sizeHintForRow(0)))
+            self._update_table_height()
 
     def show_single_sample(self, coordinate_label: str, value_label: str, position: str, value: str) -> None:
         """Fill the only row when the ordinary single-layer renderer is in use."""

@@ -290,7 +290,7 @@ class SurfaceData:
     colors: ColorArray | None = None
     lines: IndexArray | None = None
     verts: IndexArray | None = None
-    glossy_eligible: bool = False
+    glossy_eligible: bool = True
 
 
 @dataclass(frozen=True)
@@ -459,7 +459,7 @@ def _read_document(path: Path, key: str | None, region: TableRange, header: Head
             table = read_csv(path, region, header, delimiter)
         except (ValueError, UnicodeError) as exc:
             raise ValueError(f"Cannot read {path.name} as a numeric CSV table. "
-                             f"Expected UTF-8 with comma, semicolon or tab separators.\n{exc}") from exc
+                             f"Expected UTF-8 with comma, semicolon, tab or whitespace separators.\n{exc}") from exc
         validate_numeric_array(table.values, "Text matrix")
         return Document(path, table.values, csv_headers=table.headers,
                         import_provenance=f"Text input: {region}; {header.value}; delimiter={delimiter or 'automatic'!r}")
@@ -762,7 +762,7 @@ def _surface(data: RealArray, valid: BoolArray, max_edge: int,
         remap[used] = np.arange(len(used))
         cells[:, 1:] = remap[cells[:, 1:]]
     return SurfaceData(points[used], faces, yy.ravel()[used] + y_start, xx.ravel()[used] + x_start,
-                       mask.ravel()[used], (ny, nx), glossy_eligible=True)
+                       mask.ravel()[used], (ny, nx))
 
 
 def apply_value_limits(values: RealArray, valid: BoolArray, limits: Limits) -> tuple[RealArray, BoolArray, ClipArray]:
@@ -934,11 +934,9 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
         rows = indices + crop.x_start if point_source_indices is None else point_source_indices[indices]
         faces, lines, verts = (topology.render_cells(len(document.array), rows) if topology is not None
                                else (np.empty(0, dtype=np.int64), None, None))
-        step_geometry = (document.is_xyz_source and selection.coordinate_axis == 1
-                         and document.path.suffix.lower() in {".step", ".stp"})
         surface = SurfaceData(np.asarray(coordinates[indices], dtype=np.float64), faces, rows,
                               np.zeros(len(indices), dtype=np.int64), valid[indices], (1, len(indices)),
-                              lines=lines, verts=verts, glossy_eligible=topology is not None or step_geometry)
+                              lines=lines, verts=verts)
     return Frame(scalar, valid, display, (low, high), surface, composite,
                  display_scalar, clip_kind, limits, outline,
                  crop.x_start, crop.y_start if selection.mode == ViewMode.MATRIX else 0,

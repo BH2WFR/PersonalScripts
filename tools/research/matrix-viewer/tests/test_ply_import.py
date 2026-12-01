@@ -30,6 +30,9 @@ class PlyImportTests(unittest.TestCase):
             with self.subTest(encoding=encoding):
                 doc = model.load_document(self.fixture(encoding, header, data))
                 self.assertEqual(model.default_selection(doc).mode, model.ViewMode.POINTS)
+                surface = model.prepare_frame(doc, model.default_selection(doc), model.Limits(), 32).surface
+                assert surface is not None
+                self.assertTrue(surface.glossy_eligible)
                 np.testing.assert_array_equal(doc.array, [[precise, 2, 3], [4, 5, 6]])
 
     def test_binary_scalar_vertices_and_camera_metadata(self) -> None:
@@ -76,6 +79,8 @@ class PlyImportTests(unittest.TestCase):
                     doc = model.load_document(path, ply_vertices_only=points_only)
                     self.assertEqual(doc.supports_crop, points_only)
                     frame = model.prepare_frame(doc, model.default_selection(doc), limits, 32, crop)
+                    assert frame.surface is not None
+                    self.assertTrue(frame.surface.glossy_eligible)
                     np.testing.assert_array_equal(frame.display_scalar, [2] if points_only else [1, 2, 3])
                     self.assertEqual(frame.value_limits, limits if points_only else model.Limits())
 
