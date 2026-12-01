@@ -101,13 +101,13 @@
 
     `requirements-internal.txt` 仅供项目内部使用。
 
-- **可选：打包便携 Python 环境。** 本机日常使用只需完成上面的 Conda 安装。需要把 Python 和工具依赖一起打包时，在已安装 Git、uv、distlib 和 filelock 的构建机上，从项目根目录运行：
+- **可选：打包便携 Python 环境。** 安装项目依赖，并确保能从 PATH 调用 Git 和 uv，然后在项目根目录打开菜单：
 
   ```sh
   conda run --no-capture-output -n base python package-project.py
   ```
 
-  自动化程序可运行 `python package-project.py build-runtime` 重建 `deps/python/`，或运行 `python package-project.py package` 在 `BUILD/` 中生成当前平台的发布包。两条命令均无需交互。打包时会复用已验证的运行时，必要时根据 `requirements.txt` 构建。可加 `--with-resources` 附带本地工具和 OCR 模型，或加 `--refresh` 在打包前强制重建运行时，两者可同时使用。
+  也可以用 `deps/python/` 中的 Python 运行打包脚本。`build-runtime` 原地更新依赖，`package` 检查运行时、按需更新依赖，再将当前平台的发布包写入 `BUILD/`。需要从头构建 CPython 和全部依赖再打包时，用 Conda Python 运行 `package-project.py package --refresh`。打包时可加 `--with-resources` 附带本地工具和 OCR 模型。
 
 - **Windows：**
 

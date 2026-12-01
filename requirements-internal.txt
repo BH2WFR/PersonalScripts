@@ -4,8 +4,6 @@
 
 # Portable project release builder
 uv>=0.9.16
-filelock
-distlib
 
 # Standalone MatrixViewer builder
 PyInstaller
