@@ -99,20 +99,19 @@ def apply_glossy_material(actor: vtkActor, mesh: pv.PolyData, color: str) -> Non
         pca = vtkPCANormalEstimation()
         pca.SetInputData(mesh)
         pca.SetSampleSize(min(20, mesh.n_points))
-        pca.SetNormalOrientationToGraphTraversal()
+        # Isolated samples have a tangent plane but no intrinsic front face.
+        pca.SetNormalOrientationToAsComputed()
         pca.Update()
         normals = pca.GetOutput().GetPointData().GetNormals()
-        # PCA fixes neighboring signs but not the global sign. Orient closed
-        # clouds outward and nearly planar height fields toward their upper side.
-        vectors = np.asarray(normals)
-        mean_normal = vectors.mean(axis=0)
-        if np.linalg.norm(mean_normal) > 0.5:
-            sign = mean_normal[np.argmax(np.abs(mean_normal))]
-        else:
-            offset = np.asarray(mesh.points) - np.asarray(mesh.center)
-            sign = np.einsum("ij,ij->", offset, vectors)
-        if sign < 0:
-            vectors *= -1
+        # Orient the transformed normal toward the eye before VTK evaluates
+        # its positional light. Camera and axis changes then need no new PCA.
+        actor.GetShaderProperty().AddFragmentShaderReplacement(
+            "//VTK::Normal::Impl", True,
+            "//VTK::Normal::Impl\n"
+            "  vec3 towardEye = cameraParallel != 0 ? vec3(0.0, 0.0, 1.0) : -vertexVC.xyz;\n"
+            "  if (dot(normalVCVSOutput, towardEye) < 0.0) normalVCVSOutput = -normalVCVSOutput;\n",
+            False,
+        )
     else:
         prop.SetRenderPointsAsSpheres(True)
         return
