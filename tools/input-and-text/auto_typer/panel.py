@@ -80,7 +80,9 @@ class TypingPanel(QWidget, Ui_TypingPanel):
         dialog.resize(self.size())
         dialog.setModal(True)
         if QApplication.platformName() == "cocoa":
+            from utils.macos_windows import include_in_app_expose
             from .macos import activate_editor
+            include_in_app_expose(int(dialog.winId()))
             activate_editor()
         dialog.show()
         dialog.raise_()

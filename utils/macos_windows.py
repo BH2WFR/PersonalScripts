@@ -5,9 +5,22 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+import objc  # pyright: ignore[reportMissingImports]
 from AppKit import (  # pyright: ignore[reportAttributeAccessIssue]
     NSApplication, NSApplicationActivateIgnoringOtherApps, NSApplicationActivationPolicyAccessory, NSRunningApplication,
+    NSWindowCollectionBehaviorManaged, NSWindowCollectionBehaviorStationary, NSWindowCollectionBehaviorTransient,
 )
+
+
+def include_in_app_expose(view_id: int) -> None:
+    """Include a Cocoa view's window in its app's overview without activating it.
+
+    Args:
+        view_id: Native NSView address, such as a Cocoa QWidget's winId().
+    """
+    window = objc.objc_object(c_void_p=view_id).window()  # pyright: ignore[reportAttributeAccessIssue]
+    exclusive = NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorStationary
+    window.setCollectionBehavior_((window.collectionBehavior() & ~exclusive) | NSWindowCollectionBehaviorManaged)
 
 
 @contextmanager
