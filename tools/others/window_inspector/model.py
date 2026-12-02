@@ -14,8 +14,9 @@ from typing import Any, Protocol
 
 import psutil
 
+from utils.window_target import Rect as Rect, WindowLookup, WindowTarget as Window
 
-type Rect = tuple[int, int, int, int]  # x, y, width, height in native desktop coordinates
+
 type Rows = list[tuple[str, ...]]
 MIN_OPACITY_PERCENT = 30
 INITIAL_HINT = "Click Refresh List to load windows, or drag the finder onto a window."
@@ -40,23 +41,6 @@ class PropertyGroup(StrEnum):
 type Properties = list[tuple[PropertyGroup, str, str]]
 
 
-@dataclass(frozen=True)
-class Window:
-    """A top-level window. Its caption may change without changing identity."""
-
-    id: int
-    pid: int
-    title: str = field(compare=False)
-    kind: str = field(compare=False)
-    ax_window: Any = field(default=None, compare=False, repr=False)
-
-    @property
-    def label(self) -> str:
-        if sys.platform == "darwin":
-            return f"PID:{self.pid}, {self.kind}" + (f" — {self.title}" if self.title else "")
-        return f"ID:0x{self.id:08X}, {self.title or self.kind}"
-
-
 @dataclass
 class Snapshot:
     window: Window
@@ -67,13 +51,10 @@ class Snapshot:
     paths: dict[str, str] = field(default_factory=dict)
 
 
-class Backend(Protocol):
+class Backend(WindowLookup, Protocol):
     def windows(self, hidden: bool) -> list[Window]: ...
     def foreground(self) -> Window | None: ...
-    def at_pointer(self) -> Window | None: ...
-    def checked(self, target: Window) -> Window: ...
     def snapshot(self, target: Window) -> Snapshot: ...
-    def frame(self, target: Window) -> tuple[Rect, int]: ...
     def controls(self, target: Window) -> Rows: ...
     def enable_controls(self, target: Window) -> tuple[int, int]: ...
     def enable_menu(self, target: Window) -> tuple[int, int]: ...
