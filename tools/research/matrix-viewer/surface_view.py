@@ -46,8 +46,10 @@ from vtkmodules.vtkCommonMath import vtkMatrix4x4
 from vtkmodules.vtkCommonDataModel import vtkPlane
 from vtkmodules.vtkCommonCore import vtkDoubleArray, vtkStringArray
 
-from .data_model import DEFAULT_CLIP_COLOR, ColorArray, FilterMode, FloatArray, Frame, SurfaceData, format_sample
+from .data_model import DEFAULT_CLIP_COLOR, ColorArray, FilterMode, FloatArray, Frame, SurfaceData, format_sample, sample_cloud, sample_grid
 from .coordinates import AxisMap
+from .cloud_sampling import CloudPlan
+from .grid_sampling import OVERVIEW_EDGE, REFINE_DELAY_MS, GridPlan
 from .workspace import RenderLayer, profile_series
 from .cursor_readings import CursorSample, raster_sample
 from .render_style import DEFAULT_POINT_SIZE, SurfaceStyle
@@ -73,6 +75,7 @@ MAX_AXIS_SCALE = 1e12
 FULL_AXIS_TICK_BUDGET = 8
 AUTO_Z_TICK_BUDGET = 4
 COMPRESSED_Z_AXIS_RATIO = 0.1
+type SamplingPlan = GridPlan | CloudPlan
 
 
 def _rounded_axis_ticks(lower: float, upper: float, count: int) -> tuple[float, ...]:
@@ -145,6 +148,7 @@ class SurfaceCanvas(QtInteractor):
     cursor_samples = QtCore.Signal(str, str, object)
     single_cursor_sample = QtCore.Signal(str, str, str, str)
     fit_requested = QtCore.Signal()
+    gesture_finished = QtCore.Signal()
 
     def __init__(self, parent: QtWidgets.QWidget) -> None:
         super().__init__(parent=parent, auto_update=False, multi_samples=0)
@@ -212,6 +216,7 @@ class SurfaceCanvas(QtInteractor):
         self._pivot = None
         self._pending_hover = event.position()
         self._hover_timer.start()
+        self.gesture_finished.emit()
         event.accept()
 
     def mouseMoveEvent(self, event: QtGui.QMouseEvent) -> None:
@@ -631,6 +636,8 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         parent: Optional owner.
     """
 
+    _samples_ready = QtCore.Signal(object, str)
+
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self.setupUi(self)
@@ -668,6 +675,17 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self.color_range_label = RangeLabel("Color range")
         header.insertWidget(header.count() - 1, self.color_range_label)
         self.canvas = SurfaceCanvas(self)
+        self._sample_cache: dict[int, tuple[Frame, SamplingPlan, SurfaceData]] = {}
+        self._single_style: tuple[str, tuple[float, float], float, SurfaceStyle] | None = None
+        self._overlay_slice: tuple[bool, float | None] = (True, None)
+        self._sampling_busy = False
+        self._sampling_closed = False
+        self._sample_pool = QtCore.QThreadPool(self)
+        self._sample_timer = QtCore.QTimer(self, singleShot=True, interval=REFINE_DELAY_MS)
+        self._sample_timer.timeout.connect(self._refine_sampling)
+        self._samples_ready.connect(self._apply_samples, QtCore.Qt.ConnectionType.QueuedConnection)
+        self._camera_observer = self.canvas.camera.AddObserver("ModifiedEvent", self._schedule_sampling)
+        self.canvas.gesture_finished.connect(self._schedule_sampling)
         self.canvas.coordinate_changed.connect(self.readout.setText)
         self.canvas.fit_requested.connect(self.fit_camera)
         layout.insertWidget(layout.count() - 1, self.canvas)
@@ -679,9 +697,124 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         footer.addSpacing(8)
         footer.addWidget(self.z_range_label)
 
+    def _adaptive_views(self) -> list[tuple[int, Frame, AxisMap, AxisMap, AxisMap, float]]:
+        if self._layers:
+            return [(layer.uid, layer.frame, layer.x, layer.y, layer.z_mapping, layer.point_size) for layer in self._layers
+                    if layer.frame.grid_tiles is not None or layer.frame.cloud_index is not None]
+        frame = self.canvas.frame
+        if frame is None or (frame.grid_tiles is None and frame.cloud_index is None) or self._single_style is None:
+            return []
+        return [(-1, frame, AxisMap(), AxisMap(), AxisMap(self.z_scale), self._single_style[2])]
+
+    def _schedule_sampling(self, *_args: object) -> None:
+        if not self._sampling_closed and self.isVisible() and self._adaptive_views():
+            self._sample_timer.start()
+
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "_sample_timer"):
+            self._schedule_sampling()
+
+    def showEvent(self, event: QtGui.QShowEvent) -> None:
+        super().showEvent(event)
+        self._schedule_sampling()
+
+    def _sampling_plans(self) -> dict[int, tuple[Frame, SamplingPlan]]:
+        plans: dict[int, tuple[Frame, SamplingPlan]] = {}
+        views = self._adaptive_views()
+        if not views:
+            return plans
+        coefficients = [0.0] * 24
+        self.canvas.camera.GetFrustumPlanes(self.canvas.renderer.GetTiledAspectRatio(), coefficients)
+        planes = np.asarray(coefficients).reshape(6, 4)
+        sx, sy, sz = self.canvas.axis_scale
+        width, height = self.canvas.render_window.GetSize()
+        edge = max(96, min(384, round(max(width, height) / (2 * math.sqrt(len(views))))))
+        for uid, frame, x, y, z, point_size in views:
+            if frame.cloud_index is not None:
+                area = width * height / max(4.0, point_size ** 2)
+                budget = max(4096, round(min(200_000, max(16_384, area)) / len(views)))
+                limits = self.effective_z_range
+                local_z = (z.inverse(limits[0]), z.inverse(limits[1])) if limits is not None else None
+                maps = x.then(AxisMap(sx)), y.then(AxisMap(sy)), z.then(AxisMap(sz))
+                plans[uid] = frame, CloudPlan.for_view(planes, maps, budget, len(frame.cloud_index.rows), local_z)
+                continue
+            tiles = frame.grid_tiles
+            h, w = frame.scalar.shape
+            if tiles is None or max(h, w) <= min(OVERVIEW_EDGE, edge):
+                continue
+            xm = AxisMap(offset=frame.x_start).then(frame.x_mapping).then(x).then(AxisMap(sx))
+            ym = AxisMap(offset=frame.y_start).then(frame.y_mapping).then(y).then(AxisMap(sy))
+            bounds = tiles.visible_bounds(planes, (h, w), xm, ym, z.then(AxisMap(sz)))
+            if bounds is not None:
+                plans[uid] = frame, GridPlan.for_view(bounds, edge)
+        return plans
+
+    def _refine_sampling(self) -> None:
+        if self._sampling_busy or self._sampling_closed or self.canvas._action is not None or not self.isVisible():
+            return
+        jobs = [(uid, frame, plan) for uid, (frame, plan) in self._sampling_plans().items()
+                if (cached := self._sample_cache.get(uid)) is None or cached[0] is not frame or cached[1] != plan]
+        if not jobs:
+            return
+        self._sampling_busy = True
+        def build() -> None:
+            try:
+                result = [(uid, frame, plan, sample_cloud(frame, plan) if isinstance(plan, CloudPlan)
+                           else sample_grid(frame, plan)) for uid, frame, plan in jobs]
+            except (ValueError, MemoryError, RuntimeError) as exc:
+                self._samples_ready.emit([], str(exc) or type(exc).__name__)
+            else:
+                self._samples_ready.emit(result, "")
+        self._sample_pool.start(build)
+
+    def _apply_samples(self, samples: list[tuple[int, Frame, SamplingPlan, SurfaceData]], error: str) -> None:
+        self._sampling_busy = False
+        if self._sampling_closed or self.canvas._action is not None or not self.isVisible():
+            return
+        if error:
+            self.resolution.setText(f"Automatic sampling: {error}")
+            return
+        wanted = self._sampling_plans()
+        changed = False
+        for uid, frame, plan, surface in samples:
+            if uid in wanted and wanted[uid][0] is frame and wanted[uid][1] == plan:
+                previous = self._sampled_surface(frame, uid)
+                if isinstance(plan, CloudPlan) and previous is not None and np.array_equal(previous.rows, surface.rows):
+                    surface = previous
+                else:
+                    changed = True
+                self._sample_cache[uid] = (frame, plan, surface)
+        readout = self.readout.text()
+        if changed and self._layers:
+            self._layer_signature = ()
+            self.set_layers(self._layers, reference_uid=self._z_reference_uid)
+            self.set_layer_profiles(*self._overlay_slice)
+        elif changed and self._single_style is not None and self.canvas.frame is not None:
+            cmap, levels, size, style = self._single_style
+            self.set_frame(self.canvas.frame, cmap, levels, self.z_scale, False, size,
+                           highlight_clipped=self.highlight_clipped, style=style)
+        if changed:
+            self.readout.setText(readout)
+        self._schedule_sampling()
+
+    def _sampled_surface(self, frame: Frame, uid: int = -1) -> SurfaceData | None:
+        cached = self._sample_cache.get(uid)
+        return cached[2] if cached is not None and cached[0] is frame else frame.surface
+
     def set_glossy(self, enabled: bool) -> None:
         """Select coloring for the scene; the caller refreshes the active 3D tab."""
         self.glossy_requested = enabled
+        self._layer_signature = ()
+
+    @property
+    def mesh_line_preferences(self) -> tuple[bool, bool]:
+        """Return line visibility for Z coloring and glossy lighting, respectively."""
+        return self._mesh_lines_by_glossy[False], self._mesh_lines_by_glossy[True]
+
+    @mesh_line_preferences.setter
+    def mesh_line_preferences(self, values: tuple[bool, bool]) -> None:
+        self._mesh_lines_by_glossy[False], self._mesh_lines_by_glossy[True] = values
         self._layer_signature = ()
 
     @property
@@ -759,7 +892,9 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             highlight_clipped: Paint caps in the clipping color; False keeps
                 normal scalar/image colors without removing clamping.
         """
-        surface = frame.surface
+        self._sample_cache = {k: v for k, v in self._sample_cache.items() if k == -1 and v[0] is frame}
+        self._single_style = cmap, levels, point_size, style
+        surface = self._sampled_surface(frame)
         if surface is None:
             return
         self._invalidate_extrema((id(frame),))
@@ -834,6 +969,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
                 self.canvas.picker.AddPickList(actor)
                 if self._surface_actor is None:
                     self._surface_actor = actor
+        if len(surface.points) or (frame.grid_tiles is not None and frame.visible_bounds is not None):
             cloud = frame.point_coordinates is not None
             self.canvas.show_grid(xtitle=frame.x_grid.label() if frame.x_grid else "X" if cloud else "Column (x)",
                                   ytitle=frame.y_grid.label("Y") if frame.y_grid else "Y" if cloud else "Row (y)",
@@ -849,9 +985,11 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._render_profile()
         self._update_resolution()
         if not len(surface.points):
-            self.readout.setText("No finite samples within the filter interval")
+            self.readout.setText("No samples at this grid density" if frame.visible_bounds is not None
+                                 else "No finite samples within the filter interval")
         self.canvas.refresh_clipping()
         self.canvas.render()
+        self._schedule_sampling()
 
     def set_layers(self, layers: tuple[RenderLayer, ...], reset: bool = False, *, reference_uid: int | None = None) -> None:
         """Render aligned surfaces/clouds in independent solid colors.
@@ -872,8 +1010,11 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             return
         # A lazily opened 3D tab may never have fitted a camera to any data.
         # Preserve an existing data view, but fit the first nonempty overlay.
-        reset = reset or (self._surface_actor is None and not self.canvas.layers)
-        camera = self.canvas.camera_position
+        reset = reset or self.canvas.renderer.cube_axes_actor is None
+        live = {layer.uid: layer.frame for layer in layers}
+        self._sample_cache = {k: v for k, v in self._sample_cache.items() if live.get(k) is v[0]}
+        self._single_style = None
+        camera = self.canvas.camera.copy()
         self._clear_scene(any(layer.frame.surface is not None and layer.frame.surface.glossy_eligible
                               and len(layer.frame.surface.points) > 0 for layer in layers))
         self.z_range_label.set_limits(None)
@@ -889,7 +1030,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._layer_signature = signature
         self.canvas.frame = layers[0].frame if layers else None
         for layer in layers:
-            frame, surface = layer.frame, layer.frame.surface
+            frame, surface = layer.frame, self._sampled_surface(layer.frame, layer.uid)
             if surface is None or not len(surface.points):
                 continue
             mesh, points, edges = self._render_mesh(surface, layer.surface_style)
@@ -911,8 +1052,10 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
                 actor.SetPosition(layer.x.offset, layer.y.offset, layer.z_mapping.offset)
                 self.canvas.layers.append((actor, layer))
                 self.canvas.picker.AddPickList(actor)
-        if self.canvas.layers:
-            first_frame = self.canvas.layers[0][1].frame
+        first_frame = (self.canvas.layers[0][1].frame if self.canvas.layers else
+                       next((layer.frame for layer in layers if layer.frame.grid_tiles is not None
+                             and layer.frame.visible_bounds is not None), None))
+        if first_frame is not None:
             self.canvas.show_grid(xtitle=first_frame.x_grid.label() if first_frame.x_grid else "Display X",
                                   ytitle=first_frame.y_grid.label("Y") if first_frame.y_grid else "Display Y", ztitle="Value",
                                   color="#adb9cb" if self.dark else "#465368", font_size=10,
@@ -922,12 +1065,14 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
                 self.canvas.view_isometric()
                 self.fit_camera()
             else:
-                self.canvas.camera_position = camera
+                self.canvas.camera.DeepCopy(camera)
         self.readout.setText("Move over a surface to inspect its matrix and original value")
-        point_count = sum(len(layer.frame.surface.points) for layer in layers if layer.frame.surface is not None)
+        point_count = sum(len(surface.points) for layer in layers
+                          if (surface := self._sampled_surface(layer.frame, layer.uid)) is not None)
         self.resolution.setText(f"{len(layers)} layers · {point_count:,} sampled points" if layers else "")
         self.canvas.refresh_clipping()
         self.canvas.render()
+        self._schedule_sampling()
 
     def set_layer_profiles(self, row: bool, position: float | None) -> None:
         """Mark the nearest source slice using the shared 3D selection color.
@@ -936,6 +1081,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             row: True selects rows, False columns.
             position: Shared display coordinate; None clears the selection.
         """
+        self._overlay_slice = row, position
         for actor in self._layer_profiles:
             self.canvas.remove_actor(actor, reset_camera=False, render=False)
         self._layer_profiles.clear()
@@ -1242,6 +1388,22 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         if axes is None:
             return
         sx, sy, sz = self.canvas.axis_scale
+        # A change of sample density must not shrink the navigation box or
+        # shift the light. Include full-resolution grid extents before fitting.
+        if views := self._adaptive_views():
+            bounds = list(axes.bounds)
+            for _, frame, x, y, z, _ in views:
+                if frame.grid_tiles is None or frame.visible_bounds is None:
+                    continue
+                h, w = frame.scalar.shape
+                xm, ym = frame.x_mapping.then(x), frame.y_mapping.then(y)
+                spans = ((xm.forward(frame.x_start), xm.forward(frame.x_start + w - 1), sx),
+                         (ym.forward(frame.y_start), ym.forward(frame.y_start + h - 1), sy),
+                         (z.forward(frame.visible_bounds[0]), z.forward(frame.visible_bounds[1]), sz))
+                for axis, (a, b, scale) in enumerate(spans):
+                    bounds[2 * axis] = min(bounds[2 * axis], min(a, b) * scale)
+                    bounds[2 * axis + 1] = max(bounds[2 * axis + 1], max(a, b) * scale)
+            axes.SetBounds(*bounds)
         if self.z_range_lock:
             candidate = self.z_view_range or (axes.bounds[4] / sz, axes.bounds[5] / sz)
             if all(math.isfinite(value) for value in candidate) and candidate[0] <= candidate[1]:
@@ -1527,19 +1689,22 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         frame = self.canvas.frame
         if frame is None or frame.surface is None:
             return
+        surface = self._sampled_surface(frame)
+        assert surface is not None
         if frame.point_coordinates is not None:
             label = "Mesh vertices" if frame.surface.lines is not None else "Point cloud"
+            valid_count = len(frame.cloud_index.rows) if frame.cloud_index is not None else np.count_nonzero(frame.valid)
             self.resolution.setText(
-                f"{label}: {len(frame.surface.points):,} rendered / {np.count_nonzero(frame.valid):,} valid "
+                f"{label}: {len(surface.points):,} rendered / {valid_count:,} valid "
                 f"/ {len(frame.scalar):,} source points | Z multiplier: {self.z_scale:g} | Value bounds apply to Z"
             )
             return
-        ny, nx = frame.surface.sampled_shape
+        ny, nx = surface.sampled_shape
         h, w = frame.scalar.shape
         self.resolution.setText(
             f"3D grid: {nx} x {ny} | Region: {w} x {h} | "
             f"X: {frame.x_start}..{frame.x_start + w - 1}, Y: {frame.y_start}..{frame.y_start + h - 1} | "
-            f"Visible cells: {frame.surface.faces.size // 5:,} | Height scale: {self.z_scale:g}"
+            f"Visible cells: {surface.faces.size // 5:,} | Height scale: {self.z_scale:g}"
             + (" | Image colors; grayscale height" if frame.surface.colors is not None and not self.canvas.material.enabled else "")
         )
 
@@ -1559,5 +1724,9 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
 
     def shutdown(self) -> None:
         """Stop cursor timers and release the native VTK render window."""
+        self._sampling_closed = True
+        self._sample_timer.stop()
+        self.canvas.camera.RemoveObserver(self._camera_observer)
+        self._sample_pool.waitForDone()
         self.canvas._hover_timer.stop()
         self.canvas.close()

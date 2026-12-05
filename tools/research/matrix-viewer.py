@@ -21,11 +21,11 @@ Plain array exports do not retain inverse-transform metadata.
 
 {FLYellow}Requirements:{CRst}
   numpy, opencv-python, Pillow, matplotlib, PySide6, pyqtgraph, pyvista,
-  pyvistaqt, vtk, scipy, h5py, openpyxl. Optional: xlrd for XLS, gmsh for STEP.
+  pyvistaqt, vtk, scipy, h5py, openpyxl, PyYAML. Optional: xlrd for XLS, gmsh for STEP.
 
 {FLYellow}Usage:{CRst}
   python matrix-viewer.py [FILE ...] [--key NAME] [--mode MODE]
-      [--channel-axis AXIS] [--max-edge SIZE]
+      [--channel-axis AXIS] [--max-edge auto|SIZE]
   MODE: matrix, signal, xy or points; indices and axes are zero-based.
   Inputs: NPY/NPZ/MAT, Excel, CSV/TXT, images, PLY point clouds/meshes and STEP geometry.
 """
@@ -244,7 +244,11 @@ Discrete points preserve sample positions and scalar/image colors. Each channel
 retains separate 1D, 2D and 3D point diameters (0.5–64 screen pixels, default 2).
 Signal and derivative samples share the 1D size; nonfinite annotations retain
 their independent controls. Overlays can mix image/points or surface/points.
-Maximum grid edge limits both 2D points and 3D vertices; zero keeps all samples.
+Maximum grid edge initially uses Auto for zoom-dependent 2D points and 3D grids.
+A positive edge fixes the sampling density and zero keeps all samples.
+Unconnected XYZ clouds initially use viewport-based Auto and also support fixed
+point budgets or all points. The viewer remembers the last Auto/All choice separately
+for grids and clouds. Meshes with faces or edges retain their complete connectivity.
 Only valid sampled vertices are drawn, including isolated points beside gaps;
 point-mode clipping colors clamped samples without introducing new vertices.
 Nonfinite annotations in 2D remain filled pixels. Image pixels, 1D curves,
@@ -403,7 +407,19 @@ displays the last successfully added file's first matrix and retains the others.
 
 
 PACKAGE_NAME = "personal_matrix_viewer"
-DEPENDENCIES = "numpy opencv-python Pillow matplotlib PySide6 pyqtgraph pyvista pyvistaqt vtk scipy h5py openpyxl xlrd"
+DEPENDENCIES = "numpy opencv-python Pillow matplotlib PySide6 pyqtgraph pyvista pyvistaqt vtk scipy h5py openpyxl xlrd PyYAML"
+
+
+def _grid_edge_argument(text: str) -> int:
+    if text.lower() == "auto":
+        return -1
+    try:
+        edge = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected auto or an integer") from None
+    if edge < 0 or edge == 1:
+        raise argparse.ArgumentTypeError("expected auto, 0 (full resolution) or at least 2")
+    return edge
 
 
 def main() -> int:
@@ -420,10 +436,9 @@ def main() -> int:
     parser.add_argument("--mode", choices=("matrix", "signal", "xy", "points"),
                         help="Interpret the first imported matrix in each file as a matrix, indexed signal, XY table (2 rows/columns), or XYZ cloud (3 rows/columns)")
     parser.add_argument("--channel-axis", type=int, help="Channel axis for the first imported matrix in each file (negative indices accepted)")
-    parser.add_argument("--max-edge", type=int, default=512, help="3D maximum grid edge; 0 = full resolution (default: 512)")
+    parser.add_argument("--max-edge", type=_grid_edge_argument, metavar="auto|SIZE",
+                        help="Override the remembered grid sampling for this launch: auto, 0 for all samples, or an edge of at least 2")
     args = parser.parse_intermixed_args()
-    if args.max_edge < 0 or args.max_edge == 1:
-        parser.error("--max-edge must be 0 (full resolution) or at least 2")
 
     # ── dependency checks and package loading ──────────────
     Console.set_locale_utf8()
@@ -432,6 +447,7 @@ def main() -> int:
     package_dir = Path(__file__).with_name("matrix-viewer")
     try:
         importlib.import_module("openpyxl")
+        importlib.import_module("yaml")
         if not getattr(sys, "frozen", False):
             spec = importlib.util.spec_from_file_location(
                 PACKAGE_NAME, package_dir / "__init__.py",
@@ -448,7 +464,7 @@ def main() -> int:
         print(f"Install with: conda run -n base python -m pip install {DEPENDENCIES}")
         return 1
     System.enable_dpi_awareness()
-    run = cast(Callable[[list[Path], str | None, str | None, int | None, int], int], app_module.run)
+    run = cast(Callable[[list[Path], str | None, str | None, int | None, int | None], int], app_module.run)
     return run(args.files, args.key, args.mode, args.channel_axis, args.max_edge)
 
 

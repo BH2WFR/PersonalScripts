@@ -36,6 +36,8 @@ from .mesh_geometry import MeshTopology
 from .ply_loader import read_ply
 from .step_loader import read_step
 from .coordinates import AxisCoordinates, AxisMap
+from .grid_sampling import AUTO_EDGE, OVERVIEW_EDGE, GridPlan, GridTiles
+from .cloud_sampling import AUTO_POINTS, OVERVIEW_POINTS, CloudIndex, CloudPlan
 
 if TYPE_CHECKING:
     from .fourier import TransformRecord
@@ -61,7 +63,7 @@ TEXT_EXTENSIONS = frozenset({".csv", ".txt"})
 COLORMAPS: tuple[str, ...] = ("viridis", "cividis", "gray", "plasma", "inferno", "magma", "turbo", "coolwarm")
 DEFAULT_CLIP_COLOR = "#ff0000"
 LUMINANCE_WEIGHTS: tuple[float, float, float] = (0.2126, 0.7152, 0.0722)
-DEFAULT_MAX_POINTS = 100_000
+DEFAULT_MAX_POINTS = AUTO_POINTS
 
 
 class ImageMember(StrEnum):
@@ -147,6 +149,17 @@ class Component(StrEnum):
     MAGNITUDE_DB = "Magnitude (dB)"
 
 
+class OpeningMode(StrEnum):
+    """User-facing interpretation of a workspace entry, including connectivity."""
+
+    SIGNAL = "1D uniform signal"
+    XY = "1D XY samples"
+    MATRIX = "2D regular grid"
+    CLOUD = "3D point cloud"
+    MODEL = "3D model"
+    RAW = "Raw data only"
+
+
 @dataclass(frozen=True)
 class Document:
     """An open numeric array and the archive/image metadata needed by the UI.
@@ -224,6 +237,21 @@ class Selection:
     coordinate_axis: int | None = None
     coordinate_order: tuple[int, ...] = (0, 1, 2)
     db_floor: float = -120.0
+
+    def opening_mode(self, document: Document) -> OpeningMode:
+        """Describe the actual axis interpretation and retained mesh connectivity."""
+        match self.mode:
+            case ViewMode.SIGNAL:
+                return OpeningMode.SIGNAL
+            case ViewMode.XY:
+                return OpeningMode.XY
+            case ViewMode.MATRIX:
+                return OpeningMode.MATRIX
+            case ViewMode.POINTS:
+                return (OpeningMode.MODEL if document.topology is not None and self.coordinate_axis == 1
+                        else OpeningMode.CLOUD)
+            case ViewMode.RAW:
+                return OpeningMode.RAW
 
 
 def is_phase_view(document: Document, selection: Selection) -> bool:
@@ -327,6 +355,8 @@ class Frame:
     point_source_indices: IndexArray | None = None
     # Full-resolution finite displayed extrema, before color-range padding.
     visible_bounds: tuple[float, float] | None = None
+    grid_tiles: GridTiles | None = None
+    cloud_index: CloudIndex | None = None
 
     @property
     def numeric_raw(self) -> Array | None:
@@ -721,7 +751,8 @@ def _extract(document: Document, selection: Selection, crop: Crop) -> tuple[Real
 
 
 def _surface(data: RealArray, valid: BoolArray, max_edge: int,
-             x_start: int = 0, y_start: int = 0) -> SurfaceData:
+             x_start: int = 0, y_start: int = 0, *,
+             indices: tuple[IndexArray, IndexArray] | None = None, all_valid: bool | None = None) -> SurfaceData:
     height, width = data.shape
     scale = min(1.0, max_edge / max(height, width)) if max_edge else 1.0
     ny, nx = max(1, int(height * scale)), max(1, int(width * scale))
@@ -729,8 +760,12 @@ def _surface(data: RealArray, valid: BoolArray, max_edge: int,
         ny = max(2, ny)
     if width > 1:
         nx = max(2, nx)
-    ys = np.linspace(0, height - 1, ny, dtype=np.int64)
-    xs = np.linspace(0, width - 1, nx, dtype=np.int64)
+    if indices is None:
+        ys = np.linspace(0, height - 1, ny, dtype=np.int64)
+        xs = np.linspace(0, width - 1, nx, dtype=np.int64)
+    else:
+        ys, xs = indices
+        ny, nx = len(ys), len(xs)
     xx, yy = np.meshgrid(xs, ys)
     sample = np.asarray(data[np.ix_(ys, xs)], dtype=np.float64)
     mask = valid[np.ix_(ys, xs)]
@@ -740,7 +775,7 @@ def _surface(data: RealArray, valid: BoolArray, max_edge: int,
     if nx > 1 and ny > 1:
         keep = mask[:-1, :-1] & mask[:-1, 1:] & mask[1:, :-1] & mask[1:, 1:]
         # Prevent coarse cells from bridging filtered-out original pixels.
-        if (ny, nx) != (height, width) and not np.all(valid):
+        if (ny, nx) != (height, width) and not (np.all(valid) if all_valid is None else all_valid):
             # Inclusive block reduction avoids a full-resolution integer table.
             row_bad = np.logical_or.reduceat(~valid, ys[:-1], axis=0)
             row_bad |= ~valid[ys[1:]]
@@ -763,6 +798,46 @@ def _surface(data: RealArray, valid: BoolArray, max_edge: int,
         cells[:, 1:] = remap[cells[:, 1:]]
     return SurfaceData(points[used], faces, yy.ravel()[used] + y_start, xx.ravel()[used] + x_start,
                        mask.ravel()[used], (ny, nx))
+
+
+def _map_grid(surface: SurfaceData, x: AxisMap, y: AxisMap, colors: RealArray | None,
+              x_start: int, y_start: int) -> SurfaceData:
+    if x != AxisMap():
+        surface.points[:, 0] = x.array(surface.points[:, 0])
+    if y != AxisMap():
+        surface.points[:, 1] = y.array(surface.points[:, 1])
+    if colors is not None:
+        rgba = np.asarray(colors[surface.rows - y_start, surface.columns - x_start], dtype=np.uint8)
+        return replace(surface, colors=rgba)
+    return surface
+
+
+def sample_grid(frame: Frame, plan: GridPlan) -> SurfaceData:
+    """Build render geometry only; retain original indices, image colors and gaps."""
+    height, width = frame.scalar.shape
+    surface = _surface(frame.scalar, frame.valid, 0, frame.x_start, frame.y_start,
+                       indices=plan.indices((height, width), surround=True),
+                       all_valid=frame.grid_tiles.all_valid if frame.grid_tiles is not None else None)
+    return _map_grid(surface, frame.x_mapping, frame.y_mapping,
+                     frame.image if frame.composite else None, frame.x_start, frame.y_start)
+
+
+def _cloud_surface(coordinates: RealArray, indices: IndexArray, start: int, source_rows: IndexArray | None,
+                   topology: MeshTopology | None = None, vertex_count: int = 0) -> SurfaceData:
+    rows = indices + start if source_rows is None else source_rows[indices]
+    faces, lines, verts = (topology.render_cells(vertex_count, rows) if topology is not None
+                           else (np.empty(0, dtype=np.int64), None, None))
+    return SurfaceData(np.asarray(coordinates[indices], dtype=np.float64), faces, rows, np.zeros_like(rows),
+                       np.ones(len(rows), dtype=np.bool_), (1, len(rows)), lines=lines, verts=verts)
+
+
+def sample_cloud(frame: Frame, plan: CloudPlan) -> SurfaceData:
+    """Refine displayed XYZ vertices while retaining the source row IDs for picking."""
+    index, coordinates = frame.cloud_index, frame.point_coordinates
+    if index is None or coordinates is None:
+        raise ValueError("Automatic cloud sampling requires an indexed XYZ point cloud.")
+    indices = index.select(plan, coordinates, frame.display_scalar)
+    return _cloud_surface(coordinates, indices, frame.x_start, frame.point_source_indices)
 
 
 def apply_value_limits(values: RealArray, valid: BoolArray, limits: Limits) -> tuple[RealArray, BoolArray, ClipArray]:
@@ -805,9 +880,9 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
         selection: Spatial axes, channel and complex component.
         limits: Inclusive bounds; either hide or visually clamp outlying values.
             Nonfinite values always form gaps. Original scalar values remain intact.
-        max_edge: Maximum surface edge length; zero keeps every sample.
+        max_edge: Maximum surface edge length, zero for all samples or AUTO_EDGE for viewport sampling.
         crop: Inclusive source-index region and optional point-cloud X/Y limits.
-        max_points: Point-cloud preview limit; zero displays every valid point.
+        max_points: Cloud point limit, zero for every valid point or AUTO_POINTS for viewport sampling.
 
     Returns:
         Linked view buffers with original scalar values and source indices.
@@ -820,8 +895,8 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
         empty = np.empty(0, dtype=np.float64)
         return Frame(empty, np.empty(0, dtype=np.bool_), None, (0.0, 1.0), None, False,
                      empty, np.empty(0, dtype=np.int8), Limits(), raw=document.array)
-    if max_edge < 0 or max_edge == 1:
-        raise ValueError("Surface edge limit must be zero (full resolution) or at least 2.")
+    if max_edge < AUTO_EDGE or max_edge == 1:
+        raise ValueError("Choose Auto, zero (full resolution) or a grid edge of at least 2.")
     if not document.supports_crop:
         crop, limits = Crop(), Limits()
     elif is_phase_view(document, selection):
@@ -830,8 +905,8 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
         raise ValueError("Filter minimum must not exceed maximum.")
     if any(bound is not None and not np.isfinite(bound) for bound in (limits.lower, limits.upper)):
         raise ValueError("Filter bounds must be finite numbers.")
-    if max_points < 0:
-        raise ValueError("Point limit must be nonnegative.")
+    if max_points < AUTO_POINTS:
+        raise ValueError("Choose Auto, zero (all points), or a positive point limit.")
     coordinates: RealArray | None = None
     point_source_indices: IndexArray | None = None
     x_values: RealArray | None = None
@@ -889,6 +964,8 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
     display: RealArray | None = None
     surface: SurfaceData | None = None
     outline: BoolArray | None = None
+    tiles: GridTiles | None = None
+    cloud_index: CloudIndex | None = None
     if selection.mode == ViewMode.MATRIX:
         if not composite:
             display = np.where(valid, display_scalar, np.nan)
@@ -910,15 +987,12 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
             display[..., :3] = color_bytes[..., :3]
             np.multiply(valid, color_bytes[..., 3] if color_bytes.shape[-1] == 4 else 255,
                         out=display[..., 3], dtype=np.uint8)
-        surface = _surface(scalar, valid, max_edge, crop.x_start, crop.y_start)
-        if x_grid is not None:
-            surface.points[:, 0] = x_grid.mapping.array(surface.points[:, 0])
-        if y_grid is not None:
-            surface.points[:, 1] = y_grid.mapping.array(surface.points[:, 1])
-        if composite and display is not None:
-            # Reuse the exact 2D display colors at the sampled surface vertices.
-            colors = np.asarray(display[surface.rows - crop.y_start, surface.columns - crop.x_start], dtype=np.uint8)
-            surface = replace(surface, colors=colors)
+        if max_edge == AUTO_EDGE:
+            tiles = GridTiles.from_values(display_scalar, valid)
+        surface = _surface(scalar, valid, OVERVIEW_EDGE if tiles is not None else max_edge,
+                           crop.x_start, crop.y_start, all_valid=tiles.all_valid if tiles is not None else None)
+        surface = _map_grid(surface, x_grid.mapping if x_grid else AxisMap(), y_grid.mapping if y_grid else AxisMap(),
+                            display if composite else None, crop.x_start, crop.y_start)
         if np.any(clip_kind):
             outline = np.zeros(scalar.shape, dtype=np.bool_)
             kernel = np.ones((5, 5), dtype=np.uint8)
@@ -929,19 +1003,17 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
     elif coordinates is not None:
         indices = np.flatnonzero(valid).astype(np.int64, copy=False)
         topology = document.topology if selection.coordinate_axis == 1 else None
-        if topology is None and max_points and len(indices) > max_points:
+        if topology is None and max_points == AUTO_POINTS and len(indices) > OVERVIEW_POINTS:
+            cloud_index = CloudIndex.build(coordinates, display_scalar, indices)
+            indices = cloud_index.overview()
+        elif topology is None and max_points > 0 and len(indices) > max_points:
             indices = indices[np.linspace(0, len(indices) - 1, max_points, dtype=np.int64)]
-        rows = indices + crop.x_start if point_source_indices is None else point_source_indices[indices]
-        faces, lines, verts = (topology.render_cells(len(document.array), rows) if topology is not None
-                               else (np.empty(0, dtype=np.int64), None, None))
-        surface = SurfaceData(np.asarray(coordinates[indices], dtype=np.float64), faces, rows,
-                              np.zeros(len(indices), dtype=np.int64), valid[indices], (1, len(indices)),
-                              lines=lines, verts=verts)
+        surface = _cloud_surface(coordinates, indices, crop.x_start, point_source_indices, topology, len(document.array))
     return Frame(scalar, valid, display, (low, high), surface, composite,
                  display_scalar, clip_kind, limits, outline,
                  crop.x_start, crop.y_start if selection.mode == ViewMode.MATRIX else 0,
                  raw, x_values, coordinates, x_grid, y_grid, selection.mode == ViewMode.XY,
-                 point_source_indices, visible_bounds)
+                 point_source_indices, visible_bounds, tiles, cloud_index)
 
 
 def export_array(frame: Frame, mode: ExportMode = ExportMode.PROCESSED) -> RealArray:

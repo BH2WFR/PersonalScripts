@@ -30,7 +30,7 @@ Dialog outer left/right/bottom margins are 6 px; their top margin is preserved.
 Splitter handles are blue, turning amber on hover and orange while dragging.
 2D/3D matrices offer discrete points with independent pixel diameters. Their
 sampling shares Maximum grid edge; image pixels and signal data stay full size.
-Grid sampling presets offer all samples, 512 and 1024. Newly opened matrices
+Grid sampling defaults to viewport-based Auto; presets include all samples, 512 and 1024. Newly opened matrices
 start without a selected slice; the index field stays blank until selection.
 All spin boxes ignore wheel events, including focused controls and dialogs.
 The sidebar contains interpretation, cropping and sampling controls. Appearance
@@ -59,7 +59,7 @@ from utils.qt_widgets import configure_qt_application
 
 from .coordinates import AxisCoordinates
 from .data_model import (COLORMAPS, DEFAULT_CLIP_COLOR, DEFAULT_MAX_POINTS, IMAGE_EXTENSIONS, TEXT_EXTENSIONS, Array, Component, Crop, Document, FilterMode, Frame, ImageMember,
-                         Limits, RealArray, Selection, ViewMode, default_selection,
+                         Limits, OpeningMode, RealArray, Selection, ViewMode, default_selection,
                          is_phase_view, load_document, prepare_frame, select_image_member)
 from .excel_io import EXCEL_EXTENSIONS
 from .export_dialog import MatrixExportDialog
@@ -67,6 +67,8 @@ from .exporting import (ExportFormat, ExportLayout, ExportOptions, ExportTarget,
                         output_paths, prepare_export, serialize_array)
 from .qt_widgets import NoWheelSpinBox
 from .render_style import DEFAULT_POINT_SIZE, ImageStyle, SurfaceStyle, MIN_POINT_SIZE, MAX_POINT_SIZE
+from .grid_sampling import AUTO_EDGE
+from .cloud_sampling import AUTO_POINTS
 from .surface_view import (DEFAULT_PROFILE_COLOR, DEFAULT_PROFILE_LIFT,
                            DEFAULT_SECTION_OPACITY, ProfileStyle, SurfaceView)
 from .value_markers import DEFAULT_MARKER_SIZE, MAX_MARKER_SIZE, MIN_MARKER_SIZE, MarkerStyle, NonfiniteKind
@@ -79,7 +81,7 @@ from .ui_slice_appearance import Ui_SliceAppearance
 from .ui_surface_settings import Ui_SurfaceSettings
 from .ui_value_markers import Ui_ValueMarkers
 
-DEFAULT_MAX_EDGE = 512
+DEFAULT_MAX_EDGE = AUTO_EDGE
 MAX_QT_INDEX = 2_147_483_647
 REBUILD_DELAY_MS = 120
 HEIGHT_SLIDER_STEPS_PER_DECADE = 100
@@ -236,10 +238,12 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
     """A matrix/signal workbench with synchronized source coordinates.
 
     Args:
-        max_edge: Initial 3D edge limit; zero means original resolution.
+        max_edge: Grid edge limit, AUTO_EDGE for viewport sampling or zero for full resolution.
         initial_mode: Optional CLI interpretation override for the first file.
         initial_channel_axis: Optional CLI channel-axis override.
     """
+
+    sampling_selected = QtCore.Signal(str, int)
 
     def __init__(self, max_edge: int = DEFAULT_MAX_EDGE, initial_mode: str | None = None,
                  initial_channel_axis: int | None = None) -> None:
@@ -317,11 +321,11 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         axes_box = self.viewer_controls_axes_box
         form = self.viewer_controls_form
         self.axes_box, self.axes_form = axes_box, form
-        self.mode.addItem("2D matrix", ViewMode.MATRIX.value)
-        self.mode.addItem("1D signal", ViewMode.SIGNAL.value)
-        self.mode.addItem("1D XY", ViewMode.XY.value)
-        self.mode.addItem("3D point cloud", ViewMode.POINTS.value)
-        self.mode.addItem("Raw data only (strings)", ViewMode.RAW.value)
+        self.mode.addItem(OpeningMode.MATRIX.value, ViewMode.MATRIX.value)
+        self.mode.addItem(OpeningMode.SIGNAL.value, ViewMode.SIGNAL.value)
+        self.mode.addItem(OpeningMode.XY.value, ViewMode.XY.value)
+        self.mode.addItem(OpeningMode.CLOUD.value, ViewMode.POINTS.value)
+        self.mode.addItem(OpeningMode.RAW.value, ViewMode.RAW.value)
         self.mode.currentIndexChanged.connect(self._mode_changed)
         for combo in (self.x_axis, self.y_axis, self.channel_axis):
             combo.currentIndexChanged.connect(self._axes_changed)
@@ -444,23 +448,32 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.material_color_button.clicked.connect(self._choose_material_color)
         sampling = self.viewer_controls_sampling
         self.sampling_form = sampling
-        self.max_edge.setRange(0, MAX_QT_INDEX)
+        self.max_edge.setRange(AUTO_EDGE, MAX_QT_INDEX)
         self.max_edge.setSingleStep(128)
-        self.max_edge.setSpecialValueText("Full resolution")
+        self.max_edge.setSpecialValueText("Auto")
         self.max_edge.setValue(max_edge)
         self.max_edge.setKeyboardTracking(False)
         self.max_edge.valueChanged.connect(self._schedule_frame)
-        self.grid_sampling_presets.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
-        presets = QtWidgets.QMenu(self.grid_sampling_presets)
-        for name, edge in (("All samples", 0), ("512", 512), ("1024", 1024)):
-            action = presets.addAction(name)
-            action.triggered.connect(lambda _checked=False, value=edge: self.max_edge.setValue(value))
-        self.grid_sampling_presets.setMenu(presets)
-        self.max_points.setRange(0, MAX_QT_INDEX)
-        self.max_points.setSpecialValueText("All points")
+        self.max_points.setRange(AUTO_POINTS, MAX_QT_INDEX)
+        self.max_points.setSpecialValueText("Auto")
         self.max_points.setValue(DEFAULT_MAX_POINTS)
         self.max_points.setKeyboardTracking(False)
         self.max_points.valueChanged.connect(self._schedule_frame)
+        self._sampling_edits: dict[QtWidgets.QSpinBox, str] = {}
+        for button, field, choices in (
+            (self.grid_sampling_presets, self.max_edge, (("Auto", AUTO_EDGE), ("All samples", 0), ("512", 512), ("1024", 1024))),
+            (self.cloud_sampling_presets, self.max_points, (("Auto", AUTO_POINTS), ("All points", 0),
+                                                           ("50,000", 50_000), ("200,000", 200_000), ("1,000,000", 1_000_000))),
+        ):
+            field.lineEdit().textEdited.connect(lambda text, spin=field: self._sampling_edits.update({spin: text}))
+            field.valueChanged.connect(lambda value, spin=field: self._sampling_changed(spin, value))
+            field.editingFinished.connect(lambda spin=field: self._finish_sampling_edit(spin))
+            button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+            presets = QtWidgets.QMenu(button)
+            for name, value in choices:
+                action = presets.addAction(name)
+                action.triggered.connect(lambda _checked=False, spin=field, limit=value: self._select_sampling_preset(spin, limit))
+            button.setMenu(presets)
         self.point_size = surface_settings_ui.point_size
         self.point_size.setRange(MIN_POINT_SIZE, MAX_POINT_SIZE)
         self.point_size.setSingleStep(0.5)
@@ -798,7 +811,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self._set_color_icon(self.profile_color_3d_button, self._profile_color_3d)
         self.profile_color_2d_button.clicked.connect(self._choose_profile_color_2d)
         self.profile_color_3d_button.clicked.connect(self._choose_profile_color_3d)
-        self.image_form.addRow("Slice marker (all matrices)", self.profile_color_2d_button)
+        self.image_form.addRow("Slice marker color", self.profile_color_2d_button)
         self.profile_style = slice_appearance_ui.profile_style
         self.profile_style.addItems([style.value for style in ProfileStyle])
         self.profile_style.currentIndexChanged.connect(self._profile_appearance_changed)
@@ -1135,13 +1148,18 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         QtWidgets.QMessageBox.warning(self, title, message)
 
     def _document_loaded(self, document: Document) -> None:
+        self._install_document(document)
+
+    def _install_document(self, document: Document, selection: Selection | None = None) -> None:
+        """Install a source, using its workspace interpretation directly on reactivation."""
         previous = self.document
         previous_selection = self.frame_selection
         same_image = (document.image_source is not None and previous is not None
                       and document.image_source is previous.image_source)
         saved_crop, saved_selected = self._crop, self._profile_selected
         self.document = document
-        self._profile_selected = saved_selected if same_image else False
+        if selection is None:
+            self._profile_selected = saved_selected if same_image else False
         self.frame = None
         self.frame_selection = None
         self._reset_pending = True
@@ -1174,16 +1192,17 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         if document.path.suffix.lower() in TEXT_EXTENSIONS | EXCEL_EXTENSIONS:
             header_text = ", ".join(document.csv_headers) if document.csv_headers else "none"
             self.info.setText(f"{self.info.text()}\nTable headers: {header_text}\nEmpty cells are NaN.")
-        try:
-            selection = default_selection(document, self._initial_mode, self._initial_channel_axis)
-        except ValueError as exc:
-            self.statusBar().showMessage(str(exc))
-            selection = default_selection(document)
-        self._initial_mode = None
-        self._initial_channel_axis = None
-        preserve_crop = (same_image and previous_selection is not None
+        preserve_crop = (selection is None and same_image and previous_selection is not None
                          and previous_selection.mode == ViewMode.MATRIX
                          and {previous_selection.x_axis, previous_selection.y_axis} == {0, 1})
+        if selection is None:
+            try:
+                selection = default_selection(document, self._initial_mode, self._initial_channel_axis)
+            except ValueError as exc:
+                self.statusBar().showMessage(str(exc))
+                selection = default_selection(document)
+        self._initial_mode = None
+        self._initial_channel_axis = None
         if preserve_crop and previous_selection is not None:
             selection = replace(selection, x_axis=previous_selection.x_axis, y_axis=previous_selection.y_axis)
         self._configure_selection(selection)
@@ -1244,6 +1263,10 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             return
         self.profile_view.set_derivative_enabled(selection.mode not in (ViewMode.POINTS, ViewMode.RAW))
         self._updating = True
+        geometry = OpeningMode.MODEL if document.topology is not None else OpeningMode.CLOUD
+        if selection.mode == ViewMode.POINTS:
+            geometry = selection.opening_mode(document)
+        self.mode.setItemText(self.mode.findData(ViewMode.POINTS.value), geometry.value)
         self.mode.setCurrentIndex(self.mode.findData(selection.mode.value))
         mode_model = self.mode.model()
         if isinstance(mode_model, QtGui.QStandardItemModel):
@@ -1292,6 +1315,10 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
                 self.coordinate_labels[index].setVisible(index < count)
         self._updating = False
         self._refresh_axis_controls()
+        if not coordinates:
+            for axis, spin in self._slice_spins.items():
+                with QtCore.QSignalBlocker(spin):
+                    spin.setValue(selection.slices[axis])
         with QtCore.QSignalBlocker(self.channel):
             self.channel.setValue(selection.channel)
         self._configure_crop()
@@ -1407,11 +1434,11 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.sampling_controls.setVisible(not signal)
         self.sampling_form.setRowVisible(self.grid_sampling_controls, mode == ViewMode.MATRIX)
         mesh = mode == ViewMode.POINTS and document.topology is not None and self.coordinate_axis.currentData() == 1
-        self.sampling_form.setRowVisible(self.max_points, mode == ViewMode.POINTS and not mesh)
+        self.sampling_form.setRowVisible(self.cloud_sampling_controls, mode == ViewMode.POINTS and not mesh)
         self.sampling_hint.setText(
-            "Grid size limits 2D points and 3D sampling. Set 0 for all samples. Image pixels, profiles and numeric exports retain full resolution."
+            "Auto refines 2D points and 3D grids as you zoom. Use 0 for all samples."
             if mode == ViewMode.MATRIX else "Mesh preview keeps all retained vertices and their complete faces and edges."
-            if mesh else "Limit rendered cloud points; 0 draws all points. Raw data and numeric exports retain full resolution.")
+            if mesh else "Auto refines visible points after navigation. Use 0 for all points. Numeric exports keep full resolution.")
         self.slice_appearance.setVisible(mode == ViewMode.MATRIX)
         self._sync_marker_controls()
 
@@ -1452,6 +1479,25 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             return Limits()
         return Limits(self._bound(self.filter_low), self._bound(self.filter_high),
                       FilterMode(self.filter_mode.currentText()))
+
+    def _select_sampling_preset(self, spin: QtWidgets.QSpinBox, value: int) -> None:
+        # The active matrix can already use this preset while the default for
+        # new matrices differs. Re-selecting it is still an explicit choice.
+        if spin.value() == value:
+            self._sampling_changed(spin, value)
+        else:
+            spin.setValue(value)
+
+    def _sampling_changed(self, spin: QtWidgets.QSpinBox, value: int) -> None:
+        self._sampling_edits.pop(spin, None)
+        self.sampling_selected.emit(spin.objectName(), value)
+
+    def _finish_sampling_edit(self, spin: QtWidgets.QSpinBox) -> None:
+        # With keyboard tracking off, retyping the current value commits the
+        # edit without valueChanged. Simply leaving the field is not a choice.
+        typed = self._sampling_edits.pop(spin, None)
+        if typed is not None and typed.strip().casefold() in (spin.text().casefold(), str(spin.value())):
+            self.sampling_selected.emit(spin.objectName(), spin.value())
 
     def _schedule_frame(self) -> None:
         if not self._updating and self.document is not None:
@@ -1941,7 +1987,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
 
 
 def run(paths: Sequence[Path], key: str | None, mode: str | None,
-        channel_axis: int | None, max_edge: int) -> int:
+        channel_axis: int | None, max_edge: int | None) -> int:
     """Create the Qt application and run the viewer until its window closes.
 
     Args:
@@ -1949,7 +1995,7 @@ def run(paths: Sequence[Path], key: str | None, mode: str | None,
         key: Optional NPZ member, MAT variable or image matrix label per file.
         mode: Optional interpretation of the first imported matrix per file.
         channel_axis: Optional channel axis of the first imported matrix per file.
-        max_edge: 3D maximum sampling edge; zero means full resolution.
+        max_edge: Optional grid sampling override; None restores the saved preference.
 
     Returns:
         Qt event-loop exit code.

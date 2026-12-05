@@ -15,7 +15,7 @@ Opening menus/dialogs never computes an unopened derivative or prepares meshes.
 Scalar 2D/3D views share per-channel color bounds, exposed here alongside spatial
 scaling. Blank color bounds use the data range; manual bounds never crop data.
 Independent 3D Z bounds fix the geometry box and clip display only; Auto Z clears
-the override. They are view-wide and survive camera fits and matrix changes.
+the override. Single sources retain their Z bounds when another matrix is displayed.
 The editor shows read-only plotted extents and automatic color/geometry bounds
 alongside manual entries, so publication ranges can be chosen without refitting.
 An opt-in workspace-wide checkbox adds value-axis/colorbar endpoint ticks;
@@ -42,6 +42,7 @@ from .profile_view import ExpandingYRange
 from .ui_scaling_dialog import Ui_ScalingDialog
 
 if TYPE_CHECKING:
+    from .workspace import MatrixEntry
     from .workspace_window import WorkspaceWindow
 
 ZOOM_STEP = 2.0
@@ -93,6 +94,8 @@ class ViewScaling(QtCore.QObject):
 
     def fit_view(self, view: FigureView) -> None:
         """Run the canvas's Fit this view action without changing other tabs."""
+        if (entry := self._displayed_entry()) is not None:
+            entry.manual_ranges.pop(view.value, None)
         if view == FigureView.IMAGE:
             self.window.image_view.reset_view()
         elif view == FigureView.SURFACE:
@@ -238,6 +241,8 @@ class ViewScaling(QtCore.QObject):
         """Fit once; 3D also restores automatic Z bounds and height balance."""
         if not self.available(view):
             return
+        if (entry := self._displayed_entry()) is not None:
+            entry.manual_ranges.pop(view.value, None)
         if view == FigureView.SURFACE:
             self.window.surface_view.set_z_view_range(None)
             self.window._auto_3d_scale()
@@ -275,6 +280,36 @@ class ViewScaling(QtCore.QObject):
             self.window._set_profile_auto_y(False)
             self.window.view_settings.refresh()
         box.setRange(xRange=x, yRange=y, padding=0, disableAutoRange=True)
+        if (entry := self._displayed_entry()) is not None:
+            entry.manual_ranges[view.value] = (x, y)
+
+    def _displayed_entry(self) -> "MatrixEntry | None":
+        """Return the source whose single plot owns explicit numerical bounds."""
+        if self.window._overlay():
+            return None
+        return next((entry for entry in self.window.entries if entry.visible), None)
+
+    def capture_manual_ranges(self, entry: "MatrixEntry") -> None:
+        """Keep later pans/zooms of manually scaled plots and release fitted ranges."""
+        for name in tuple(entry.manual_ranges):
+            box = self.box(FigureView(name))
+            if all(box.autoRangeEnabled()):
+                del entry.manual_ranges[name]
+            else:
+                x, y = box.viewRange()
+                entry.manual_ranges[name] = ((float(x[0]), float(x[1])), (float(y[0]), float(y[1])))
+
+    def restore_manual_ranges(self, entry: "MatrixEntry") -> None:
+        """Restore explicit plot limits after the incoming frame has been fitted."""
+        for name, (x, y) in entry.manual_ranges.items():
+            view = FigureView(name)
+            box = self.box(view)
+            if self.y_range_lock and view != FigureView.IMAGE:
+                box.setXRange(*x, padding=0)
+            else:
+                box.setRange(xRange=x, yRange=y, padding=0)
+            if view == FigureView.DERIVATIVE:
+                self.window.profile_view._derivative_reset = False
 
     def zoom_axis(self, view: FigureView, axis: Axis, factor: float) -> None:
         """Enlarge one axis about the view center; factor > 1 zooms in.

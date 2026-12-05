@@ -117,6 +117,49 @@ class CSVCoordinateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             model.prepare_frame(doc, replace(selection, coordinate_order=(0, 0, 2)), model.Limits(), 512)
 
+    def test_auto_cloud_refines_visible_original_rows_after_crop_and_clamp(self) -> None:
+        y, x = np.indices((320, 400))
+        xyz = np.column_stack((x.ravel(), y.ravel(), (x - y).ravel())).astype(np.float64)
+        xyz[::1237, 0] = np.nan
+        doc = model.Document(Path("cloud.npy"), xyz)
+        selection = model.default_selection(doc, model.ViewMode.POINTS)
+        frame = model.prepare_frame(doc, selection, model.Limits(-10, 10, model.FilterMode.CLAMP), 0,
+                                    model.Crop(91, None, point_x=(17, 350)))
+        self.assertIsNotNone(frame.cloud_index)
+        self.assertLessEqual(len(frame.surface.rows), model.OVERVIEW_POINTS)
+        frustum = np.array([[1, 0, 0, -200], [-1, 0, 0, 260], [0, 1, 0, -110], [0, -1, 0, 130]])
+        maps = (model.AxisMap(2, 10), model.AxisMap(), model.AxisMap())
+        plan = model.CloudPlan.for_view(frustum, maps, 4000, len(frame.cloud_index.rows), (-10, -10))
+        detail = model.sample_cloud(frame, plan)
+        # The X alignment maps source 95..125 onto display 200..260.
+        wanted = np.flatnonzero((xyz[:, 0] >= 95) & (xyz[:, 0] <= 125) & (xyz[:, 1] >= 110)
+                                & (xyz[:, 1] <= 130) & (xyz[:, 2] <= -10))
+        self.assertGreater(len(wanted), 100)
+        self.assertTrue(np.isin(wanted, detail.rows).all())
+        self.assertLess(np.isin(wanted, frame.surface.rows).sum(), len(wanted))
+        self.assertLessEqual(len(detail.rows), plan.budget + len(frame.cloud_index.context))
+        np.testing.assert_array_equal(detail.points, xyz[detail.rows])
+        np.testing.assert_array_equal(detail.rows, model.sample_cloud(frame, plan).rows)
+        self.assertEqual(len(detail.rows), len(np.unique(detail.rows)))
+        self.assertTrue(np.isfinite(detail.points).all())
+        self.assertTrue(np.all((detail.points[:, 0] >= 17) & (detail.points[:, 0] <= 350)))
+
+    def test_cloud_presets_preserve_full_records_and_mesh_connectivity(self) -> None:
+        xyz = np.arange(120_000, dtype=np.float64).reshape(-1, 3)
+        doc = model.Document(Path("xyz.npy"), xyz)
+        selection = model.default_selection(doc, model.ViewMode.POINTS)
+        for limit, count in ((0, len(xyz)), (13, 13)):
+            frame = model.prepare_frame(doc, selection, model.Limits(), 0, max_points=limit)
+            self.assertEqual(len(frame.surface.rows), count)
+            self.assertIsNone(frame.cloud_index)
+            np.testing.assert_array_equal(frame.point_coordinates, xyz)
+        topology = model.MeshTopology((np.array([[1, 2, 3]]),), np.array([[0, 1]]))
+        mesh = model.prepare_frame(replace(doc, topology=topology), selection, model.Limits(), 0)
+        self.assertIsNone(mesh.cloud_index)
+        np.testing.assert_array_equal(mesh.surface.points, xyz)
+        np.testing.assert_array_equal(mesh.surface.faces, [3, 1, 2, 3])
+        np.testing.assert_array_equal(mesh.surface.lines, [2, 0, 1])
+
     def test_raw_complex_and_large_integer_data_survive_filtering(self) -> None:
         """Raw cells retain complex values while plots use the requested component."""
         data = np.array([[1 + 2j, 3 + 4j], [5 + 6j, 7 + 8j]])

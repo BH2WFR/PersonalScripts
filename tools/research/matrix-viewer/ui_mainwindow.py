@@ -566,10 +566,25 @@ class Ui_ViewerWindow(object):
 
         self.viewer_controls_sampling.setWidget(1, QFormLayout.LabelRole, self.viewer_controls_maximum_cloud_points_label)
 
-        self.max_points = NoWheelSpinBox(self.sampling_controls)
+        self.cloud_sampling_controls = QWidget(self.sampling_controls)
+        self.cloud_sampling_controls.setObjectName(u"cloud_sampling_controls")
+        self.viewer_controls_cloud_row = QHBoxLayout(self.cloud_sampling_controls)
+        self.viewer_controls_cloud_row.setSpacing(2)
+        self.viewer_controls_cloud_row.setObjectName(u"viewer_controls_cloud_row")
+        self.viewer_controls_cloud_row.setContentsMargins(0, 0, 0, 0)
+        self.max_points = NoWheelSpinBox(self.cloud_sampling_controls)
         self.max_points.setObjectName(u"max_points")
 
-        self.viewer_controls_sampling.setWidget(1, QFormLayout.FieldRole, self.max_points)
+        self.viewer_controls_cloud_row.addWidget(self.max_points)
+
+        self.cloud_sampling_presets = QToolButton(self.cloud_sampling_controls)
+        self.cloud_sampling_presets.setObjectName(u"cloud_sampling_presets")
+
+        self.viewer_controls_cloud_row.addWidget(self.cloud_sampling_presets)
+
+        self.viewer_controls_cloud_row.setStretch(0, 1)
+
+        self.viewer_controls_sampling.setWidget(1, QFormLayout.FieldRole, self.cloud_sampling_controls)
 
         self.viewer_controls_hint = QLabel(self.sampling_controls)
         self.viewer_controls_hint.setObjectName(u"viewer_controls_hint")
@@ -802,12 +817,16 @@ class Ui_ViewerWindow(object):
         self.sampling_controls.setTitle(QCoreApplication.translate("ViewerWindow", u"Display sampling", None))
         self.viewer_controls_maximum_grid_edge_label.setText(QCoreApplication.translate("ViewerWindow", u"Maximum grid edge", None))
 #if QT_CONFIG(tooltip)
-        self.max_edge.setToolTip(QCoreApplication.translate("ViewerWindow", u"Maximum samples along the longer grid edge; the shorter edge follows its aspect ratio.\n"
-"0 / All samples keeps every pixel. Source data and slice samples are unchanged.", None))
+        self.max_edge.setToolTip(QCoreApplication.translate("ViewerWindow", u"Auto adjusts the grid to the visible region. Enter a fixed edge length or use 0 for all samples.\n"
+"Image pixels, slices and numerical exports retain full resolution.", None))
 #endif // QT_CONFIG(tooltip)
         self.grid_sampling_presets.setText(QCoreApplication.translate("ViewerWindow", u"Presets", None))
         self.viewer_controls_maximum_cloud_points_label.setText(QCoreApplication.translate("ViewerWindow", u"Maximum cloud points", None))
-        self.viewer_controls_hint.setText(QCoreApplication.translate("ViewerWindow", u"Grid size limits 2D points and 3D sampling. Set 0 for all samples. Image pixels, profiles and numeric exports retain full resolution.", None))
+#if QT_CONFIG(tooltip)
+        self.max_points.setToolTip(QCoreApplication.translate("ViewerWindow", u"Auto samples the visible cloud as you zoom. Enter a point limit or use 0 for all points.", None))
+#endif // QT_CONFIG(tooltip)
+        self.cloud_sampling_presets.setText(QCoreApplication.translate("ViewerWindow", u"Presets", None))
+        self.viewer_controls_hint.setText(QCoreApplication.translate("ViewerWindow", u"Auto refines 2D points and 3D grids as you zoom. Use 0 for all samples.", None))
         self.tabs.setTabText(self.tabs.indexOf(self.primary_view), QCoreApplication.translate("ViewerWindow", u"2D image", None))
         self.tabs.setTabText(self.tabs.indexOf(self.secondary_view), QCoreApplication.translate("ViewerWindow", u"3D View", None))
         self.tabs.setTabText(self.tabs.indexOf(self.raw_view), QCoreApplication.translate("ViewerWindow", u"Raw data", None))

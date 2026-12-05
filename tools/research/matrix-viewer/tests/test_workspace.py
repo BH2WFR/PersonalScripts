@@ -48,6 +48,22 @@ class WorkspaceTests(unittest.TestCase):
         self.assertNotEqual(workspace.family(model.ViewMode.SIGNAL), workspace.family(model.ViewMode.MATRIX))
         self.assertNotEqual(workspace.family(model.ViewMode.MATRIX), workspace.family(model.ViewMode.POINTS))
 
+    def test_opening_mode_uses_saved_selection_and_loaded_connectivity(self) -> None:
+        """Independent instances of one source can have different interpretations."""
+        samples = np.zeros((8, 3))
+        topology = model.MeshTopology((), np.array([[0, 1]], dtype=np.int64))
+        mesh = model.Document(Path("same.ply"), samples, is_xyz_source=True, topology=topology)
+        points = replace(mesh, topology=None)
+        matrix = model.default_selection(mesh, model.ViewMode.MATRIX)
+        entries = [workspace.MatrixEntry(1, mesh, model.default_selection(mesh), "red"),
+                   workspace.MatrixEntry(2, points, model.default_selection(points), "blue"),
+                   workspace.MatrixEntry(3, mesh, matrix, "green")]
+        self.assertEqual([entry.opening_mode for entry in entries],
+                         [model.OpeningMode.MODEL, model.OpeningMode.CLOUD, model.OpeningMode.MATRIX])
+        entries[0].selection = matrix
+        self.assertEqual(entries[0].opening_mode, model.OpeningMode.MATRIX)
+        self.assertEqual(entries[1].opening_mode, model.OpeningMode.CLOUD)
+
     def test_height_bounds_use_crop_and_bounds_without_color_padding(self) -> None:
         source = np.array([[np.nan, -50, 3, 100], [np.inf, -20, 8, 200]])
         document = model.Document(Path("matrix.npy"), source)

@@ -13,7 +13,7 @@ from packaging.utils import canonicalize_name
 # These are runtime features of the viewer, including legacy Excel and Qt font fallback.
 VIEWER_REQUIREMENTS = (
     "numpy", "opencv-python", "Pillow", "matplotlib", "PySide6", "pyqtgraph",
-    "pyvista", "pyvistaqt", "vtk", "scipy", "h5py", "openpyxl", "xlrd", "fonttools", "gmsh",
+    "pyvista", "pyvistaqt", "vtk", "scipy", "h5py", "openpyxl", "xlrd", "fonttools", "gmsh", "PyYAML",
 )
 
 

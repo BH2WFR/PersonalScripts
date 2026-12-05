@@ -709,8 +709,8 @@
                 <item>
                  <widget class="NoWheelSpinBox" name="max_edge">
                   <property name="toolTip">
-                   <string>Maximum samples along the longer grid edge; the shorter edge follows its aspect ratio.
-0 / All samples keeps every pixel. Source data and slice samples are unchanged.</string>
+                   <string>Auto adjusts the grid to the visible region. Enter a fixed edge length or use 0 for all samples.
+Image pixels, slices and numerical exports retain full resolution.</string>
                   </property>
                  </widget>
                 </item>
@@ -735,12 +735,32 @@
               </widget>
              </item>
              <item row="1" column="1">
-              <widget class="NoWheelSpinBox" name="max_points" />
+              <widget class="QWidget" name="cloud_sampling_controls" native="true">
+               <layout class="QHBoxLayout" name="viewer_controls_cloud_row" stretch="1,0">
+                <property name="leftMargin"><number>0</number></property>
+                <property name="topMargin"><number>0</number></property>
+                <property name="rightMargin"><number>0</number></property>
+                <property name="bottomMargin"><number>0</number></property>
+                <property name="spacing"><number>2</number></property>
+                <item>
+                 <widget class="NoWheelSpinBox" name="max_points">
+                  <property name="toolTip">
+                   <string>Auto samples the visible cloud as you zoom. Enter a point limit or use 0 for all points.</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QToolButton" name="cloud_sampling_presets">
+                  <property name="text"><string>Presets</string></property>
+                 </widget>
+                </item>
+               </layout>
+              </widget>
              </item>
              <item row="2" column="0" colspan="2">
               <widget class="QLabel" name="viewer_controls_hint">
                <property name="text">
-                <string>Grid size limits 2D points and 3D sampling. Set 0 for all samples. Image pixels, profiles and numeric exports retain full resolution.</string>
+                <string>Auto refines 2D points and 3D grids as you zoom. Use 0 for all samples.</string>
                </property>
                <property name="wordWrap">
                 <bool>true</bool>

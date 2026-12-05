@@ -4,9 +4,14 @@ Requirements: PySide6. Usage: embedded by WorkspaceWindow. No custom widget them
 Ctrl/Shift row selection forms processing candidates independently of visibility.
 """
 
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
+
+from utils.qt_styles import theme_text_color, theme_tint
+
+if TYPE_CHECKING:
+    from .workspace import ChannelChoice
 
 
 class _ViewItemOptionFields(Protocol):
@@ -15,6 +20,8 @@ class _ViewItemOptionFields(Protocol):
     rect: QtCore.QRect
     features: QtWidgets.QStyleOptionViewItem.ViewItemFeature
     checkState: QtCore.Qt.CheckState
+    palette: QtGui.QPalette
+    backgroundBrush: QtGui.QBrush
 
 
 class ChannelItem(QtWidgets.QTreeWidgetItem):
@@ -26,6 +33,29 @@ class ChannelItem(QtWidgets.QTreeWidgetItem):
         return self.rank < other.rank if isinstance(other, ChannelItem) else super().__lt__(other)
 
 
+class _ChannelDelegate(QtWidgets.QStyledItemDelegate):
+    def initStyleOption(self, option: QtWidgets.QStyleOptionViewItem,
+                        index: QtCore.QModelIndex | QtCore.QPersistentModelIndex) -> None:
+        super().initStyleOption(option, index)
+        tree = cast(ChannelTree, self.parent())
+        if not tree.comparison_channels:
+            return
+        role = QtCore.Qt.ItemDataRole.UserRole
+        row = index.sibling(index.row(), 0)
+        parent = row.parent()
+        group = (parent if parent.isValid() else row).data(role)
+        channels = tree.comparison_channels.get(group)
+        if channels is None or (parent.isValid() and row.data(role + 1) not in channels):
+            return
+        fields = cast(_ViewItemOptionFields, option)
+        fields.backgroundBrush = QtGui.QBrush(theme_tint("green", tree))
+        palette = fields.palette
+        green = theme_text_color("green", tree)
+        palette.setColor(QtGui.QPalette.ColorRole.Text, green)
+        palette.setColor(QtGui.QPalette.ColorRole.HighlightedText, green)
+        palette.setColor(QtGui.QPalette.ColorRole.Highlight, theme_tint("green", tree, selected=True))
+
+
 class ChannelTree(QtWidgets.QTreeWidget):
     """Expose whether the current mouse click targeted a native check indicator."""
 
@@ -35,6 +65,8 @@ class ChannelTree(QtWidgets.QTreeWidget):
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
+        self.comparison_channels: dict[int, set[ChannelChoice]] = {}
+        self.setItemDelegate(_ChannelDelegate(self))
         self.setDragDropMode(QtWidgets.QAbstractItemView.DragDropMode.InternalMove)
         self.setDefaultDropAction(QtCore.Qt.DropAction.MoveAction)
         self.setDropIndicatorShown(False)

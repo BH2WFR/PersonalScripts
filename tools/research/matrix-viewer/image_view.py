@@ -22,7 +22,8 @@ import pyqtgraph as pg
 from pyqtgraph.graphicsItems.PlotItem.PlotItem import PlotItem
 from pyqtgraph.graphicsItems.ViewBox.ViewBox import ViewBox
 
-from .data_model import DEFAULT_CLIP_COLOR, ColorArray, Frame, format_sample
+from .data_model import DEFAULT_CLIP_COLOR, ColorArray, Frame, IndexArray, format_sample
+from .grid_sampling import REFINE_DELAY_MS, GridPlan
 from .plot_support import AxisFooterLabel, EndpointAxis, NavigationViewBox, RangeLabel, compact_axis, graphics_scene, pyside_graphics_view
 from .workspace import RenderLayer
 from .cursor_readings import raster_sample
@@ -131,6 +132,50 @@ class ImageView(QtWidgets.QWidget, Ui_ImageView):
         self.plot.addItem(self.marker)
         self.marker.hide()
         graphics_scene(native_view).sigMouseMoved.connect(self._hover)
+        self._sample_timer = QtCore.QTimer(self, singleShot=True, interval=REFINE_DELAY_MS)
+        self._sample_timer.timeout.connect(self._refresh_sampled_points)
+        self.view_box.sigRangeChanged.connect(self._schedule_points)
+        self.view_box.sigResized.connect(self._schedule_points)
+
+    def _schedule_points(self) -> None:
+        if ((self.frame is not None and self.frame.grid_tiles is not None and self._style == ImageStyle.POINTS)
+                or any(layer.frame.grid_tiles is not None and layer.image_style == ImageStyle.POINTS for layer in self._layers)):
+            self._sample_timer.start()
+
+    def _refresh_sampled_points(self) -> None:
+        if self._layers:
+            self.set_layers(self._layers)
+        else:
+            self._update_points()
+
+    def _point_plan(self, frame: Frame, x: AxisMap = AxisMap(), y: AxisMap = AxisMap()) -> GridPlan | None:
+        if frame.grid_tiles is None:
+            return None
+        height, width = frame.scalar.shape
+        xr, yr = self.view_box.viewRange()
+        xm, ym = frame.x_mapping.then(x), frame.y_mapping.then(y)
+        def extent(bounds: list[float], mapping: AxisMap, start: int, size: int) -> tuple[int, int]:
+            low, high = sorted(mapping.inverse(value) - start for value in bounds)
+            return max(0, math.floor(low) - 1), min(size - 1, math.ceil(high) + 1)
+        left, right = extent(xr, xm, frame.x_start, width)
+        top, bottom = extent(yr, ym, frame.y_start, height)
+        pixels = max(self.view_box.width(), self.view_box.height()) * self.devicePixelRatioF()
+        edge = max(64, min(224, round(pixels / 3)))
+        return GridPlan.for_view((left, right, top, bottom), edge)
+
+    @staticmethod
+    def _point_indices(frame: Frame, plan: GridPlan | None) -> tuple[IndexArray, IndexArray]:
+        if plan is None:
+            assert frame.surface is not None
+            return frame.surface.rows - frame.y_start, frame.surface.columns - frame.x_start
+        h, w = frame.scalar.shape
+        left, right, top, bottom = plan.bounds
+        if left > right or top > bottom:
+            empty = np.empty(0, dtype=np.int64)
+            return empty, empty
+        ys, xs = plan.indices((h, w))
+        rows, columns = np.nonzero(frame.valid[np.ix_(ys, xs)])
+        return ys[rows], xs[columns]
 
     def set_frame(self, frame: Frame, cmap: str, levels: tuple[float, float], reset: bool, *,
                   style: ImageStyle = ImageStyle.IMAGE, point_size: float = DEFAULT_POINT_SIZE) -> None:
@@ -208,18 +253,24 @@ class ImageView(QtWidgets.QWidget, Ui_ImageView):
         self.plot.getAxis("left").enableAutoSIPrefix(frame.y_grid is None)
         self.view_box.invertY(not (frame.y_grid and frame.y_grid.frequency))
 
-    def set_equal_xy(self, enabled: bool) -> None:
+    @property
+    def equal_xy_override(self) -> bool | None:
+        """An explicit image aspect setting, or None for coordinate-domain defaults."""
+        return self._equal_xy_override
+
+    def set_equal_xy(self, enabled: bool | None) -> None:
         """Choose equal data-unit scaling or free axes for this image viewport.
 
         Args:
-            enabled: True locks X:Y to 1:1; False permits independent scales.
+            enabled: True locks X:Y to 1:1, False permits independent scales,
+                and None follows the source coordinate domain.
 
         Side effects:
             Retains the explicit choice across data/coordinate-domain changes.
             May expand a visible axis range to maintain equal unit lengths.
         """
         self._equal_xy_override = enabled
-        self.view_box.setAspectLocked(enabled, ratio=1)
+        self.view_box.setAspectLocked(not self._independent_axes if enabled is None else enabled, ratio=1)
 
     def set_layers(self, layers: tuple[RenderLayer, ...], reset: bool = False) -> None:
         """Overlay scalar matrices using fixed RGB colors and value-based opacity.
@@ -269,24 +320,28 @@ class ImageView(QtWidgets.QWidget, Ui_ImageView):
             dots.setVisible(point_mode)
             image_key = (id(frame), layer.color, layer.clip_color, layer.markers,
                          layer.image_style, layer.image_point_size, layer.x, layer.y)
-            if self._layer_keys.get(layer.uid) != image_key:
+            plan = self._point_plan(frame, layer.x, layer.y) if point_mode else None
+            previous = self._layer_keys.get(layer.uid, ())
+            if previous != (image_key, plan):
                 low, high = frame.limits
-                intensity = np.nan_to_num(np.clip((frame.display_scalar.astype(np.float64) - low) / (high - low), 0, 1))
-                rgba = np.empty((*frame.scalar.shape, 4), dtype=np.uint8)
                 color = QtGui.QColor(layer.color)
-                rgba[..., :3] = (color.red(), color.green(), color.blue())
-                rgba[..., 3] = np.asarray((0.08 + 0.92 * intensity) * frame.valid * 255, dtype=np.uint8)
-                # autoDownsample averages uint8 RGBA into floats. Explicit byte
-                # levels remain valid both before and after that conversion.
-                item.setImage(rgba, autoLevels=False, levels=(0, 255))
                 if point_mode and frame.surface is not None:
-                    rows = frame.surface.rows - frame.y_start
-                    columns = frame.surface.columns - frame.x_start
-                    colors = rgba[rows, columns].copy()
-                    self._point_clip_colors(colors, frame, layer.markers, QtGui.QColor(layer.clip_color))
-                    self._set_points(dots, frame, colors, layer.image_point_size, layer.x, layer.y)
+                    rows, columns = self._point_indices(frame, plan)
+                    values = frame.display_scalar[rows, columns]
+                    colors = np.empty((len(rows), 4), dtype=np.uint8)
+                    colors[:, :3] = (color.red(), color.green(), color.blue())
+                    colors[:, 3] = (0.08 + 0.92 * np.clip((values.astype(np.float64) - low) / (high - low), 0, 1)) * 255
+                    self._point_clip_colors(colors, frame, rows, columns, layer.markers, QtGui.QColor(layer.clip_color))
+                    self._set_points(dots, frame, rows, columns, colors, layer.image_point_size, layer.x, layer.y)
                 else:
+                    intensity = np.nan_to_num(np.clip((frame.display_scalar.astype(np.float64) - low) / (high - low), 0, 1))
+                    rgba = np.empty((*frame.scalar.shape, 4), dtype=np.uint8)
+                    rgba[..., :3] = (color.red(), color.green(), color.blue())
+                    rgba[..., 3] = (0.08 + 0.92 * intensity) * frame.valid * 255
+                    item.setImage(rgba, autoLevels=False, levels=(0, 255))
                     dots.clear()
+                self._layer_keys[layer.uid] = (image_key, plan)
+            if not previous or previous[0] != image_key:
                 marks = self._annotation_image(frame, replace(layer.markers, highlight_clipped=False)
                                                if point_mode else layer.markers, QtGui.QColor(layer.clip_color))
                 if marks is None:
@@ -295,7 +350,6 @@ class ImageView(QtWidgets.QWidget, Ui_ImageView):
                 else:
                     annotations.setImage(marks, autoLevels=False, levels=(0, 255))
                     annotations.show()
-                self._layer_keys[layer.uid] = image_key
             height, width = frame.scalar.shape
             xm, ym = frame.x_mapping.then(layer.x), frame.y_mapping.then(layer.y)
             item.setRect(xm.forward(frame.x_start - 0.5), ym.forward(frame.y_start - 0.5),
@@ -368,10 +422,11 @@ class ImageView(QtWidgets.QWidget, Ui_ImageView):
             self.points.clear()
             self._point_key = ()
             return
-        key = (id(frame), self._cmap, self._levels, self._point_size, self.clip_color.name(), self.marker_style)
+        plan = self._point_plan(frame)
+        key = (id(frame), self._cmap, self._levels, self._point_size, self.clip_color.name(), self.marker_style, plan)
         if key == self._point_key:
             return
-        rows, columns = frame.surface.rows - frame.y_start, frame.surface.columns - frame.x_start
+        rows, columns = self._point_indices(frame, plan)
         if frame.composite and frame.image is not None:
             colors = np.asarray(frame.image[rows, columns], dtype=np.uint8).copy()
         else:
@@ -380,29 +435,31 @@ class ImageView(QtWidgets.QWidget, Ui_ImageView):
             table = self._cmap.getLookupTable(0, 1, 256, alpha=True, mode=pg.ColorMap.BYTE)
             palette = np.asarray(table, dtype=np.uint8)
             colors = palette[np.asarray(values * 255, dtype=np.uint8)]
-        self._point_clip_colors(colors, frame, self.marker_style, self.clip_color)
-        self._set_points(self.points, frame, colors, self._point_size)
+        self._point_clip_colors(colors, frame, rows, columns, self.marker_style, self.clip_color)
+        self._set_points(self.points, frame, rows, columns, colors, self._point_size)
         self._point_key = key
 
     @staticmethod
-    def _point_clip_colors(colors: ColorArray, frame: Frame, style: MarkerStyle, color: QtGui.QColor) -> None:
+    def _point_clip_colors(colors: ColorArray, frame: Frame, rows: IndexArray, columns: IndexArray,
+                           style: MarkerStyle, color: QtGui.QColor) -> None:
         """Color clamped sampled vertices without changing their coordinates."""
-        if style.highlight_clipped and frame.surface is not None:
-            clipped = frame.clip_kind[frame.surface.rows - frame.y_start, frame.surface.columns - frame.x_start] != 0
+        if style.highlight_clipped:
+            clipped = frame.clip_kind[rows, columns] != 0
             colors[clipped, :3] = (color.red(), color.green(), color.blue())
 
     @staticmethod
-    def _set_points(item: pg.ScatterPlotItem, frame: Frame, colors: ColorArray, size: float,
+    def _set_points(item: pg.ScatterPlotItem, frame: Frame, rows: IndexArray, columns: IndexArray,
+                    colors: ColorArray, size: float,
                     x: AxisMap = AxisMap(), y: AxisMap = AxisMap()) -> None:
         """Draw sampled centers with shared brushes; avoid huge RGB texture atlases."""
-        surface = frame.surface
-        if surface is None or not len(surface.points):
+        if not len(rows):
             item.clear()
             return
         unique, indices = np.unique(colors, axis=0, return_inverse=True)
         brushes = [QtGui.QBrush(QtGui.QColor(int(rgba[0]), int(rgba[1]), int(rgba[2]), int(rgba[3])))
                    for rgba in unique]
-        item.setData(x=x.array(surface.points[:, 0]), y=y.array(surface.points[:, 1]),
+        item.setData(x=frame.x_mapping.then(x).array(columns + frame.x_start),
+                     y=frame.y_mapping.then(y).array(rows + frame.y_start),
                      size=size, symbol="o", pen=None, brush=[brushes[index] for index in indices],
                      pxMode=True, useCache=not frame.composite)
 

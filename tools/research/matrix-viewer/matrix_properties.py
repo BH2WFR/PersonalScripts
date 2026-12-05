@@ -349,7 +349,7 @@ class MatrixPropertiesDialog(QtWidgets.QDialog, Ui_MatrixPropertiesDialog):
                                         f"{low if low is not None else 'unbounded'} .. "
                                         f"{high if high is not None else 'unbounded'}"))
         group("Current interpretation", [("Channel", active_channel(entry).label),
-              ("Mode", entry.selection.mode.value), ("Visible", str(entry.visible)),
+              ("Opened as", entry.opening_mode.value), ("Visible", str(entry.visible)),
               ("Prepared shape", str(frame.scalar.shape) if frame is not None else "Not prepared"),
               ("Index crop (inclusive, zero-based)",
                f"X: {crop.x_start} .. {crop.x_end if crop.x_end is not None else 'end'}; "

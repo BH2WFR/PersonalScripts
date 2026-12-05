@@ -29,6 +29,37 @@ model = importlib.import_module("personal_matrix_viewer.data_model")
 class DataModelTests(unittest.TestCase):
     """Validate scientific data semantics independently of rendering backends."""
 
+    def test_auto_grid_refines_source_crop_without_bridging_gaps(self) -> None:
+        values = np.arange(360 * 520, dtype=np.float32).reshape(360, 520)
+        values[131, 187] = np.nan
+        doc = model.Document(Path("grid.npy"), values)
+        crop = model.Crop(11, 480, 17, 330)
+        frame = model.prepare_frame(doc, model.default_selection(doc), model.Limits(), model.AUTO_EDGE, crop)
+        plan = model.GridPlan.for_view((160, 190, 100, 130), 100)
+        surface = model.sample_grid(frame, plan)
+        inside = (surface.rows >= 117) & (surface.rows <= 147) & (surface.columns >= 171) & (surface.columns <= 201)
+        self.assertEqual(int(inside.sum()), 31 * 31 - 1)
+        np.testing.assert_array_equal(surface.points[:, 2], values[surface.rows, surface.columns])
+        for cell in surface.faces.reshape(-1, 5)[:, 1:]:
+            y, x = surface.rows[cell], surface.columns[cell]
+            self.assertFalse(y.min() <= 131 <= y.max() and x.min() <= 187 <= x.max())
+        self.assertLess(max(frame.surface.sampled_shape), max(frame.scalar.shape))
+        self.assertEqual(frame.scalar.shape, (314, 470))
+
+    def test_grid_tiles_find_visible_region_after_alignment(self) -> None:
+        values = np.ones((780, 1600), dtype=np.uint16)
+        tiles = model.GridTiles.from_values(values, np.ones_like(values, dtype=np.bool_))
+        # Orthographic viewing box: 500..600 in display X maps to columns 200..250.
+        planes = np.array([[1, 0, 0, -500], [-1, 0, 0, 600], [0, 1, 0, -140],
+                           [0, -1, 0, 220], [0, 0, 1, 0], [0, 0, -1, 10]], dtype=float)
+        left, right, top, bottom = tiles.visible_bounds(planes, values.shape, model.AxisMap(2, 100),
+                                                       model.AxisMap(), model.AxisMap())
+        self.assertLessEqual(left, 200)
+        self.assertGreaterEqual(right, 250)
+        self.assertLessEqual(top, 140)
+        self.assertGreaterEqual(bottom, 220)
+        self.assertLess(max(right - left, bottom - top), 160)
+
     def test_integer_fidelity_and_axis_order(self) -> None:
         """Keep integers above float precision exact in source data/readouts."""
         source = np.arange(35, dtype=np.uint64).reshape(5, 7) + 2**60

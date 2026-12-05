@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from .data_model import (BoolArray, Component, Crop, Document, FloatArray, Frame, Limits, RealArray,
-                         Selection, ViewMode, default_selection, load_document)
+                         OpeningMode, Selection, ViewMode, default_selection, load_document)
 from .coordinates import AxisMap
 from .import_catalog import ImportChoice
 from .value_markers import MarkerStyle
@@ -21,6 +21,7 @@ from .render_style import DEFAULT_DASH_SCALE, DEFAULT_LINE_WIDTH, DEFAULT_POINT_
 COLORS: tuple[str, ...] = ("#e53935", "#1976d2", "#279638", "#ab47bc", "#ef8c00", "#00a6a6", "#bc557f")
 AUTO_HEIGHT_FRACTION = 0.3
 type Setting = str | int | float | bool
+type PlotRange = tuple[tuple[float, float], tuple[float, float]]
 
 
 class Alignment(StrEnum):
@@ -63,6 +64,32 @@ def family(mode: ViewMode) -> ViewMode:
     return ViewMode.SIGNAL if mode == ViewMode.XY else mode
 
 
+@dataclass(frozen=True)
+class PlotPresentation:
+    """Editable settings of a single displayed entry or of the shared overlay."""
+
+    slice_direction: int
+    slice_index: int
+    slice_selected: bool
+    slice_auto_y: bool
+    slice_style: str
+    slice_lift: float
+    slice_opacity: int
+    slice_colors: tuple[str, str]
+    signal_grid: bool
+    derivative_grid: bool
+    image_equal_xy: bool | None
+    signal_equal_xy: bool
+    derivative_equal_xy: bool
+    material_color: str
+    light_offset: tuple[float, float, float]
+    mesh_lines: tuple[bool, bool]
+    parallel: bool
+    axis_scale: tuple[float, float, float]
+    equal_xy: bool
+    z_range: tuple[float, float] | None
+
+
 @dataclass(eq=False)
 class MatrixEntry:
     """One channel view with independently retained settings and a source group.
@@ -90,6 +117,15 @@ class MatrixEntry:
     image_key: str | None = None
     align_z: Alignment = Alignment.ORIGINAL
     glossy_surface: bool = False
+    presentation: PlotPresentation | None = None
+    raw_column_width: int | None = None
+    raw_hexadecimal: bool = False
+    manual_ranges: dict[str, PlotRange] = field(default_factory=dict)
+
+    @property
+    def opening_mode(self) -> OpeningMode:
+        """Describe this entry using its saved selection, including while hidden."""
+        return self.selection.opening_mode(self.document)
 
     @property
     def label(self) -> str:

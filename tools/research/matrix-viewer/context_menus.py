@@ -168,9 +168,34 @@ class WorkspaceMenus(QtCore.QObject):
             members = self.window._groups().get(int(item.data(0, QtCore.Qt.ItemDataRole.UserRole)), [])
             entry = next((member for member in members if member.uid == self.window.active_uid), None)
             entry = entry or next((member for member in members if member.visible), None) or (members[0] if members else None)
+        targets = self._comparison_targets(item, entry)
         if entry is not None and entry.uid != self.window.active_uid:
             self.window._activate(entry)
-        self._popup(self.matrix_menu(entry), tree.viewport().mapToGlobal(point))
+        self._popup(self.matrix_menu(entry, targets), tree.viewport().mapToGlobal(point))
+
+    def _comparison_targets(self, item: QtWidgets.QTreeWidgetItem | None,
+                            entry: MatrixEntry | None) -> tuple[MatrixEntry, ...]:
+        """Prefer explicitly selected channels over a selected parent in the same group."""
+        if item is None or entry is None:
+            return ()
+        if not item.isSelected():
+            return (entry,)
+        groups = self.window._groups()
+        result: list[MatrixEntry] = []
+        tree = self.window.matrix_list
+        for index in range(tree.topLevelItemCount()):
+            root = tree.topLevelItem(index)
+            if root is None:
+                continue
+            channels = [member for n in range(root.childCount()) if (child := root.child(n)) is not None and child.isSelected()
+                        and (member := self.window._tree_entry(child)) is not None]
+            if channels:
+                result.extend(channels)
+            elif root.isSelected():
+                members = groups[int(root.data(0, QtCore.Qt.ItemDataRole.UserRole))]
+                selected = next((m for m in members if m.uid == self.window.active_uid), None)
+                result.append(selected or next((m for m in members if m.visible), members[0]))
+        return tuple(result)
 
     def _view_requested(self, view: FigureView, point: QtCore.QPoint) -> None:
         self._popup(self.view_menu(view), point)
@@ -287,7 +312,7 @@ class WorkspaceMenus(QtCore.QObject):
             action = self._add(bundle, f"{format_.value.upper()}…", partial(window._save_all_matrices, format_))
             action.setToolTip("All source matrices, including hidden ones, without crop or value bounds. Images split native channels; NPZ/MAT preserve complex arrays, XLSX splits real/imaginary sheets. View settings are not saved.")
 
-    def matrix_menu(self, entry: MatrixEntry | None) -> QtWidgets.QMenu:
+    def matrix_menu(self, entry: MatrixEntry | None, targets: tuple[MatrixEntry, ...] = ()) -> QtWidgets.QMenu:
         """Create a menu for the active tree target, or for empty list space.
 
         Args:
@@ -306,6 +331,7 @@ class WorkspaceMenus(QtCore.QObject):
             menu.addAction(window.keep_same_shape_view)
         if entry is not None:
             menu.addSection("Selected matrix")
+            self._add(menu, "View in independent window", partial(window.open_comparisons, targets or (entry,)))
             self._properties(menu, (entry,))
             self._add(menu, "Rename…", window._rename_selected)
             self._add(menu, "Copy source path", lambda: QtWidgets.QApplication.clipboard().setText(str(entry.document.path)))
@@ -568,7 +594,7 @@ class WorkspaceMenus(QtCore.QObject):
         pane = profile.derivative_pane if view == FigureView.DERIVATIVE else profile.signal_pane
         self._add(menu, "Fit this view", partial(window.scaling.fit_view, view), enabled=ready)
         self._add(menu, "Fit all views", window._fit_views, enabled=ready)
-        if window._layout_mode != ViewMode.POINTS:
+        if not window.comparison_only and window._layout_mode != ViewMode.POINTS:
             menu.addAction(window.keep_same_shape_view)
         active = window._entry()
         appearance_ready = (ready and active is not None and active.visible and active.frame is not None
@@ -644,7 +670,7 @@ class WorkspaceMenus(QtCore.QObject):
                 self._add(slice_menu, "Auto Y on slice change",
                           partial(window._set_profile_auto_y, not window._profile_auto_y), checked=window._profile_auto_y,
                           enabled=not window.scaling.y_range_lock)
-            if view == FigureView.SIGNAL:
+            if view == FigureView.SIGNAL and not window.comparison_only:
                 slice_menu.addSeparator()
                 freeze = self._add(slice_menu, "Add visible slices to matrices", window._add_slice_matrices,
                                    enabled=window._can_add_slices())
