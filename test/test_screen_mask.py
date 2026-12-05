@@ -190,6 +190,8 @@ class ScreenMaskTests(unittest.TestCase):
                 if not hollow:
                     self.assertEqual(block.edges_at(QPoint(right // 2, 11)), Qt.Edge.TopEdge)
                     self.assertEqual(block.edges_at(QPoint(11, bottom // 2)), Qt.Edge.LeftEdge)
+                self.assertEqual((block.minimumWidth(), block.minimumHeight()), (100, 50))
+                block.setMinimumSize(30, 15)
                 block.resize(1, 1)
                 self.assertEqual((block.width(), block.height()), (30, 15))
                 center = block.rect().center()
@@ -231,6 +233,35 @@ class ScreenMaskTests(unittest.TestCase):
         block.resize(420, 78)
         image = block.grab().toImage()
         self.assertEqual(image.pixelColor(image.width() // 2, image.height() // 2), QColor("black"))
+
+    def test_public_region_tracks_global_opening_and_live_theme(self) -> None:
+        from PySide6.QtCore import QRect, QSize
+        from PySide6.QtGui import QPalette
+        from utils.qt_region_frame import RegionFrame
+        from utils.qt_styles import set_window_theme_palette
+
+        frame = RegionFrame(light_color="red", dark_color="cyan")
+        self.addCleanup(frame.close)
+        changes: list[QRect] = []
+        frame.selectionChanged.connect(changes.append)
+        frame.show_frame()
+        for position, width in ((QPoint(50, 30), 8), (QPoint(100, 60), 4)):
+            frame.move(position)
+            frame.resize(220 + width, 92)
+            frame.set_border_width(width)
+            self.app.processEvents()
+            expected = QRect(frame.mapToGlobal(QPoint(width, width)),
+                             QSize(frame.width() - 2 * width, frame.height() - 2 * width))
+            self.assertEqual(frame.selection_rect(), expected)
+            self.assertEqual(changes[-1], expected)
+        for background, rim in (("white", "red"), ("black", "cyan"), ("white", "red")):
+            palette = frame.palette()
+            palette.setColor(QPalette.ColorRole.Window, QColor(background))
+            set_window_theme_palette(frame, palette)
+            self.app.processEvents()
+            image = frame.grab().toImage()
+            self.assertEqual(image.pixelColor(0, 0), QColor(rim))
+            self.assertEqual(image.pixelColor(image.width() // 2, image.height() // 2).alpha(), 0)
 
     def test_menu_creates_hollow_and_saves_its_own_width(self) -> None:
         self.session.store.update({"border_width": 9})

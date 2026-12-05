@@ -4,15 +4,11 @@ import hashlib
 import os
 import sys
 import time
-from collections.abc import Callable
 from functools import partial
 from typing import Literal
 
-from PySide6.QtCore import QEvent, QLockFile, QPoint, QRect, Qt
-from PySide6.QtGui import (
-    QCloseEvent, QColor, QContextMenuEvent, QCursor, QGuiApplication, QMouseEvent,
-    QPainter, QPaintEvent, QRegion,
-)
+from PySide6.QtCore import QLockFile
+from PySide6.QtGui import QCloseEvent, QColor, QContextMenuEvent, QCursor, QGuiApplication
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QApplication, QColorDialog, QGridLayout, QLabel, QMenu, QMessageBox, QPushButton,
@@ -20,165 +16,33 @@ from PySide6.QtWidgets import (
 )
 
 from utils import ConfigStore
-from utils.qt_widgets import NoWheelSpinBox, configure_qt_application, show_nonactivating_tool
-
-if sys.platform == "darwin":
-    import AppKit  # pyright: ignore[reportMissingImports]
-    import objc  # pyright: ignore[reportMissingImports]
-    from .mac_cursor import track_panel_cursor
-
+from utils.qt_region_frame import RegionFrame
+from utils.qt_widgets import NoWheelSpinBox, configure_qt_application
 
 ColorKey = Literal["background_color", "border_color"]
 DEFAULT_COLORS: dict[ColorKey, str] = {"background_color": "#000000", "border_color": "#0000ff"}
 WidthKey = Literal["border_width", "hollow_border_width"]
 DEFAULT_WIDTHS: dict[WidthKey, int] = {"border_width": 2, "hollow_border_width": 5}
 MAX_BORDER_WIDTH = 32
-RESIZE_MARGIN = 12
-MIN_OPENING = 8
 MIN_OPACITY = 31
 FULL_OPACITY = 100
 
 
-class Mask(QWidget):
-    """A frameless tool window with independently editable colors and opacity."""
+class Mask(RegionFrame):
+    """Add mask defaults, appearance controls and session ownership to a region frame."""
 
     def __init__(self, session: "Session", *, hollow: bool = False) -> None:
-        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
-                         | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus
-                         | Qt.WindowType.NoDropShadowWindowHint)
         self.session = session
         self.colors = session.colors.copy()
-        self.hollow = hollow
         self.widths = session.widths.copy()
-        self.opacity_percent = FULL_OPACITY
-        self.drag: tuple[QPoint, QRect, Qt.Edge] | None = None
-        self._stop_cursor_tracking: Callable[[], None] | None = None
+        border = self.colors["border_color"]
+        super().__init__(hollow=hollow, border_width=self.widths["hollow_border_width" if hollow else "border_width"],
+                         light_color=border, dark_color=border, background_color=self.colors["background_color"])
         self.setWindowTitle("Screen Mask")
-        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setMouseTracking(True)
-        self.setMinimumSize(100, 50)
-        self.resize(420, 78)
-        if sys.platform == "darwin" and QGuiApplication.platformName() == "cocoa":
-            self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
-            view = objc.objc_object(c_void_p=int(self.winId()))  # pyright: ignore[reportAttributeAccessIssue]
-            panel = view.window()
-            spaces = AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces  # pyright: ignore[reportAttributeAccessIssue]
-            auxiliary = AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary  # pyright: ignore[reportAttributeAccessIssue]
-            panel.setCollectionBehavior_(spaces | auxiliary)
-            self._stop_cursor_tracking = track_panel_cursor(self, view)
 
     @property
     def _width_key(self) -> WidthKey:
         return "hollow_border_width" if self.hollow else "border_width"
-
-    @property
-    def border_width(self) -> int:
-        """Return this block's width for its active mode, in logical pixels."""
-        return self.widths[self._width_key]
-
-    def _interior(self) -> QRect:
-        """Keep a visible rim and a usable opening even on a small hollow block."""
-        width = self.border_width
-        if self.hollow:
-            width = min(max(1, width), (min(self.width(), self.height()) - MIN_OPENING) // 2)
-        return self.rect().adjusted(width, width, -width, -width)
-
-    def _update_input_region(self) -> None:
-        window = self.windowHandle()
-        if window is not None:
-            region = QRegion(self.rect()).subtracted(QRegion(self._interior())) if self.hollow else QRegion()
-            window.setMask(region)
-
-    def event(self, event: QEvent) -> bool:
-        handled = super().event(event)
-        if event.type() in (QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.DevicePixelRatioChange) and self.hollow:
-            self._update_input_region()
-        return handled
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        border = QColor(self.colors["border_color"])
-        background = QColor(self.colors["background_color"])
-        alpha = round(255 * self.opacity_percent / FULL_OPACITY)
-        border.setAlpha(alpha)
-        background.setAlpha(0 if self.hollow else alpha)
-        inner = self._interior()
-        with QPainter(self) as painter:
-            # Replace the border underneath the fill so the two alpha values do not accumulate.
-            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
-            painter.fillRect(self.rect(), border)
-            if not inner.isEmpty():
-                painter.fillRect(inner, background)
-
-    def edges_at(self, pos: QPoint) -> Qt.Edge:
-        """Return the resize edges under a widget-local position."""
-        # Keep a draggable center on small blocks and draggable sides on small frames.
-        x_margin = min(RESIZE_MARGIN, self.width() // 3)
-        y_margin = min(RESIZE_MARGIN, self.height() // 3)
-        edges = Qt.Edge(0)
-        if pos.x() < x_margin:
-            edges |= Qt.Edge.LeftEdge
-        elif pos.x() >= self.width() - x_margin:
-            edges |= Qt.Edge.RightEdge
-        if pos.y() < y_margin:
-            edges |= Qt.Edge.TopEdge
-        elif pos.y() >= self.height() - y_margin:
-            edges |= Qt.Edge.BottomEdge
-        if self.hollow and edges in (Qt.Edge.TopEdge, Qt.Edge.BottomEdge, Qt.Edge.LeftEdge, Qt.Edge.RightEdge):
-            return Qt.Edge(0)  # Move from any side; only corners resize a frame.
-        return edges
-
-    def mousePressEvent(self, event: QMouseEvent) -> None:
-        if event.button() != Qt.MouseButton.LeftButton:
-            super().mousePressEvent(event)
-            return
-        edges = self.edges_at(event.position().toPoint())
-        window = self.windowHandle()
-        # The Windows system move/resize loop activates even a no-focus frame.
-        use_system_drag = not (self.hollow and sys.platform == "win32")
-        if window and use_system_drag and (window.startSystemResize(edges) if edges else window.startSystemMove()):
-            return
-        self.drag = (event.globalPosition().toPoint(), self.geometry(), edges)
-
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        if self.drag is not None and event.buttons() & Qt.MouseButton.LeftButton:
-            origin, rect, edges = self.drag
-            delta = event.globalPosition().toPoint() - origin
-            new = QRect(rect)
-            if not edges:
-                new.translate(delta)
-            if edges & Qt.Edge.LeftEdge:
-                new.setLeft(min(rect.left() + delta.x(), rect.right() - self.minimumWidth() + 1))
-            if edges & Qt.Edge.RightEdge:
-                new.setWidth(max(self.minimumWidth(), rect.width() + delta.x()))
-            if edges & Qt.Edge.TopEdge:
-                new.setTop(min(rect.top() + delta.y(), rect.bottom() - self.minimumHeight() + 1))
-            if edges & Qt.Edge.BottomEdge:
-                new.setHeight(max(self.minimumHeight(), rect.height() + delta.y()))
-            self.setGeometry(new)
-            return
-        if self._stop_cursor_tracking is None:
-            self.setCursor(self.cursor_at(event.position().toPoint()))
-
-    def cursor_at(self, pos: QPoint) -> Qt.CursorShape:
-        """Return the pointer shape for the same hit target used to start a drag."""
-        edges = self.edges_at(pos)
-        left, right = Qt.Edge.LeftEdge, Qt.Edge.RightEdge
-        top, bottom = Qt.Edge.TopEdge, Qt.Edge.BottomEdge
-        if edges in (left | top, right | bottom):
-            return Qt.CursorShape.SizeFDiagCursor
-        elif edges in (left | bottom, right | top):
-            return Qt.CursorShape.SizeBDiagCursor
-        elif edges & (left | right):
-            return Qt.CursorShape.SizeHorCursor
-        elif edges & (top | bottom):
-            return Qt.CursorShape.SizeVerCursor
-        return Qt.CursorShape.OpenHandCursor if sys.platform == "darwin" else Qt.CursorShape.SizeAllCursor
-
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        self.drag = None
-        super().mouseReleaseEvent(event)
 
     def _set_opacity(self, value: int) -> None:
         self.opacity_percent = value
@@ -186,9 +50,7 @@ class Mask(QWidget):
 
     def _set_border_width(self, value: int) -> None:
         self.widths[self._width_key] = value
-        if self.hollow:
-            self._update_input_region()
-        self.update()
+        self.set_border_width(value)
 
     def _add_appearance_controls(self, menu: QMenu) -> None:
         """Embed live width and opacity controls in the open menu."""
@@ -244,9 +106,8 @@ class Mask(QWidget):
                 self._set_border_width(previous_width)
                 QMessageBox.warning(self, "Could not save border width", str(exc))
         if action == hollow:
-            self.hollow = hollow.isChecked()
-            self._update_input_region()
-            self.update()
+            mode = hollow.isChecked()
+            self.set_hollow(mode, border_width=self.widths["hollow_border_width" if mode else "border_width"])
         elif action == background or action == border:
             key: ColorKey = "background_color" if action == background else "border_color"
             color = QColorDialog.getColor(self.colors[key], self, action.text().rstrip("…"))
@@ -257,6 +118,10 @@ class Mask(QWidget):
                     QMessageBox.warning(self, "Could not save color", str(exc))
                     return
                 self.colors[key] = self.session.colors[key] = color
+                if key == "border_color":
+                    self.light_color = self.dark_color = color
+                else:
+                    self.background_color = color
                 self.update()
         elif action in (add_solid, add_hollow):
             self.session.add_block(hollow=action == add_hollow)
@@ -266,9 +131,6 @@ class Mask(QWidget):
             self.session.close_all()
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self._stop_cursor_tracking is not None:
-            self._stop_cursor_tracking()
-            self._stop_cursor_tracking = None
         self.session.blocks.discard(self)
         if not self.session.blocks:
             self.session.app.quit()
@@ -309,7 +171,7 @@ class Session:
                        max(area.top(), min(area.bottom() - block.height() + 1,
                                           area.center().y() - block.height() // 2 + offset)))
         self.blocks.add(block)
-        show_nonactivating_tool(block)
+        block.show_frame()
 
     def listen(self, name: str) -> None:
         """Listen on the original solid endpoint and a separate hollow-frame endpoint."""

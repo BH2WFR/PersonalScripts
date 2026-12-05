@@ -11,7 +11,7 @@ from typing import Any
 
 import psutil
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer
-from PySide6.QtGui import QAction, QCloseEvent, QKeyEvent, QKeySequence, QShortcut, QStandardItemModel
+from PySide6.QtGui import QAction, QCloseEvent, QKeyEvent, QKeySequence, QShortcut, QShowEvent, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QHeaderView,
     QLineEdit, QMessageBox, QToolTip, QTreeWidget, QTreeWidgetItem, QWidget,
@@ -181,6 +181,12 @@ class Inspector(QWidget, Ui_Inspector):
             action()
         except (OSError, RuntimeError, ValueError, psutil.Error, subprocess.SubprocessError) as exc:
             self._feedback(str(exc))
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if IS_MACOS and QApplication.platformName() == "cocoa":
+            from utils.macos_windows import include_in_app_expose
+            include_in_app_expose(int(self.winId()))
 
     def _pin(self, checked: bool) -> None:
         # QWidget.setWindowFlag hides a visible widget. Change the live Cocoa

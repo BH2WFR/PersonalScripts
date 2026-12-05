@@ -175,6 +175,49 @@ class InspectorTests(unittest.TestCase):
             self.ui.job.result(timeout=3)
             self.ui._finish_job()
 
+    def test_shared_picker_selects_exact_window_and_owns_escape(self) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from utils.qt_window_picker import WindowOutline, WindowPicker
+
+        outline = Mock(spec=WindowOutline)
+        picker = WindowPicker(self.ui, backend=self.backend, outline=outline)
+        picked = Mock()
+        picker.picked.connect(picked)
+        self.ui.show()
+        self.backend.at_pointer.side_effect = [self.first, self.second]
+        QTest.mousePress(picker, Qt.MouseButton.LeftButton)
+        QTest.mouseMove(picker)
+        QTest.mouseRelease(picker, Qt.MouseButton.LeftButton)
+        outline.show.assert_called_once_with(self.first)
+        picked.assert_called_once_with(self.second)
+        self.assertFalse(picker.dragging)
+        QTest.mousePress(picker, Qt.MouseButton.LeftButton)
+        QTest.keyClick(self.ui, Qt.Key.Key_Escape)
+        self.assertFalse(picker.dragging)
+        self.assertTrue(self.ui.isVisible())
+        QTest.mouseRelease(picker, Qt.MouseButton.LeftButton)
+        picked.assert_called_once()
+        outline.hide.assert_called()
+
+    def test_shared_picker_and_outline_follow_owner_theme(self) -> None:
+        from PySide6.QtGui import QColor, QPalette
+        from utils.qt_styles import set_window_theme_palette
+        from utils.qt_window_picker import WindowOutline, WindowPicker
+
+        outline = WindowOutline(self.ui, self.backend, light_color="#aaff00", dark_color="#aa0055")
+        picker = WindowPicker(self.ui, light_color="#ff0000", dark_color="#00ff00", outline=outline)
+        picker.resize(28, 28)
+        for bg, edge, red in (("white", "#aaff00", True), ("black", "#aa0055", False), ("white", "#aaff00", True)):
+            palette = self.ui.palette()
+            palette.setColor(QPalette.ColorRole.Window, QColor(bg))
+            set_window_theme_palette(self.ui, palette)
+            self.app.processEvents()
+            self.assertTrue(all(edge in widget.styleSheet() for widget in outline.edges))
+            image = picker.grab().toImage()
+            pixels = [image.pixelColor(x, y) for y in range(image.height()) for x in range(image.width())]
+            self.assertTrue(any((c.red() - c.green() if red else c.green() - c.red()) > 180 for c in pixels))
+
     def test_inspector_starts_on_top_only_when_requested(self) -> None:
         from PySide6.QtCore import Qt
         from window_inspector.view import Inspector
@@ -534,7 +577,7 @@ class InspectorTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "Windows window frames")
     def test_maximized_outline_stays_inside_the_window_and_work_area(self) -> None:
         from ctypes.wintypes import RECT
-        from window_inspector import windows
+        from utils import _window_target_windows as windows
 
         frame = (-1932, -12, 1936, 1084)
         with (patch.object(windows, "checked", return_value=self.first),
@@ -618,12 +661,22 @@ class MacDiscoveryTests(unittest.TestCase):
             self.assertEqual([r for r in rows if r[0] == PropertyGroup.REGIONAL],
                              [(PropertyGroup.REGIONAL, "Process environment: LANG", "C")])
 
-    @unittest.skipUnless(sys.platform == "darwin", "macOS Accessibility")
     def test_picker_keeps_exact_ax_window_without_windowserver_record(self) -> None:
         from types import SimpleNamespace
-        from window_inspector import macos as mac
+        if sys.platform == "darwin":
+            from utils import _window_target_macos as mac
+        else:
+            spec = importlib.util.spec_from_file_location("utils._test_ax_picker", ROOT / "utils/_window_target_macos.py")
+            assert spec and spec.loader
+            mac = importlib.util.module_from_spec(spec)
+            with patch.dict(sys.modules, {name: Mock() for name in ("Quartz", "AppKit", "ApplicationServices", "objc")}):
+                spec.loader.exec_module(mac)
 
-        element, window = object(), object()
+        class Element:
+            def __hash__(self) -> int:
+                return 7
+
+        element, window = object(), Element()
         app = Mock()
         app.localizedName.return_value = "Fixture"
         app.processIdentifier.return_value = 432
@@ -633,6 +686,7 @@ class MacDiscoveryTests(unittest.TestCase):
               patch.object(mac.AX, "AXUIElementCopyElementAtPosition", return_value=(0, element)) as hit,
               patch.object(mac.AX, "AXUIElementGetPid", return_value=(0, 432)),
               patch.object(mac.A, "NSRunningApplication") as apps,
+              patch.object(mac.A, "NSWorkspace") as workspace,
               patch.object(mac, "_attribute", side_effect=lambda obj, key, default=None: attrs.get(key, default)),
               patch.object(mac, "_window_id", return_value=0),
               patch.object(mac, "_records", side_effect=AssertionError("AX hit must precede Dock overlay"))):
@@ -643,6 +697,18 @@ class MacDiscoveryTests(unittest.TestCase):
             self.assertIs(picked.ax_window, window)
             self.assertEqual((picked.title, picked.pid), ("Same title", 432))
             self.assertNotEqual(picked.id, 0)
+            self.assertIsNone(picked.native_id)
+            attrs["AXWindow"] = Element()
+            other = mac.at_pointer()
+            assert other is not None
+            self.assertEqual((other.pid, other.title, other.id), (picked.pid, picked.title, picked.id))
+            self.assertIs(other.ax_window, attrs["AXWindow"])
+            self.assertNotEqual(other, picked)
+            workspace.sharedWorkspace().runningApplications.return_value = [app]
+            app.isTerminated.return_value = False
+            with (patch.object(mac, "_records", return_value=[]),
+                  patch.object(mac, "_ax_windows", return_value=[window, other.ax_window])):
+                self.assertEqual(mac.windows(True), [picked, other])
             attrs["AXRole"] = "AXWindow"
             self.assertIs(mac.checked(picked), picked)
             attrs["AXRole"] = None
@@ -669,7 +735,12 @@ class MacDiscoveryTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("window_inspector._test_macos", ROOT / "tools/others/window_inspector/macos.py")
         assert spec and spec.loader
         module = importlib.util.module_from_spec(spec)
-        with patch.dict(sys.modules, {"Quartz": quartz, "AppKit": appkit, "ApplicationServices": ax, "objc": Mock()}):
+        native_spec = importlib.util.spec_from_file_location("utils._window_target_macos", ROOT / "utils/_window_target_macos.py")
+        assert native_spec and native_spec.loader
+        native = importlib.util.module_from_spec(native_spec)
+        with patch.dict(sys.modules, {"Quartz": quartz, "AppKit": appkit, "ApplicationServices": ax,
+                                      "objc": Mock(), native_spec.name: native}):
+            native_spec.loader.exec_module(native)
             spec.loader.exec_module(module)
         expected = Window(8, 432, "", "Fixture")
         with patch.dict(sys.modules, {"AppKit": appkit}):
