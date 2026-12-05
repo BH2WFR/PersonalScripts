@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>CloudOutlierDialog</class>
+ <widget class="QDialog" name="CloudOutlierDialog">
+  <property name="windowTitle"><string>Remove point cloud outliers</string></property>
+  <property name="geometry"><rect><x>0</x><y>0</y><width>760</width><height>620</height></rect></property>
+  <layout class="QVBoxLayout" name="vertical_layout" stretch="0,1,0,0">
+   <property name="leftMargin"><number>6</number></property>
+   <property name="topMargin"><number>2</number></property>
+   <property name="rightMargin"><number>6</number></property>
+   <property name="bottomMargin"><number>6</number></property>
+   <item><layout class="QFormLayout" name="parameters">
+    <item row="0" column="0"><widget class="QLabel" name="scope_label"><property name="text"><string>Scope</string></property><property name="buddy"><cstring>scope</cstring></property></widget></item>
+    <item row="0" column="1"><widget class="NoWheelComboBox" name="scope"/></item>
+    <item row="1" column="0"><widget class="QLabel" name="method_label"><property name="text"><string>Method</string></property><property name="buddy"><cstring>method</cstring></property></widget></item>
+    <item row="1" column="1"><widget class="NoWheelComboBox" name="method"/></item>
+    <item row="2" column="0"><widget class="QLabel" name="neighbors_label"><property name="text"><string>Nearest neighbors</string></property><property name="buddy"><cstring>neighbors</cstring></property></widget></item>
+    <item row="2" column="1"><widget class="NoWheelSpinBox" name="neighbors"/></item>
+    <item row="3" column="0"><widget class="QLabel" name="deviation_label"><property name="text"><string>Standard deviation multiplier</string></property><property name="buddy"><cstring>deviation</cstring></property></widget></item>
+    <item row="3" column="1"><widget class="NoWheelDoubleSpinBox" name="deviation"/></item>
+    <item row="4" column="0"><widget class="QLabel" name="radius_label"><property name="text"><string>Radius (XYZ units)</string></property><property name="buddy"><cstring>radius</cstring></property></widget></item>
+    <item row="4" column="1"><widget class="QLineEdit" name="radius"/></item>
+    <item row="5" column="0"><widget class="QLabel" name="minimum_neighbors_label"><property name="text"><string>Minimum neighbors</string></property><property name="buddy"><cstring>minimum_neighbors</cstring></property></widget></item>
+    <item row="5" column="1"><widget class="NoWheelSpinBox" name="minimum_neighbors"/></item>
+   </layout></item>
+   <item><layout class="QVBoxLayout" name="preview_layout"/></item>
+   <item><widget class="QLabel" name="status"><property name="wordWrap"><bool>true</bool></property></widget></item>
+   <item><layout class="QHBoxLayout" name="action_layout">
+    <item><spacer name="space"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>1</width><height>1</height></size></property></spacer></item>
+    <item><widget class="QPushButton" name="preview"><property name="text"><string>Preview outliers</string></property><property name="default"><bool>true</bool></property></widget></item>
+    <item><widget class="QPushButton" name="create_cloud"><property name="text"><string>Create filtered cloud</string></property></widget></item>
+    <item><widget class="QPushButton" name="cancel_button"><property name="text"><string>Cancel</string></property></widget></item>
+   </layout></item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget><class>NoWheelComboBox</class><extends>QComboBox</extends><header>utils.qt_widgets</header></customwidget>
+  <customwidget><class>NoWheelSpinBox</class><extends>QSpinBox</extends><header>utils.qt_widgets</header></customwidget>
+  <customwidget><class>NoWheelDoubleSpinBox</class><extends>QDoubleSpinBox</extends><header>utils.qt_widgets</header></customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>

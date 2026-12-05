@@ -290,6 +290,8 @@ Raw data is available as a read-only spreadsheet. Two-row/column tables can
 be XY signals; three-row/column tables can be XYZ point clouds. CSV/TXT accepts
 UTF-8, comma/semicolon/tab or whitespace separators, an optional textual header and empty
 cells (NaN). Point clouds retain physical XYZ proportions by default.
+Pure XYZ clouds support statistical and radius outlier removal over all source
+points or the current crop. Preview sampling affects rendering only.
 TXT files must contain numeric CSV-style tables; unrecognized text reports a
 load error. Raw table columns default to 48 px and can be adjusted below the table.
 1D/XY data use full-height 1D plot, 1D Derivative and Raw data tabs in one row,

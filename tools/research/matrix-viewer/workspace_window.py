@@ -130,6 +130,7 @@ from .laplace_dialog import LaplaceDialog
 from .complex_merge import MergeInput, MergeMatrix, MergeMode, PhaseUnit, run_merge
 from .complex_merge_dialog import ComplexMergeDialog
 from .image_merge_dialog import ImageMergeDialog
+from .cloud_outlier_dialog import CloudOutlierDialog
 from .complex_input import ComplexDataChoice, choose_complex_data
 from .conversion_batch import ConversionSource, run_conversions, validate_sources
 from .data_conversion import COMPLEX_CONVERSIONS, Conversion, ConversionOptions
@@ -405,6 +406,9 @@ class WorkspaceWindow(ViewerWindow):
         self.fourier_action.triggered.connect(self._choose_fourier)
         self.laplace_action = transform_menu.addAction("Laplace…")
         self.laplace_action.triggered.connect(self._choose_laplace)
+        self.cloud_outlier_action = transform_menu.addAction("Remove point cloud outliers…")
+        self.cloud_outlier_action.setEnabled(False)
+        self.cloud_outlier_action.triggered.connect(self._choose_cloud_outliers)
         transform_menu.addSeparator()
         self.merge_action = transform_menu.addAction("Complex matrix merge…")
         self.merge_action.setEnabled(False)
@@ -1649,6 +1653,8 @@ class WorkspaceWindow(ViewerWindow):
 
     def _sync_processing_actions(self) -> None:
         selected = self._entry()
+        self.cloud_outlier_action.setEnabled(selected is not None and selected.selection.mode == ViewMode.POINTS
+                                             and selected.document.topology is None)
         self.conversion_action.setEnabled(selected is not None and
             (len(self.matrix_list.selectedItems()) > 1 or not selected.document.is_text))
         self.image_merge_action.setEnabled(bool(self._image_merge_sources()) and self.matrix_box.isEnabled())
@@ -1672,6 +1678,21 @@ class WorkspaceWindow(ViewerWindow):
         dialog.exec()
         self._image_merge_dialog = None
         dialog.deleteLater()
+
+    def _choose_cloud_outliers(self) -> None:
+        """Preview filtering on the active cloud and publish an accepted result to its owner."""
+        self._store_entry()
+        entry = self._entry()
+        if entry is None or entry.selection.mode != ViewMode.POINTS or entry.document.topology is not None:
+            return
+        dialog = CloudOutlierDialog(entry.document, entry.selection, entry.crop, entry.limits, entry.label, self)
+        try:
+            if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted and dialog.classification is not None:
+                result = dialog.classification.result
+                if result is not None:
+                    self._add_transform_result(result, JobKind.CLOUD_OUTLIERS, "Point cloud outlier removal")
+        finally:
+            dialog.deleteLater()
 
     def _choose_complex_merge(self) -> None:
         self._store_entry()

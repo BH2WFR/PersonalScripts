@@ -202,6 +202,7 @@ class JobKind(StrEnum):
     COMPLEX_MERGE = "complex_merge"
     IMAGE_MERGE = "image_merge"
     DATA_CONVERSION = "data_conversion"
+    CLOUD_OUTLIERS = "cloud_outliers"
 
 
 class JobSignals(QtCore.QObject):

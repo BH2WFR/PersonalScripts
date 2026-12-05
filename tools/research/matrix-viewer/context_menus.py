@@ -251,6 +251,8 @@ class WorkspaceMenus(QtCore.QObject):
         else:
             processing.addSeparator()
         processing.addActions([window.fourier_action, window.laplace_action])
+        if window.cloud_outlier_action.isEnabled():
+            processing.addAction(window.cloud_outlier_action)
         processing.addSeparator()
         processing.addAction(window.merge_action)
 
