@@ -6,7 +6,7 @@ from typing import cast
 import numpy as np
 
 from .complex_merge import MergeMode, PhaseUnit, compose_components
-from .data_conversion import Conversion, ConversionOptions, conversion_slice, run_conversion
+from .data_conversion import UNIT_CONVERSIONS, Conversion, ConversionOptions, conversion_slice, run_conversion
 from .data_model import (Component, ComplexArray, Crop, Document, Limits, RealArray, Selection,
                          _extract_raw, image_channel_selection, select_image_member)
 from .fourier import TransformRange, TransformResult
@@ -38,7 +38,7 @@ class ConversionSource:
         return f"{self.selection.opening_mode(self.document).value} ({category})"
 
 
-def validate_sources(sources: tuple[ConversionSource, ...]) -> None:
+def validate_sources(sources: tuple[ConversionSource, ...], operation: Conversion | None = None) -> None:
     """Check compatibility before opening settings, without reading array samples."""
     if not sources:
         raise ValueError("Select at least one numeric matrix or channel.")
@@ -46,7 +46,7 @@ def validate_sources(sources: tuple[ConversionSource, ...]) -> None:
         examples = {s.kind: s.label for s in sources}
         raise ValueError("Select numeric matrices with the same opening mode and data category.\n"
                          + "\n".join(f"{label}: {kind}" for kind, label in examples.items()))
-    if sources[0].document.is_complex:
+    if sources[0].document.is_complex and operation != Conversion.UNIT_TO_PHASE:
         components = {s.selection.component for s in sources}
         if Component.MAGNITUDE_DB in components:
             raise ValueError("Magnitude (dB) is a derived display channel. Select linear Magnitude for a linked conversion.")
@@ -59,7 +59,7 @@ def validate_sources(sources: tuple[ConversionSource, ...]) -> None:
 def _convert_group(group: list[ConversionSource], options: ConversionOptions, name: str) -> TransformResult:
     first = group[0]
     doc, selection = first.document, first.selection
-    if options.full_complex and len(group) > 1:
+    if (options.full_complex or options.operation == Conversion.UNIT_TO_PHASE) and len(group) > 1:
         raise ValueError("For full complex input, select just one row per source matrix.")
     if first.image_key is not None and doc.key != first.image_key:
         doc = select_image_member(doc, first.image_key)
@@ -67,8 +67,8 @@ def _convert_group(group: list[ConversionSource], options: ConversionOptions, na
     if options.range == TransformRange.SLICE and any(s.index is None for s in group):
         raise ValueError("Select a slice for every input before converting slices.")
     options = replace(options, row=first.row, index=first.index if first.index is not None else 0)
-    if not doc.is_complex or options.full_complex:
-        label = f"{first.matrix} / Complex" if options.full_complex else first.label
+    if not doc.is_complex or options.full_complex or options.operation in UNIT_CONVERSIONS:
+        label = f"{first.matrix} / Complex" if options.full_complex or options.operation == Conversion.UNIT_TO_PHASE else first.label
         return run_conversion(doc, selection, first.crop, first.limits, options, label, name)
 
     region = Crop() if options.range == TransformRange.FULL else first.crop
@@ -84,10 +84,11 @@ def _convert_group(group: list[ConversionSource], options: ConversionOptions, na
     raw = cast(ComplexArray, _extract_raw(doc, selection, region))
     if options.range == TransformRange.SLICE:
         raw = cast(ComplexArray, conversion_slice(raw, region, options))
+    only_wrap_phase = options.operation == Conversion.PHASE_WRAP and set(parts) == {Component.PHASE}
     if selection.component in (Component.REAL, Component.IMAGINARY):
         values = compose_components(converted.get(Component.REAL, raw.real), converted.get(Component.IMAGINARY, raw.imag),
                                     MergeMode.CARTESIAN)
-    elif options.operation == Conversion.PHASE_WRAP and set(parts) == {Component.PHASE}:
+    elif only_wrap_phase:
         # Wrapping changes only the branch used to read the angle. Rebuilding with
         # sin/cos would introduce a spurious imaginary part on the real axis.
         values = raw.copy()
@@ -103,7 +104,7 @@ def _convert_group(group: list[ConversionSource], options: ConversionOptions, na
     result = parts[selection.component]
     description = "\n\n".join(part.document.conversion_provenance for part in parts.values())
     interval = options.phase_interval if options.operation == Conversion.PHASE_WRAP and Component.PHASE in parts else doc.phase_interval
-    document = replace(result.document, array=values, phase_interval=interval,
+    document = replace(result.document, array=values, phase_interval=interval, unit_phasor=only_wrap_phase and doc.unit_phasor,
                        conversion_provenance=f"Linked complex components: {channels}\n{description}")
     return TransformResult(document, label, replace(result.selection, component=selection.component) if result.selection else None)
 
@@ -111,7 +112,7 @@ def _convert_group(group: list[ConversionSource], options: ConversionOptions, na
 def run_conversions(sources: tuple[ConversionSource, ...], options: ConversionOptions,
                     name: str = "") -> tuple[TransformResult, ...]:
     """Apply one operation per source. Return results only after the entire selection succeeds."""
-    validate_sources(sources)
+    validate_sources(sources, options.operation)
     groups: dict[tuple[int, int], list[ConversionSource]] = {}
     for i, source in enumerate(sources):
         key = (source.group, source.selection.channel) if source.document.is_complex else (source.group, i)

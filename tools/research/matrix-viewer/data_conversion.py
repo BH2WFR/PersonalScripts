@@ -13,7 +13,7 @@ from typing import cast
 import numpy as np
 
 from .coordinates import AxisCoordinates
-from .data_model import (Array, Component, Crop, Document, Limits, RealArray, Selection, ViewMode,
+from .data_model import (Array, ComplexArray, Component, Crop, Document, Limits, RealArray, Selection, ViewMode,
                          copy_bounded_values, default_selection, is_phase_view, prepare_frame)
 from .exporting import _coordinate_table
 from .fourier import TransformRange, TransformResult
@@ -29,6 +29,8 @@ class Conversion(StrEnum):
     DEG2RAD = "Degrees to radians (deg2rad)"
     RAD2DEG = "Radians to degrees (rad2deg)"
     PHASE_WRAP = "Wrap phase (radians)"
+    PHASE_TO_UNIT = "Wrapped phase to unit complex (cos + i sin)"
+    UNIT_TO_PHASE = "Unit complex to wrapped phase (atan2)"
     ABSOLUTE = "Absolute value / magnitude"
     LOG10 = "Base-10 logarithm (log10)"
     LN = "Natural logarithm (ln)"
@@ -46,7 +48,9 @@ class DBReference(StrEnum):
 
 
 DB_CONVERSIONS: frozenset[Conversion] = frozenset({Conversion.AMPLITUDE_DB, Conversion.POWER_DB})
-COMPLEX_CONVERSIONS: frozenset[Conversion] = frozenset({Conversion.AMPLITUDE_DB, Conversion.ABSOLUTE, Conversion.AFFINE})
+UNIT_CONVERSIONS = frozenset({Conversion.PHASE_TO_UNIT, Conversion.UNIT_TO_PHASE})
+COMPLEX_CONVERSIONS: frozenset[Conversion] = frozenset({Conversion.AMPLITUDE_DB, Conversion.ABSOLUTE, Conversion.AFFINE,
+                                                        Conversion.UNIT_TO_PHASE})
 DEFAULT_DB_FLOOR = -120.0
 
 
@@ -69,6 +73,17 @@ class ConversionOptions:
     clip_percentiles: tuple[float, float] = DEFAULT_PERCENTILES
     value_bounds: Limits = Limits(0, 1)
     phase_interval: PhaseInterval = PhaseInterval.POSITIVE_LEFT
+    unit_interval: PhaseInterval | None = None
+    accept_both_endpoints: bool = True
+
+
+def can_convert_unit_phase(operation: Conversion, document: Document, selection: Selection) -> bool:
+    """Check the representation before offering a unit-circle conversion."""
+    if document.is_text or selection.mode not in (ViewMode.SIGNAL, ViewMode.MATRIX):
+        return False
+    if operation == Conversion.UNIT_TO_PHASE:
+        return document.is_complex
+    return not document.is_complex or is_phase_view(document, selection)
 
 
 def can_clip_values(document: Document, selection: Selection) -> bool:
@@ -108,6 +123,15 @@ def convert_values(values: Array, options: ConversionOptions) -> tuple[Array, st
     complex_input = np.iscomplexobj(values)
     if complex_input and operation not in COMPLEX_CONVERSIONS:
         raise ValueError("This operation requires a real channel. Select Real, Imaginary, Magnitude or Phase first.")
+    if operation in UNIT_CONVERSIONS:
+        interval = options.unit_interval or PhaseInterval.POSITIVE_LEFT
+        if operation == Conversion.PHASE_TO_UNIT:
+            encoded = interval.to_unit_complex(cast(RealArray, values), accept_both_endpoints=options.accept_both_endpoints)
+            accepted = interval.input_range_label(options.accept_both_endpoints)
+            return encoded, f"cos(phase) + i sin(phase), input {accepted} rad, inverse branch {interval.value}"
+        if not complex_input:
+            raise ValueError("atan2 conversion requires a complex matrix of unit magnitude.")
+        return interval.from_unit_complex(cast(ComplexArray, values)), f"atan2(imaginary, real), output {interval.value} rad"
     if operation == Conversion.NORMALIZE:
         return normalize_values(cast(RealArray, values), options.normalization), options.normalization.describe()
     if operation == Conversion.PERCENTILE_CLIP:
@@ -219,6 +243,13 @@ def run_conversion(document: Document, selection: Selection, crop: Crop, limits:
         raise ValueError("String arrays support Raw data viewing only; data conversion is unavailable.")
     if options.operation == Conversion.VALUE_CLIP and not can_clip_values(document, selection):
         raise ValueError("Value cropping is unavailable for this geometry or complex phase channel.")
+    if options.operation in UNIT_CONVERSIONS:
+        if not can_convert_unit_phase(options.operation, document, selection):
+            raise ValueError("Select a 1D signal or 2D grid: wrapped radians for cos/sin, or a complex matrix for atan2.")
+        if options.apply_bounds:
+            raise ValueError("Unit-circle conversion validates source samples before any value clamping or hiding.")
+        options = replace(options, full_complex=options.operation == Conversion.UNIT_TO_PHASE,
+                          unit_interval=options.unit_interval or document.phase_interval or PhaseInterval.POSITIVE_LEFT)
     full_complex = options.full_complex and document.is_complex
     if full_complex and options.apply_bounds:
         raise ValueError("Value bounds cannot be applied to full complex samples. Choose a real component.")
@@ -263,7 +294,16 @@ def run_conversion(document: Document, selection: Selection, crop: Crop, limits:
     provenance = (f"Data conversion: {formula}\nSource: {source_name} / {channel}\nRange: {scope}\n"
                   f"Apply source value bounds: {options.apply_bounds}; {limits if options.apply_bounds else 'none'}\n"
                   f"Finite converted values: {finite:,} / {sample_count:,}. Coordinates retain source units/order.")
-    result = Document(document.path, converted, axes=grids, conversion_provenance=provenance)
+    interval = None
+    if options.operation in UNIT_CONVERSIONS:
+        interval = options.unit_interval
+    elif options.operation == Conversion.PHASE_WRAP:
+        interval = options.phase_interval
+    result = Document(document.path, converted, axes=grids, conversion_provenance=provenance,
+                      phase_interval=interval, unit_phasor=options.operation == Conversion.PHASE_TO_UNIT)
     result_name = name.strip() or f"{source_name} · {options.operation.name}"
     print(f"[Data conversion] {provenance}\nOutput: {converted.shape}, {converted.dtype}; {perf_counter() - started:.3f} s", flush=True)
-    return TransformResult(result, result_name, default_selection(result, mode))
+    output_selection = default_selection(result, mode)
+    if result.unit_phasor:
+        output_selection = replace(output_selection, component=Component.PHASE)
+    return TransformResult(result, result_name, output_selection)

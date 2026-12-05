@@ -86,16 +86,46 @@ class RadiansToDegreesPanel(ConversionPanel):
 
 class PhaseWrapPanel(ConversionPanel):
     description = "Wrap angles in radians. A square bracket includes the endpoint; a parenthesis excludes it."
+    interval_label = "Output interval"
+    use_source_interval = False
 
     def __init__(self, parent: QtWidgets.QWidget) -> None:
         super().__init__(parent)
         self.interval = NoWheelComboBox()
+        if self.use_source_interval:
+            self.interval.addItem("Source interval (default [0, 2π))", None)
         for interval in PhaseInterval:
             self.interval.addItem(interval.value, interval)
-        self.form.addRow("Output interval", self.interval)
+        self.form.addRow(self.interval_label, self.interval)
 
     def options(self, source: ConversionOptions) -> ConversionOptions:
+        if self.use_source_interval:
+            value = self.interval.currentData()
+            return replace(source, unit_interval=PhaseInterval(value) if value is not None else None)
         return replace(source, phase_interval=PhaseInterval(self.interval.currentData()))
+
+
+class PhaseToUnitPanel(PhaseWrapPanel):
+    description = "Encode wrapped radians as cos(phase) + i sin(phase). The selected interval determines the phase shown on recovery."
+    interval_label = "Phase interval"
+    use_source_interval = True
+
+    def __init__(self, parent: QtWidgets.QWidget) -> None:
+        super().__init__(parent)
+        self.both_endpoints = QtWidgets.QCheckBox("Accept both endpoints on input")
+        self.both_endpoints.setChecked(True)
+        self.both_endpoints.setToolTip("0 and 2π give the same complex value, as do −π and π. Values beyond either bound are rejected.")
+        self.form.addRow(self.both_endpoints)
+
+    def options(self, source: ConversionOptions) -> ConversionOptions:
+        return replace(super().options(source), accept_both_endpoints=self.both_endpoints.isChecked())
+
+
+class UnitToPhasePanel(PhaseWrapPanel):
+    description = ("Use the source matrix’s real and imaginary parts from any selected channel. "
+                   "Recover radians with atan2(imaginary, real). Finite magnitudes must equal one "
+                   "within eight machine epsilons of the input precision. NaN and signed infinity are retained.")
+    use_source_interval = True
 
 
 class ValueClipPanel(ConversionPanel):
@@ -236,6 +266,8 @@ OPERATION_PANELS: dict[Conversion, type[ConversionPanel]] = {
     Conversion.DEG2RAD: DegreesToRadiansPanel,
     Conversion.RAD2DEG: RadiansToDegreesPanel,
     Conversion.PHASE_WRAP: PhaseWrapPanel,
+    Conversion.PHASE_TO_UNIT: PhaseToUnitPanel,
+    Conversion.UNIT_TO_PHASE: UnitToPhasePanel,
     Conversion.ABSOLUTE: MagnitudePanel,
     Conversion.LOG10: Log10Panel,
     Conversion.LN: NaturalLogPanel,

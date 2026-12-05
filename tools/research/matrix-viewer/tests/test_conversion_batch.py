@@ -111,6 +111,78 @@ class ConversionBatchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "complex phase"):
             batch.run_conversions((member,), replace(options, operation=conversion.Conversion.VALUE_CLIP))
 
+    def test_unit_phase_round_trip_all_branches_and_special_values(self):
+        intervals = conversion.PhaseInterval
+        for interval, endpoints in ((intervals.POSITIVE_LEFT, (0, np.pi)),
+                                    (intervals.POSITIVE_RIGHT, (2*np.pi, np.pi)),
+                                    (intervals.CENTERED_LEFT, (-np.pi, 0)),
+                                    (intervals.CENTERED_RIGHT, (np.pi, 0))):
+            for dtype in (np.float32, np.float64):
+                angles = np.array([*endpoints, .72, np.inf, -np.inf, np.nan], dtype=dtype)
+                for original in (angles, angles.reshape(2, 3)):
+                    inp = source(1, original, mode=model.ViewMode.SIGNAL if original.ndim == 1 else model.ViewMode.MATRIX)
+                    options = conversion.ConversionOptions(operation=conversion.Conversion.PHASE_TO_UNIT, unit_interval=interval)
+                    field, = batch.run_conversions((inp,), options)
+                    z = field.document.array
+                    valid = np.isfinite(original)
+                    np.testing.assert_allclose(abs(z[valid]), 1, rtol=1e-15)
+                    np.testing.assert_array_equal(z.real[~valid], original[~valid])
+                    member = replace(inp, document=field.document, selection=field.selection)
+                    recovered, = batch.run_conversions((member,), replace(options, operation=conversion.Conversion.UNIT_TO_PHASE,
+                                                                          unit_interval=None))
+                    np.testing.assert_allclose(recovered.document.array, original, rtol=1e-7, atol=1e-15)
+                    self.assertFalse(recovered.document.is_complex)
+                    frame = model.prepare_frame(field.document, field.selection, model.Limits(), 2)
+                    np.testing.assert_array_equal(frame.scalar, recovered.document.array)
+
+    def test_unit_phase_rejects_outliers_and_excluded_endpoints(self):
+        op = conversion.ConversionOptions(operation=conversion.Conversion.PHASE_TO_UNIT)
+        for interval, excluded in zip(conversion.PhaseInterval, [2*np.pi, 0., np.pi, -np.pi], strict=True):
+            with self.assertRaisesRegex(ValueError, "outside"):
+                batch.run_conversions((source(1, np.array([excluded])),), replace(op, unit_interval=interval, accept_both_endpoints=False))
+        with self.assertRaisesRegex(ValueError, "matrix2.*outside"):
+            batch.run_conversions((source(1, np.array([.1])), source(2, np.array([-1.]))), op)
+        inverse = replace(op, operation=conversion.Conversion.UNIT_TO_PHASE)
+        for dtype in (np.complex64, np.complex128):
+            eps = np.finfo(dtype).eps
+            batch.run_conversions((source(1, np.array([1 + 4 * eps], dtype=dtype)),), inverse)
+            with self.assertRaisesRegex(ValueError, "non-unit magnitude"):
+                batch.run_conversions((source(1, np.array([0j, 1 + 16 * eps], dtype=dtype)),), inverse)
+        sentinels = np.array([complex(0, -np.inf), complex(np.nan, np.inf), complex(np.inf, 1)])
+        decoded, = batch.run_conversions((source(1, sentinels),), inverse)
+        np.testing.assert_array_equal(decoded.document.array, [-np.inf, np.nan, np.inf])
+
+    def test_wrapped_input_can_contain_both_endpoints_but_no_extra_ulp(self):
+        for dtype in (np.float32, np.float64):
+            for interval in conversion.PhaseInterval:
+                positive = interval in (conversion.PhaseInterval.POSITIVE_LEFT, conversion.PhaseInterval.POSITIVE_RIGHT)
+                lo, hi = (dtype(0), dtype(2*np.pi)) if positive else (dtype(-np.pi), dtype(np.pi))
+                inside = np.nextafter(hi, lo)
+                options = conversion.ConversionOptions(operation=conversion.Conversion.PHASE_TO_UNIT, unit_interval=interval)
+                field, = batch.run_conversions((source(1, np.array([lo, hi, inside])),), options)
+                np.testing.assert_array_equal(field.document.array[:2], [1, 1] if positive else [-1, -1])
+                self.assertNotEqual(field.document.array[2].imag, 0)
+                for invalid in (np.nextafter(lo, dtype(-np.inf)), np.nextafter(hi, dtype(np.inf))):
+                    with self.assertRaisesRegex(ValueError, "outside"):
+                        batch.run_conversions((source(1, np.array([invalid])),), options)
+
+    def test_unit_phase_uses_only_requested_slice_and_resolves_float32_branch_cut(self):
+        matrix = np.full((5, 6), 9.)
+        matrix[2, 1:5] = [0., .1, .3, np.inf]
+        chosen = replace(source(1, matrix), crop=model.Crop(1, 4, 1, 3), index=2)
+        options = conversion.ConversionOptions(operation=conversion.Conversion.PHASE_TO_UNIT)
+        with self.assertRaisesRegex(ValueError, "outside"):
+            batch.run_conversions((chosen,), options)
+        field, = batch.run_conversions((chosen,), replace(options, range=fourier.TransformRange.SLICE))
+        self.assertEqual(field.document.array.shape, (4,))
+        np.testing.assert_allclose(field.document.array[:3], np.exp(1j * matrix[2, 1:4]))
+        self.assertEqual(field.document.array[-1], complex(np.inf, 0))
+        inverse = replace(options, operation=conversion.Conversion.UNIT_TO_PHASE,
+                          unit_interval=conversion.PhaseInterval.CENTERED_LEFT)
+        near_cut = np.array([complex(-1, 1e-8), complex(-1, -1e-8)], dtype=np.complex64)
+        decoded, = batch.run_conversions((source(1, near_cut),), inverse)
+        np.testing.assert_allclose(decoded.document.array, [np.pi - 1e-8, -np.pi + 1e-8], atol=1e-15, rtol=0)
+
     def test_polar_reconstruction_slice_and_phase_units(self):
         z = (np.arange(30.).reshape(5, 6) + 1) * np.exp(0.5j)
         mag = replace(source(1, z, C.MAGNITUDE), crop=model.Crop(1, 4, 1, 3), index=2)

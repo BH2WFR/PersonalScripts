@@ -116,7 +116,7 @@ from vtkmodules.vtkRenderingCore import vtkCamera
 from .app import DEFAULT_MAX_EDGE, FILE_FILTER, JobKind, ViewerWindow
 from .coordinates import AxisMap
 from .bundle_export import BUNDLE_FORMATS, prepare_bundle, serialize_bundle
-from .context_menus import WorkspaceMenus
+from .context_menus import WorkspaceMenus, supports_unit_conversion
 from .cursor_readings import CursorPanel
 from .channel_tree import ChannelItem
 from .view_settings import AppearancePage, ViewSettingsDialog
@@ -396,6 +396,10 @@ class WorkspaceWindow(ViewerWindow):
         transform_menu = QtWidgets.QMenu(self.fourier_button)
         self.conversion_action = transform_menu.addAction("Data conversion…")
         self.conversion_action.triggered.connect(self._choose_data_conversion)
+        inverse = Conversion.UNIT_TO_PHASE
+        self.unit_to_phase_action = transform_menu.addAction(f"{inverse.value}…")
+        self.unit_to_phase_action.triggered.connect(lambda: self._choose_data_conversion(operation=inverse))
+        transform_menu.aboutToShow.connect(self._update_unit_to_phase_action)
         transform_menu.addSeparator()
         self.fourier_action = transform_menu.addAction("Fourier…")
         self.fourier_action.triggered.connect(self._choose_fourier)
@@ -1651,6 +1655,10 @@ class WorkspaceWindow(ViewerWindow):
         self.fourier_button.setEnabled(self.fourier_action.isEnabled() or self.merge_action.isEnabled()
                                        or self.conversion_action.isEnabled() or self.image_merge_action.isEnabled())
 
+    def _update_unit_to_phase_action(self) -> None:
+        targets = self.context_menus.selected_targets(self._entry())
+        self.unit_to_phase_action.setEnabled(supports_unit_conversion(Conversion.UNIT_TO_PHASE, targets))
+
     def _choose_image_merge(self) -> None:
         """Compose only explicitly selected tree candidates, never all open files."""
         self._store_entry()
@@ -1711,15 +1719,20 @@ class WorkspaceWindow(ViewerWindow):
         if not targets:
             return
         sources = self._conversion_sources(targets)
+        if (operation is None and any(s.selection.component == Component.MAGNITUDE_DB for s in sources)
+                and supports_unit_conversion(Conversion.UNIT_TO_PHASE, targets)):
+            operation = Conversion.UNIT_TO_PHASE
         try:
-            validate_sources(sources)
+            validate_sources(sources, operation)
         except ValueError as exc:
             QtWidgets.QMessageBox.warning(self, "Incompatible conversion selection", str(exc))
             return
         first = sources[0]
         document, selection = first.document, first.selection
         full_complex = False
-        if len(sources) == 1 and document.is_complex and (operation is None or operation in COMPLEX_CONVERSIONS):
+        if operation == Conversion.UNIT_TO_PHASE:
+            full_complex = True
+        elif len(sources) == 1 and document.is_complex and (operation is None or operation in COMPLEX_CONVERSIONS):
             choice = choose_complex_data(self, first.matrix, first.channel,
                 title=f"{operation.value if operation else 'Data conversion'} — complex input",
                 action="converted", prefer_complex=False,

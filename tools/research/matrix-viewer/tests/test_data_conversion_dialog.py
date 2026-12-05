@@ -70,6 +70,9 @@ class ConversionDialogTests(unittest.TestCase):
         self.assertFalse(emitted)
 
         for operation in conversion.Conversion:
+            if operation == conversion.Conversion.UNIT_TO_PHASE:
+                self.assertLess(dialog.operation.findData(operation), 0)
+                continue
             if operation == conversion.Conversion.NORMALIZE:
                 continue
             dialog.operation.setCurrentIndex(dialog.operation.findData(operation))
@@ -110,6 +113,39 @@ class ConversionDialogTests(unittest.TestCase):
         dialog.full_complex.setChecked(True)
         dialog.generate.click()
         self.assertEqual((emitted[0].reference, emitted[0].full_complex), (8.0, True))
+
+    def test_phase_input_endpoint_option(self) -> None:
+        doc = model.Document(Path("mixed.npy"), np.array([0, 2*np.pi], dtype=np.float32))
+        op = conversion.Conversion.PHASE_TO_UNIT
+        dialog = dialogs.DataConversionDialog(doc, model.default_selection(doc), "mixed", initial_operation=op)
+        self.addCleanup(dialog.close)
+        options = []
+        dialog.generate_requested.connect(lambda value, name: options.append(value))
+        dialog.generate.click()
+        field, _ = conversion.convert_values(doc.array, options[-1])
+        np.testing.assert_array_equal(field, [1, 1])
+        dialog.findChild(widgets.PhaseToUnitPanel).both_endpoints.click()
+        dialog.generate.click()
+        with self.assertRaisesRegex(ValueError, "outside"):
+            conversion.convert_values(doc.array, options[-1])
+
+    def test_inverse_phase_reads_full_complex_source_from_every_display_channel(self) -> None:
+        angles = np.array([.4, 1.8, 3.5, 5.7])
+        doc = model.Document(Path("unit.npy"), np.exp(1j * angles))
+        operation = conversion.Conversion.UNIT_TO_PHASE
+        for component in model.Component:
+            with self.subTest(component=component):
+                selection = replace(model.default_selection(doc), component=component)
+                dialog = dialogs.DataConversionDialog(doc, selection, "unit", full_complex=False,
+                                                      initial_operation=operation)
+                self.addCleanup(dialog.close)
+                self.assertEqual(dialog.operation.currentData(), operation)
+                emitted = []
+                dialog.generate_requested.connect(lambda options, name: emitted.append(options))
+                dialog.generate.click()
+                self.assertTrue(emitted[0].full_complex)
+                result = conversion.run_conversion(doc, selection, model.Crop(), model.Limits(), emitted[0], "unit")
+                np.testing.assert_allclose(result.document.array, angles)
 
     def test_percentile_clip_accepts_only_ordered_ranks(self) -> None:
         doc = model.Document(Path("signal.npy"), np.arange(20))

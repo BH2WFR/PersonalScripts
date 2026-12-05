@@ -189,6 +189,7 @@ class Document:
     is_xyz_source: bool = False
     topology: MeshTopology | None = None
     phase_interval: PhaseInterval | None = None
+    unit_phasor: bool = False
 
     @property
     def supports_crop(self) -> bool:
@@ -751,6 +752,8 @@ def _extract(document: Document, selection: Selection, crop: Crop) -> tuple[Real
             case Component.MAGNITUDE:
                 data = np.abs(complex_data)
             case Component.PHASE:
+                if document.unit_phasor and document.phase_interval is not None:
+                    return document.phase_interval.from_unit_complex(complex_data, validate=False), rgb
                 data = np.where(np.isfinite(complex_data), np.angle(complex_data), np.nan)
                 if document.phase_interval is not None:
                     data = document.phase_interval.wrap(data)

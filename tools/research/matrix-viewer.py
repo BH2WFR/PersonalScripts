@@ -118,10 +118,12 @@ percentile pair, with configurable output endpoints and optional clipping.
 Clip by percentile clamps each input to its own percentile bounds in source units.
 Crop by value uses explicit inclusive bounds. Phase wrapping accepts radians and
 retains the selected half-open interval on generated complex workspace documents.
+Wrapped radians and unit complex samples convert in either direction for signals,
+grids and slices. These operations validate finite inputs and retain NaN and signed infinity.
 dB defaults to a 0 dB peak and -120 dB floor; fixed positive references and an
 optional floor are configurable. All-zero peak inputs use reference 1. Undefined
 real logs, negative power and nonfinite inputs become gaps. Full complex input
-is available for amplitude dB, magnitude and affine scaling; other operations
+is available for amplitude dB, magnitude, affine scaling and unit-complex phase recovery; other operations
 use the selected real component. XY converts Y and points convert Z without
 sorting or changing coordinates. Color composites use grayscale height. Results
 retain physical axes, carry formula/source provenance in tooltips, and support

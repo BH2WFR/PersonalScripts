@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from .data_conversion import Conversion, can_clip_values
+from .data_conversion import UNIT_CONVERSIONS, Conversion, can_clip_values, can_convert_unit_phase
 from .data_model import ViewMode
 from .bundle_export import BUNDLE_FORMATS
 from .exporting import ExportFormat, ExportTarget
@@ -48,6 +48,15 @@ from .matrix_properties import MatrixPropertiesDialog, capture_view_properties
 
 if TYPE_CHECKING:
     from .workspace_window import WorkspaceWindow
+
+
+def supports_unit_conversion(operation: Conversion, targets: tuple[MatrixEntry, ...]) -> bool:
+    """Check channel eligibility for the tree, canvas and Transform menus."""
+    if not targets or not all(can_convert_unit_phase(operation, e.document, e.selection) for e in targets):
+        return False
+    if operation == Conversion.UNIT_TO_PHASE:
+        return len({(e.matrix_uid or e.uid, e.selection.channel) for e in targets}) == len(targets)
+    return True
 
 
 class CanvasContextMenu(QtCore.QObject):
@@ -233,6 +242,8 @@ class WorkspaceMenus(QtCore.QObject):
             command = QtGui.QAction(f"{operation.value}…", menu)
             if operation == Conversion.VALUE_CLIP:
                 command.setEnabled(all(can_clip_values(item.document, item.selection) for item in targets))
+            elif operation in UNIT_CONVERSIONS:
+                command.setEnabled(supports_unit_conversion(operation, targets))
             command.triggered.connect(lambda _checked=False, op=operation: window._choose_data_conversion(operation=op, targets=targets))
             processing.addAction(command)
         if batch:
