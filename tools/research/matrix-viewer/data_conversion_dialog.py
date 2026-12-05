@@ -8,7 +8,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from .conversion_batch import ConversionSource
 from .conversion_widgets import OPERATION_PANELS, ConversionPanel
-from .data_conversion import COMPLEX_CONVERSIONS, Conversion, ConversionOptions
+from .data_conversion import COMPLEX_CONVERSIONS, Conversion, ConversionOptions, can_clip_values
 from .data_model import Component, Document, Selection, ViewMode, is_phase_view
 from .fourier import TransformRange
 from .ui_data_conversion_dialog import Ui_DataConversionDialog
@@ -36,6 +36,8 @@ class DataConversionDialog(QtWidgets.QDialog, Ui_DataConversionDialog):
         self.document, self.selection = document, selection
         self.row, self.index = row, index
         batch = len(sources) > 1
+        self._can_clip_values = (all(can_clip_values(s.document, s.selection) for s in sources) if sources
+                                 else can_clip_values(document, selection))
         can_crop = all(s.document.supports_crop for s in sources) if sources else document.supports_crop
         self._allow_bounds = can_crop and (any(not is_phase_view(s.document, s.selection) for s in sources)
                                            if sources else not is_phase_view(document, selection))
@@ -91,6 +93,8 @@ class DataConversionDialog(QtWidgets.QDialog, Ui_DataConversionDialog):
         with QtCore.QSignalBlocker(self.operation):
             self.operation.clear()
             for operation in Conversion:
+                if operation == Conversion.VALUE_CLIP and not self._can_clip_values:
+                    continue
                 if not full_complex or operation in COMPLEX_CONVERSIONS:
                     self.operation.addItem(operation.value, operation)
             self.operation.setCurrentIndex(max(0, self.operation.findData(preferred)))

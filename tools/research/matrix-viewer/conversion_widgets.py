@@ -7,8 +7,10 @@ from PySide6 import QtWidgets
 
 from utils.qt_widgets import NoWheelComboBox, NoWheelDoubleSpinBox
 
-from .data_conversion import DEFAULT_DB_FLOOR, Conversion, ConversionOptions, DBReference
+from .data_conversion import DEFAULT_DB_FLOOR, Conversion, ConversionOptions, DBReference, validate_clip_bounds
+from .data_model import Limits
 from .normalization import DEFAULT_PERCENTILES, Normalization, validate_percentiles
+from .phase_wrap import PhaseInterval
 
 
 class ConversionPanel(QtWidgets.QWidget):
@@ -80,6 +82,46 @@ class DegreesToRadiansPanel(ConversionPanel):
 
 class RadiansToDegreesPanel(ConversionPanel):
     description = "y = x × 180 / π. Converts radians to degrees."
+
+
+class PhaseWrapPanel(ConversionPanel):
+    description = "Wrap angles in radians. A square bracket includes the endpoint; a parenthesis excludes it."
+
+    def __init__(self, parent: QtWidgets.QWidget) -> None:
+        super().__init__(parent)
+        self.interval = NoWheelComboBox()
+        for interval in PhaseInterval:
+            self.interval.addItem(interval.value, interval)
+        self.form.addRow("Output interval", self.interval)
+
+    def options(self, source: ConversionOptions) -> ConversionOptions:
+        return replace(source, phase_interval=PhaseInterval(self.interval.currentData()))
+
+
+class ValueClipPanel(ConversionPanel):
+    description = "Clamp finite values to the specified bounds. Leave one bound blank for one-sided clipping."
+
+    def __init__(self, parent: QtWidgets.QWidget) -> None:
+        super().__init__(parent)
+        self.minimum = QtWidgets.QLineEdit("0")
+        self.maximum = QtWidgets.QLineEdit("1")
+        self.form.addRow("Minimum", self.minimum)
+        self.form.addRow("Maximum", self.maximum)
+
+    @staticmethod
+    def _bound(field: QtWidgets.QLineEdit) -> float | None:
+        text = field.text().strip()
+        if not text:
+            return None
+        try:
+            return int(text)
+        except ValueError:
+            return float(text)
+
+    def options(self, source: ConversionOptions) -> ConversionOptions:
+        bounds = Limits(self._bound(self.minimum), self._bound(self.maximum))
+        validate_clip_bounds(bounds)
+        return replace(source, value_bounds=bounds)
 
 
 class MagnitudePanel(ConversionPanel):
@@ -193,10 +235,12 @@ OPERATION_PANELS: dict[Conversion, type[ConversionPanel]] = {
     Conversion.POWER_DB: PowerDbPanel,
     Conversion.DEG2RAD: DegreesToRadiansPanel,
     Conversion.RAD2DEG: RadiansToDegreesPanel,
+    Conversion.PHASE_WRAP: PhaseWrapPanel,
     Conversion.ABSOLUTE: MagnitudePanel,
     Conversion.LOG10: Log10Panel,
     Conversion.LN: NaturalLogPanel,
     Conversion.AFFINE: AffinePanel,
     Conversion.NORMALIZE: NormalizePanel,
+    Conversion.VALUE_CLIP: ValueClipPanel,
     Conversion.PERCENTILE_CLIP: PercentileClipPanel,
 }

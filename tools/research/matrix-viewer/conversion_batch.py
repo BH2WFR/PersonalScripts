@@ -87,18 +87,24 @@ def _convert_group(group: list[ConversionSource], options: ConversionOptions, na
     if selection.component in (Component.REAL, Component.IMAGINARY):
         values = compose_components(converted.get(Component.REAL, raw.real), converted.get(Component.IMAGINARY, raw.imag),
                                     MergeMode.CARTESIAN)
+    elif options.operation == Conversion.PHASE_WRAP and set(parts) == {Component.PHASE}:
+        # Wrapping changes only the branch used to read the angle. Rebuilding with
+        # sin/cos would introduce a spurious imaginary part on the real axis.
+        values = raw.copy()
     else:
         magnitude = converted.get(Component.MAGNITUDE)
         phase = converted.get(Component.PHASE)
         unit = PhaseUnit.DEGREES if phase is not None and options.operation == Conversion.RAD2DEG else PhaseUnit.RADIANS
-        if phase is None:
+        if phase is None or options.operation == Conversion.PHASE_WRAP:
             phase = np.where(np.isfinite(raw), np.angle(raw), np.nan)
         values = compose_components(np.abs(raw) if magnitude is None else magnitude, phase, MergeMode.POLAR, unit)
     channels = " + ".join(s.channel for s in group)
     label = name or f"{first.matrix} / {channels} · {options.operation.name}"
     result = parts[selection.component]
     description = "\n\n".join(part.document.conversion_provenance for part in parts.values())
-    document = replace(result.document, array=values, conversion_provenance=f"Linked complex components: {channels}\n{description}")
+    interval = options.phase_interval if options.operation == Conversion.PHASE_WRAP and Component.PHASE in parts else doc.phase_interval
+    document = replace(result.document, array=values, phase_interval=interval,
+                       conversion_provenance=f"Linked complex components: {channels}\n{description}")
     return TransformResult(document, label, replace(result.selection, component=selection.component) if result.selection else None)
 
 

@@ -98,6 +98,19 @@ class ConversionBatchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "one row per source"):
             batch.run_conversions((real, imag), full)
 
+    def test_wrapped_complex_phase_retains_exact_samples_and_selected_branch(self):
+        z = np.array([2+0j, -2+0j, -3j, 4j])
+        member = source(1, z, C.PHASE)
+        options = conversion.ConversionOptions(operation=conversion.Conversion.PHASE_WRAP,
+                                              phase_interval=conversion.PhaseInterval.POSITIVE_RIGHT)
+        result, = batch.run_conversions((member,), options)
+        np.testing.assert_array_equal(result.document.array, z)
+        self.assertFalse(np.shares_memory(result.document.array, z))
+        frame = model.prepare_frame(result.document, result.selection, model.Limits(), 2)
+        np.testing.assert_allclose(frame.scalar, [2*np.pi, np.pi, 1.5*np.pi, .5*np.pi])
+        with self.assertRaisesRegex(ValueError, "complex phase"):
+            batch.run_conversions((member,), replace(options, operation=conversion.Conversion.VALUE_CLIP))
+
     def test_polar_reconstruction_slice_and_phase_units(self):
         z = (np.arange(30.).reshape(5, 6) + 1) * np.exp(0.5j)
         mag = replace(source(1, z, C.MAGNITUDE), crop=model.Crop(1, 4, 1, 3), index=2)

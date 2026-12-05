@@ -116,6 +116,8 @@ Operations include amplitude dB (20 log10(abs(x)/reference)), power dB
 and linear normalization. Normalization uses the finite extrema or a chosen
 percentile pair, with configurable output endpoints and optional clipping.
 Clip by percentile clamps each input to its own percentile bounds in source units.
+Crop by value uses explicit inclusive bounds. Phase wrapping accepts radians and
+retains the selected half-open interval on generated complex workspace documents.
 dB defaults to a 0 dB peak and -120 dB floor; fixed positive references and an
 optional floor are configurable. All-zero peak inputs use reference 1. Undefined
 real logs, negative power and nonfinite inputs become gaps. Full complex input

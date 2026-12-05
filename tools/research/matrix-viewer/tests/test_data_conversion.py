@@ -96,6 +96,42 @@ class DataConversionTests(unittest.TestCase):
         np.testing.assert_array_equal(full.document.array, source * 2 + 1)
         np.testing.assert_array_equal(doc.array, source)
 
+    def test_fixed_bounds_use_source_units_and_preserve_integer_precision(self) -> None:
+        options = conversion.ConversionOptions(operation=conversion.Conversion.VALUE_CLIP)
+        source = np.array([-9., -2., 3., 100., np.inf, np.nan])
+        for low, high, expected in ((-2, 5, [-2, -2, 3, 5]), (None, 5, [-9, -2, 3, 5]),
+                                    (-1.5, None, [-1.5, -1.5, 3, 100]), (3, 3, [3]*4)):
+            clipped, _ = conversion.convert_values(source, replace(options, value_bounds=model.Limits(low, high)))
+            np.testing.assert_array_equal(clipped, [*expected, np.nan, np.nan])
+            self.assertFalse(np.shares_memory(clipped, source))
+        for low, high in ((None, None), (0, -1), (0, np.inf)):
+            with self.assertRaises(ValueError):
+                conversion.convert_values(source, replace(options, value_bounds=model.Limits(low, high)))
+        n = 2**63
+        data = np.array([n, n+1, n+2, n+3], dtype=np.uint64)
+        clipped, _ = conversion.convert_values(data, replace(options, value_bounds=model.Limits(n+1, n+2)))
+        np.testing.assert_array_equal(clipped, data[[1, 1, 2, 2]])
+        self.assertEqual(clipped.dtype, data.dtype)
+
+    def test_wrap_phase_endpoints_and_their_neighbors(self) -> None:
+        p = np.pi
+        for dtype in (np.float32, np.float64):
+            source = np.array([-2*p, -p, 0., p, 2*p, np.inf, np.nan], dtype=dtype)
+            for interval, expected in zip(conversion.PhaseInterval,
+                    ([0, p, 0, p, 0], [2*p, p, 2*p, p, 2*p], [0, -p, 0, -p, 0], [0, p, 0, p, 0]), strict=True):
+                options = conversion.ConversionOptions(operation=conversion.Conversion.PHASE_WRAP, phase_interval=interval)
+                wrapped, _ = conversion.convert_values(source, options)
+                np.testing.assert_array_equal(wrapped, [*expected, np.nan, np.nan])
+            neighbors = np.array([np.nextafter(dtype(p), dtype(0)), np.nextafter(dtype(p), dtype(4))])
+            centered = conversion.PhaseInterval.CENTERED_LEFT.wrap(neighbors)
+            self.assertEqual(centered[0], neighbors[0])
+            self.assertLess(centered[1], 0)
+            near_zero = np.array([np.nextafter(dtype(0), dtype(-1))])
+            self.assertEqual(conversion.PhaseInterval.POSITIVE_LEFT.wrap(near_zero)[0], np.nextafter(2*p, 0))
+        many_turns = np.array([1_000_000], dtype=np.float32)
+        self.assertAlmostEqual(conversion.PhaseInterval.CENTERED_LEFT.wrap(many_turns)[0],
+                               np.angle(np.exp(1j * float(many_turns[0]))), places=9)
+
     def test_normalize_percentiles_with_and_without_clipping(self) -> None:
         source = np.array([[0, 10, np.nan, np.inf], [20, 30, 100, -np.inf]])
         original = source.copy()

@@ -33,6 +33,7 @@ from .table_data import HeaderMode, TableRange
 from .array_validation import STRING_KINDS, validate_numeric_array, validate_source_array
 from .mat_loader import read_mat
 from .mesh_geometry import MeshTopology
+from .phase_wrap import PhaseInterval
 from .ply_loader import read_ply
 from .step_loader import read_step
 from .coordinates import AxisCoordinates, AxisMap
@@ -187,6 +188,7 @@ class Document:
     include_file_prefix: bool = True
     is_xyz_source: bool = False
     topology: MeshTopology | None = None
+    phase_interval: PhaseInterval | None = None
 
     @property
     def supports_crop(self) -> bool:
@@ -750,6 +752,8 @@ def _extract(document: Document, selection: Selection, crop: Crop) -> tuple[Real
                 data = np.abs(complex_data)
             case Component.PHASE:
                 data = np.where(np.isfinite(complex_data), np.angle(complex_data), np.nan)
+                if document.phase_interval is not None:
+                    data = document.phase_interval.wrap(data)
             case Component.MAGNITUDE_DB:
                 # Reuse the conversion tool's amplitude convention and zero handling.
                 from .data_conversion import ConversionOptions, convert_values
@@ -1052,9 +1056,15 @@ def export_array(frame: Frame, mode: ExportMode = ExportMode.PROCESSED) -> RealA
               else frame.scalar)
     if mode == ExportMode.CROP:
         return source.copy()
-    missing = ~frame.valid
-    below, above = frame.clip_kind < 0, frame.clip_kind > 0
-    bounds = [(below, frame.value_limits.lower), (above, frame.value_limits.upper)]
+    return copy_bounded_values(source, frame.valid, frame.clip_kind < 0, frame.clip_kind > 0,
+                               frame.value_limits, xy=frame.xy)
+
+
+def copy_bounded_values(source: RealArray, valid: BoolArray, below: BoolArray, above: BoolArray,
+                        limits: Limits, *, xy: bool = False) -> RealArray:
+    """Copy marked samples at their bounds, preserving integer precision and XY coordinates."""
+    missing = ~valid
+    bounds = [(below, limits.lower), (above, limits.upper)]
     active_bounds = [(mask, bound) for mask, bound in bounds if bound is not None and np.any(mask)]
     dtype = source.dtype
     if dtype.kind in "biu":
@@ -1072,8 +1082,8 @@ def export_array(frame: Frame, mode: ExportMode = ExportMode.PROCESSED) -> RealA
             dtype = np.result_type(dtype, np.float64)
     result = source.astype(dtype, copy=True)
     if source.dtype.kind in "biu" and dtype.kind == "f":
-        kept = frame.valid & ~below & ~above
-        if frame.xy:
+        kept = valid & ~below & ~above
+        if xy:
             preserved = np.ones(source.shape, dtype=np.bool_)
             preserved[:, 1] = kept
         else:
@@ -1085,7 +1095,7 @@ def export_array(frame: Frame, mode: ExportMode = ExportMode.PROCESSED) -> RealA
         if not exact:
             raise ValueError("Value bounds require floating-point output and would lose integer precision. "
                              "Choose Crop only or adjust the bounds.")
-    values = result[:, 1] if frame.xy else result
+    values = result[:, 1] if xy else result
     for mask, bound in active_bounds:
         values[mask] = int(bound) if dtype.kind in "biu" else bound
     if np.any(missing):

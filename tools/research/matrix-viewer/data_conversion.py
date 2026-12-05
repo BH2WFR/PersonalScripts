@@ -6,17 +6,19 @@ existing worker pool. Coordinates and source arrays are never transformed.
 
 from dataclasses import dataclass, replace
 from enum import StrEnum
+import math
 from time import perf_counter
 from typing import cast
 
 import numpy as np
 
 from .coordinates import AxisCoordinates
-from .data_model import (Array, Component, Crop, Document, Limits, RealArray,
-                         Selection, ViewMode, default_selection, prepare_frame)
+from .data_model import (Array, Component, Crop, Document, Limits, RealArray, Selection, ViewMode,
+                         copy_bounded_values, default_selection, is_phase_view, prepare_frame)
 from .exporting import _coordinate_table
 from .fourier import TransformRange, TransformResult
 from .normalization import DEFAULT_PERCENTILES, Normalization, clip_percentiles, normalize_values
+from .phase_wrap import PhaseInterval
 
 
 class Conversion(StrEnum):
@@ -26,11 +28,13 @@ class Conversion(StrEnum):
     POWER_DB = "Power to dB (10 log10)"
     DEG2RAD = "Degrees to radians (deg2rad)"
     RAD2DEG = "Radians to degrees (rad2deg)"
+    PHASE_WRAP = "Wrap phase (radians)"
     ABSOLUTE = "Absolute value / magnitude"
     LOG10 = "Base-10 logarithm (log10)"
     LN = "Natural logarithm (ln)"
     AFFINE = "Linear scale + offset"
     NORMALIZE = "Normalize"
+    VALUE_CLIP = "Crop by value"
     PERCENTILE_CLIP = "Clip by percentile"
 
 
@@ -63,6 +67,24 @@ class ConversionOptions:
     index: int = 0
     normalization: Normalization = Normalization()
     clip_percentiles: tuple[float, float] = DEFAULT_PERCENTILES
+    value_bounds: Limits = Limits(0, 1)
+    phase_interval: PhaseInterval = PhaseInterval.POSITIVE_LEFT
+
+
+def can_clip_values(document: Document, selection: Selection) -> bool:
+    """Use the viewer's geometry and complex-phase restrictions for fixed bounds."""
+    return document.supports_crop and not is_phase_view(document, selection)
+
+
+def validate_clip_bounds(bounds: Limits) -> None:
+    """Require at least one finite bound; equal endpoints produce a constant."""
+    lower, upper = bounds.lower, bounds.upper
+    if lower is None and upper is None:
+        raise ValueError("Enter a minimum, a maximum, or both.")
+    if any(v is not None and not math.isfinite(v) for v in (lower, upper)):
+        raise ValueError("Value bounds must be finite.")
+    if lower is not None and upper is not None and lower > upper:
+        raise ValueError("Minimum must be less than or equal to maximum.")
 
 
 def convert_values(values: Array, options: ConversionOptions) -> tuple[Array, str]:
@@ -90,6 +112,24 @@ def convert_values(values: Array, options: ConversionOptions) -> tuple[Array, st
         return normalize_values(cast(RealArray, values), options.normalization), options.normalization.describe()
     if operation == Conversion.PERCENTILE_CLIP:
         return clip_percentiles(cast(RealArray, values), options.clip_percentiles)
+    if operation == Conversion.VALUE_CLIP:
+        bounds = options.value_bounds
+        validate_clip_bounds(bounds)
+        real = cast(RealArray, values)
+        valid = np.isfinite(real)
+        if not valid.any():
+            raise ValueError("Cannot clip a matrix with no finite samples.")
+        lower, upper = bounds.lower, bounds.upper
+        # Compare integers as integers, even beside float64's precision limit.
+        integer = real.dtype.kind in "biu"
+        below = valid & (real < (math.ceil(lower) if integer else lower)) if lower is not None else np.zeros_like(valid)
+        above = valid & (real > (math.floor(upper) if integer else upper)) if upper is not None else np.zeros_like(valid)
+        return copy_bounded_values(real, valid, below, above, bounds), f"Clamp values: minimum={lower}, maximum={upper}"
+    if operation == Conversion.PHASE_WRAP:
+        wrapped = options.phase_interval.wrap(cast(RealArray, values))
+        if not np.any(np.isfinite(wrapped)):
+            raise ValueError("Cannot wrap a phase channel with no finite angles.")
+        return wrapped, f"Wrap radians to {options.phase_interval.value}"
     dtype = np.result_type(values.dtype, np.complex128 if complex_input else np.float64)
     source = np.asarray(values, dtype=dtype)
     valid = np.isfinite(source)
@@ -177,6 +217,8 @@ def run_conversion(document: Document, selection: Selection, crop: Crop, limits:
     started = perf_counter()
     if document.is_text:
         raise ValueError("String arrays support Raw data viewing only; data conversion is unavailable.")
+    if options.operation == Conversion.VALUE_CLIP and not can_clip_values(document, selection):
+        raise ValueError("Value cropping is unavailable for this geometry or complex phase channel.")
     full_complex = options.full_complex and document.is_complex
     if full_complex and options.apply_bounds:
         raise ValueError("Value bounds cannot be applied to full complex samples. Choose a real component.")

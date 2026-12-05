@@ -74,4 +74,5 @@ def freeze_slice(document: Document, frame: Frame, values: RealArray, *, row: bo
         f"{'Row' if row else 'Column'}: {index}; source sample indices: {start}..{start + len(values) - 1}\n"
         f"Retained value bounds: {bounds}\nDisplay alignment: {alignment}\n"
         "Independent in-memory 1D copy; source changes/removal do not affect it. No file was saved.")
-    return Document(document.path, copied_values.copy(), axes=(frozen_grid,), import_provenance=provenance)
+    return Document(document.path, copied_values.copy(), axes=(frozen_grid,), import_provenance=provenance,
+                    phase_interval=document.phase_interval if preserve_complex else None)

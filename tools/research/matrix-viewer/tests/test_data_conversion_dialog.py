@@ -32,7 +32,8 @@ class ConversionDialogTests(unittest.TestCase):
         phase = replace(model.default_selection(doc), component=model.Component.PHASE)
         for operation in conversion.Conversion:
             with self.subTest(operation=operation):
-                dialog = dialogs.DataConversionDialog(doc, phase, "complex", full_complex=True, initial_operation=operation)
+                selection = replace(phase, component=model.Component.REAL) if operation == conversion.Conversion.VALUE_CLIP else phase
+                dialog = dialogs.DataConversionDialog(doc, selection, "complex", full_complex=True, initial_operation=operation)
                 try:
                     self.assertEqual(dialog.operation.currentData(), operation)
                     self.assertEqual(dialog.full_complex.isChecked(), operation in conversion.COMPLEX_CONVERSIONS)
@@ -93,6 +94,7 @@ class ConversionDialogTests(unittest.TestCase):
         self.addCleanup(dialog.close)
         self.assertEqual(dialog.operation.currentData(), conversion.Conversion.RAD2DEG)
         self.assertFalse(dialog.bounds.isEnabled())
+        self.assertLess(dialog.operation.findData(conversion.Conversion.VALUE_CLIP), 0)
         dialog.full_complex.setChecked(True)
         self.assertEqual({dialog.operation.itemData(i) for i in range(dialog.operation.count())},
                          conversion.COMPLEX_CONVERSIONS)

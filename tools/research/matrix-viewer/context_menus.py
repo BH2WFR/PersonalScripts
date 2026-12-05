@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from .data_conversion import Conversion
+from .data_conversion import Conversion, can_clip_values
 from .data_model import ViewMode
 from .bundle_export import BUNDLE_FORMATS
 from .exporting import ExportFormat, ExportTarget
@@ -231,6 +231,8 @@ class WorkspaceMenus(QtCore.QObject):
             if operation in (Conversion.DEG2RAD, Conversion.ABSOLUTE, Conversion.LOG10, Conversion.AFFINE):
                 processing.addSeparator()
             command = QtGui.QAction(f"{operation.value}…", menu)
+            if operation == Conversion.VALUE_CLIP:
+                command.setEnabled(all(can_clip_values(item.document, item.selection) for item in targets))
             command.triggered.connect(lambda _checked=False, op=operation: window._choose_data_conversion(operation=op, targets=targets))
             processing.addAction(command)
         if batch:
