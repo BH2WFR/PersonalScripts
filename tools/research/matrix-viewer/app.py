@@ -194,6 +194,7 @@ class JobKind(StrEnum):
     FRAME = "frame"
     EXPORT = "export"
     BUNDLE = "bundle"
+    DUPLICATE = "duplicate"
     INSPECT = "inspect"
     OVERLAY_FRAMES = "overlay_frames"
     FOURIER = "fourier"

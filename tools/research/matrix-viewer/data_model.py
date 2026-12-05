@@ -690,6 +690,17 @@ def _crop_slice(start: int, end: int | None, size: int, label: str) -> slice:
     return slice(start, end + 1)
 
 
+def image_channel_selection(document: Document, selection: Selection) -> Selection:
+    """Retain source axes when switching between scalar and color image channels."""
+    if document.image_source is None:
+        return selection
+    color = document.array.ndim == 3
+    if color and selection.mode != ViewMode.MATRIX:
+        return default_selection(document, ViewMode.MATRIX)
+    return replace(selection, channel_axis=2 if color else None, channel=-1 if color else 0,
+                   slices=(0,) * document.array.ndim)
+
+
 def _extract_raw(document: Document, selection: Selection, crop: Crop) -> Array:
     axes = [selection.x_axis]
     if selection.y_axis is not None:

@@ -6,13 +6,15 @@ workspace and renderers; this module has no GUI or polling dependencies.
 
 from dataclasses import dataclass, field, replace
 from collections.abc import Sequence
+from copy import deepcopy
 from enum import StrEnum
 from pathlib import Path
+import re
 
 import numpy as np
 
 from .data_model import (BoolArray, Component, Crop, Document, FloatArray, Frame, Limits, RealArray,
-                         OpeningMode, Selection, ViewMode, default_selection, load_document)
+                         OpeningMode, Selection, ViewMode, default_selection, load_document, select_image_member)
 from .coordinates import AxisMap
 from .import_catalog import ImportChoice
 from .value_markers import MarkerStyle
@@ -121,6 +123,7 @@ class MatrixEntry:
     raw_column_width: int | None = None
     raw_hexadecimal: bool = False
     manual_ranges: dict[str, PlotRange] = field(default_factory=dict)
+    is_workspace_copy: bool = False
 
     @property
     def opening_mode(self) -> OpeningMode:
@@ -144,6 +147,49 @@ class MatrixEntry:
         name = (f"{document.path.name} :: {document.key}"
                 if document.key is not None and not document.is_image else document.path.name)
         return f"{name} [{self.instance}]" if self.instance > 1 else name
+
+
+_DUPLICATE_SUFFIX = re.compile(r"_dup(?:_([1-9][0-9]*))?\Z")
+
+
+def duplicate_names(labels: Sequence[str], existing: Sequence[str]) -> list[str]:
+    """Allocate consecutive workspace aliases, continuing the same series when copying a copy."""
+    highest: dict[str, int] = {}
+    for label in (*existing, *labels):
+        if match := _DUPLICATE_SUFFIX.search(label):
+            base = label[:match.start()]
+            highest[base] = max(highest.get(base, 0), int(match.group(1) or 1))
+    names: list[str] = []
+    for label in labels:
+        base = _DUPLICATE_SUFFIX.sub("", label)
+        number = highest.get(base, 0) + 1
+        names.append(f"{base}_dup" if number == 1 else f"{base}_dup_{number}")
+        highest[base] = number
+    return names
+
+
+def duplicate_matrix(members: tuple[MatrixEntry, ...]) -> tuple[MatrixEntry, ...]:
+    """Copy one group's sample storage for detached channel snapshots on the worker."""
+    original = members[0].document
+    if original.image_source is None:
+        document = replace(original, array=np.array(original.array, copy=True, order="K"),
+                           topology=deepcopy(original.topology))
+        return tuple(replace(member, document=document) for member in members)
+
+    pixels = original.image_source.pixels
+    source = replace(original.image_source, pixels=np.array(pixels, copy=True, order="K"))
+    documents: dict[int, Document] = {}
+    for member in members:
+        doc = member.document
+        if id(doc) in documents:
+            continue
+        if doc.key is not None and np.shares_memory(doc.array, pixels):
+            documents[id(doc)] = select_image_member(replace(doc, image_source=source), doc.key)
+        else:
+            # Copy computed channels exactly; recomputing luminance can change the last bits.
+            array = source.pixels if doc.array is pixels else np.array(doc.array, copy=True, order="K")
+            documents[id(doc)] = replace(doc, image_source=source, array=array)
+    return tuple(replace(member, document=documents[id(member.document)]) for member in members)
 
 
 @dataclass(frozen=True)

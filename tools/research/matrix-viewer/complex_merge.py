@@ -89,15 +89,29 @@ def run_merge(first: MergeInput, second: MergeInput, mode: MergeMode,
         raise ValueError("Component sample coordinates do not match. Overlay alignment is visual only; align the source data before merging.")
     if first.document.axes and second.document.axes and left.grids != right.grids:
         raise ValueError("Component coordinate units or domains do not match.")
-    a, b = cast(RealArray, left.values), cast(RealArray, right.values)
-    if mode == MergeMode.POLAR and np.any(a < 0):
-        raise ValueError("Magnitude contains negative values. Select a nonnegative linear magnitude channel.")
+    values = compose_components(cast(RealArray, left.values), cast(RealArray, right.values), mode, phase_unit)
 
-    # Assign Cartesian parts independently: 1j * inf would contaminate the
-    # real component with NaN. Choose at least double precision for arithmetic.
-    dtype = np.result_type(left.values.dtype, right.values.dtype, np.complex128)
-    values = cast(ComplexArray, np.empty(left.values.shape, dtype=dtype))
-    for source, destination in ((a, values.real), (b, values.imag)):
+    grids = left.grids if first.document.axes or not second.document.axes else right.grids
+    formula = "real + i * imaginary" if mode == MergeMode.CARTESIAN else f"magnitude * exp(i * phase); {phase_unit.value}"
+    provenance = (f"Complex matrix merge: {formula}\nFirst: {first.label}\nSecond: {second.label}\n"
+                  "Full source channels; display crop, bounds and alignment ignored.")
+    document = Document(first.document.path, values, axes=grids, complex_provenance=provenance)
+    result_name = name.strip() or f"Complex merge · {first.label} + {second.label}"
+    print(f"[Complex merge] {provenance}\nOutput: {values.shape}, {values.dtype}; {perf_counter() - started:.3f} s", flush=True)
+    return TransformResult(document, result_name)
+
+
+def compose_components(first: RealArray, second: RealArray, mode: MergeMode,
+                       phase_unit: PhaseUnit = PhaseUnit.RADIANS) -> ComplexArray:
+    """Reconstruct a complex array from matching Cartesian or polar components."""
+    if first.shape != second.shape:
+        raise ValueError("Component shapes must match exactly.")
+    if mode == MergeMode.POLAR and np.any(first < 0):
+        raise ValueError("Magnitude contains negative values. A complex magnitude must be nonnegative.")
+    # Assign Cartesian parts independently so 1j * inf cannot contaminate the real part.
+    dtype = np.result_type(first.dtype, second.dtype, np.complex128)
+    values = cast(ComplexArray, np.empty(first.shape, dtype=dtype))
+    for source, destination in ((first, values.real), (second, values.imag)):
         destination[...] = source
         if source.dtype.kind in "iu":
             with np.errstate(invalid="ignore", over="ignore"):
@@ -110,12 +124,4 @@ def run_merge(first: MergeInput, second: MergeInput, mode: MergeMode,
         with np.errstate(invalid="ignore", over="ignore"):
             values.imag = values.real * np.sin(phase)
             values.real *= np.cos(phase)
-
-    grids = left.grids if first.document.axes or not second.document.axes else right.grids
-    formula = "real + i * imaginary" if mode == MergeMode.CARTESIAN else f"magnitude * exp(i * phase); {phase_unit.value}"
-    provenance = (f"Complex matrix merge: {formula}\nFirst: {first.label}\nSecond: {second.label}\n"
-                  "Full source channels; display crop, bounds and alignment ignored.")
-    document = Document(first.document.path, values, axes=grids, complex_provenance=provenance)
-    result_name = name.strip() or f"Complex merge · {first.label} + {second.label}"
-    print(f"[Complex merge] {provenance}\nOutput: {values.shape}, {values.dtype}; {perf_counter() - started:.3f} s", flush=True)
-    return TransformResult(document, result_name)
+    return values

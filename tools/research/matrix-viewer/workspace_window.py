@@ -61,9 +61,9 @@ and retains the current selection, visibility and views.
 The Transform menu also offers finite-record 1D Laplace planes and contour-based
 inversion; both use the same background jobs and result-selection question.
 Data conversion and forward Laplace ask complex sources for the active channel
-or full complex input before their settings dialog. Inverse Laplace explicitly
+or full complex input when both are supported. Inverse Laplace explicitly
 requires both parts; its question disables current-channel input with a reason.
-Data conversion adds dB, angle, magnitude, logarithm and affine operations with
+Data conversion adds dB, angle, magnitude, logarithm, affine and normalization operations with
 full/crop/slice scopes; results retain sample coordinates and are separate entries.
 Export figure opens a modal preview for current 2D/3D/signal/derivative views,
 including overlays, titles and legends, with pixel width and print DPI settings.
@@ -122,7 +122,7 @@ from .channel_tree import ChannelItem
 from .view_settings import AppearancePage, ViewSettingsDialog
 from .view_scaling import Axis, ViewScaling
 from .data_model import (Component, Document, FilterMode, Frame, ImageMember, Limits, RealArray,
-                         Selection, ViewMode, default_selection, prepare_frame, select_image_member)
+                         Selection, ViewMode, default_selection, image_channel_selection, prepare_frame, select_image_member)
 from .fourier import TransformDirection, TransformOptions, TransformResult, run_transform
 from .fourier_dialog import FourierDialog
 from .laplace import LaplaceDirection, LaplaceOptions, run_laplace
@@ -131,7 +131,8 @@ from .complex_merge import MergeInput, MergeMatrix, MergeMode, PhaseUnit, run_me
 from .complex_merge_dialog import ComplexMergeDialog
 from .image_merge_dialog import ImageMergeDialog
 from .complex_input import ComplexDataChoice, choose_complex_data
-from .data_conversion import ConversionOptions, run_conversion
+from .conversion_batch import ConversionSource, run_conversions, validate_sources
+from .data_conversion import COMPLEX_CONVERSIONS, Conversion, ConversionOptions
 from .data_conversion_dialog import DataConversionDialog
 from .import_catalog import INSPECT_EXTENSIONS, ImportCatalog, ImportChoice, SplitAxis, inspect_source
 from .import_dialog import ImportDialog, SplitArrayDialog, choose_ply_geometry
@@ -153,7 +154,8 @@ from .surface_view import ProfileStyle
 from .slice_snapshot import freeze_slice
 from .value_markers import DEFAULT_MARKER_SIZE, MarkerStyle
 from .workspace import (COLORS, Alignment, ChannelChoice, LoadedFile, MatrixEntry, PlotPresentation, RenderLayer, Setting,
-                        active_channel, align_axis, channel_choices, coordinate_bounds, family, height_bounds, load_file,
+                        active_channel, align_axis, channel_choices, coordinate_bounds, duplicate_matrix, duplicate_names,
+                        family, height_bounds, load_file,
                         overlay_auto_height, profile_series, AUTO_HEIGHT_FRACTION)
 from .workspace_export import (ExportScope, default_stem, mat_variable_names,
                                prepare_displayed_export, serialize_displayed_mat)
@@ -447,7 +449,7 @@ class WorkspaceWindow(ViewerWindow):
         self.matrix_list.itemActivated.connect(self._list_activated)
         self.matrix_list.itemChanged.connect(self._list_checked)
         self.matrix_list.itemDoubleClicked.connect(self._list_color)
-        self.matrix_list.itemSelectionChanged.connect(self._sync_image_merge_action)
+        self.matrix_list.itemSelectionChanged.connect(self._sync_processing_actions)
         self.matrix_list.reordered.connect(self._tree_reordered)
         self.matrix_list.setToolTip(f"{self.matrix_list.toolTip()}\nDrag matrices or sibling channels to reorder them. "
                                    "Ctrl/Shift-click rows to select image-merge candidates without changing plotted channels.")
@@ -602,16 +604,6 @@ class WorkspaceWindow(ViewerWindow):
     def _default_color(uid: int, image_key: str | None = None) -> str:
         fallback = COLORS[(uid - 1) % len(COLORS)]
         return CHANNEL_COLORS.get(ImageMember(image_key), fallback) if image_key is not None else fallback
-
-    @staticmethod
-    def _channel_selection(document: Document, selection: Selection) -> Selection:
-        if document.image_source is None:
-            return selection
-        color = document.array.ndim == 3
-        if color and selection.mode != ViewMode.MATRIX:
-            return default_selection(document, ViewMode.MATRIX)
-        return replace(selection, channel_axis=2 if color else None, channel=-1 if color else 0,
-                       slices=(0,) * document.array.ndim)
 
     @staticmethod
     def _channel_label(entry: MatrixEntry) -> str:
@@ -1169,14 +1161,11 @@ class WorkspaceWindow(ViewerWindow):
         self.fourier_action.setEnabled(selected is not None and self._channel_loaded(selected)
                                        and selected.selection.mode not in (ViewMode.POINTS, ViewMode.RAW))
         self.merge_action.setEnabled(selected is not None and not selected.document.is_text and bool(self._merge_sources()))
-        self.conversion_action.setEnabled(selected is not None and not selected.document.is_text and self._channel_loaded(selected))
-        self.fourier_button.setEnabled(self.fourier_action.isEnabled() or self.merge_action.isEnabled()
-                                       or self.conversion_action.isEnabled())
         self.laplace_action.setEnabled(selected is not None and self._channel_loaded(selected)
             and not selected.document.is_image and (selected.selection.mode in (ViewMode.SIGNAL, ViewMode.XY)
                 or (selected.selection.mode == ViewMode.MATRIX and np.iscomplexobj(selected.document.array))))
         self._update_matrix_info()
-        self._sync_image_merge_action()
+        self._sync_processing_actions()
 
         self._sync_raw_view()
 
@@ -1223,6 +1212,47 @@ class WorkspaceWindow(ViewerWindow):
             self._refresh_list()
             self._render_workspace()
             self._sync_export_controls()
+
+    def duplicate_matrices(self, targets: tuple[MatrixEntry, ...]) -> None:
+        """Duplicate each targeted matrix once, including hidden channels and their settings."""
+        if self.comparison_only or not targets:
+            return
+        self._store_entry()
+        groups = self._groups()
+        snapshots: list[tuple[MatrixEntry, ...]] = []
+        for group in dict.fromkeys(target.matrix_uid or target.uid for target in targets):
+            if group not in groups:
+                continue
+            members: list[MatrixEntry] = []
+            for member in groups[group]:
+                snapshot = replace(member, settings=member.settings.copy(), manual_ranges=member.manual_ranges.copy(),
+                                   frame=None, visible=False, revision=0, is_workspace_copy=True)
+                if member.uid == self._presentation_uid:
+                    snapshot.presentation = self._read_presentation()
+                    if not self._restore_plot_ranges:
+                        self.scaling.capture_manual_ranges(snapshot)
+                members.append(snapshot)
+            snapshots.append(tuple(members))
+        if snapshots:
+            self.statusBar().showMessage(f"Duplicating {len(snapshots)} matrices…")
+            self._submit(JobKind.DUPLICATE, lambda: tuple(duplicate_matrix(group) for group in snapshots))
+
+    def _duplicates_done(self, copies: tuple[tuple[MatrixEntry, ...], ...]) -> None:
+        groups = self._groups()
+        # Closing or replacing a source while the worker is copying it cancels its pending copy.
+        copies = tuple(members for members in copies if (members[0].matrix_uid or members[0].uid) in groups)
+        if not copies:
+            return
+        names = duplicate_names([members[0].label for members in copies], [members[0].label for members in groups.values()])
+        for members, name in zip(copies, names, strict=True):
+            group = self._uid + 1
+            for member in members:
+                self._uid += 1
+                member.uid, member.matrix_uid, member.name = self._uid, group, name
+            self.entries.extend(members)
+        self._refresh_list()
+        message = f"Created {names[0]}" if len(names) == 1 else f"Created {len(names)} duplicate matrices"
+        self.statusBar().showMessage(f"{message}.")
 
     def open_comparisons(self, targets: tuple[MatrixEntry, ...]) -> None:
         """Open one viewing window per selected channel, sharing loaded source data."""
@@ -1613,10 +1643,13 @@ class WorkspaceWindow(ViewerWindow):
                                       channel.image_key, channel.label))
         return tuple(sources)
 
-    def _sync_image_merge_action(self) -> None:
+    def _sync_processing_actions(self) -> None:
+        selected = self._entry()
+        self.conversion_action.setEnabled(selected is not None and
+            (len(self.matrix_list.selectedItems()) > 1 or not selected.document.is_text))
         self.image_merge_action.setEnabled(bool(self._image_merge_sources()) and self.matrix_box.isEnabled())
-        if self.image_merge_action.isEnabled():
-            self.fourier_button.setEnabled(True)
+        self.fourier_button.setEnabled(self.fourier_action.isEnabled() or self.merge_action.isEnabled()
+                                       or self.conversion_action.isEnabled() or self.image_merge_action.isEnabled())
 
     def _choose_image_merge(self) -> None:
         """Compose only explicitly selected tree candidates, never all open files."""
@@ -1651,34 +1684,60 @@ class WorkspaceWindow(ViewerWindow):
         self._merge_dialog = None
         dialog.deleteLater()
 
-    def _choose_data_conversion(self) -> None:
-        """Capture the active channel and open pointwise conversion settings."""
+    def _conversion_sources(self, targets: tuple[MatrixEntry, ...]) -> tuple[ConversionSource, ...]:
+        """Snapshot highlighted channels and their source-relative slices without rendering them."""
+        overlay = self._overlay()
+        live_row = self.profile_direction.currentIndex() == 0
+        overlay_indices = ({s.layer.uid: s.index for s in self.overlay_profile._series}
+                           if overlay and self._profile_selected else {})
+        sources: list[ConversionSource] = []
+        for entry in targets:
+            if overlay and entry.visible:
+                row, index = live_row, overlay_indices.get(entry.uid)
+            elif self._presentation_uid == entry.uid:
+                row, index = live_row, self._export_profile_index() if self._profile_selected else None
+            else:
+                state = entry.presentation or self._default_presentation
+                row, index = state.slice_direction == 0, state.slice_index if state.slice_selected else None
+            sources.append(ConversionSource(entry.matrix_uid or entry.uid, entry.label, active_channel(entry).label,
+                                            entry.document, entry.selection, entry.crop, entry.limits, entry.image_key, row, index))
+        return tuple(sources)
+
+    def _choose_data_conversion(self, *, operation: Conversion | None = None,
+                                targets: tuple[MatrixEntry, ...] = ()) -> None:
+        """Validate highlighted rows, then collect settings for the captured inputs."""
         self._store_entry()
-        entry = self._entry()
-        if entry is None or entry.document.is_text or not self._channel_loaded(entry):
+        targets = targets or self.context_menus.selected_targets(self._entry())
+        if not targets:
             return
-        document, selection, crop, limits = entry.document, entry.selection, entry.crop, entry.limits
+        sources = self._conversion_sources(targets)
+        try:
+            validate_sources(sources)
+        except ValueError as exc:
+            QtWidgets.QMessageBox.warning(self, "Incompatible conversion selection", str(exc))
+            return
+        first = sources[0]
+        document, selection = first.document, first.selection
         full_complex = False
-        if document.is_complex:
-            choice = choose_complex_data(self, entry.label, active_channel(entry).label,
-                title="Data conversion — complex input", action="converted", prefer_complex=False,
-                details="Full complex input supports amplitude dB, magnitude and scale/offset; value bounds are ignored. "
-                        "Magnitude and dB produce real results; scale/offset preserves complex values. "
-                        "Other operations require Current channel. The next dialog selects the range and operation.")
+        if len(sources) == 1 and document.is_complex and (operation is None or operation in COMPLEX_CONVERSIONS):
+            choice = choose_complex_data(self, first.matrix, first.channel,
+                title=f"{operation.value if operation else 'Data conversion'} — complex input",
+                action="converted", prefer_complex=False,
+                details=("Current channel updates the selected component in a new complex matrix. "
+                         "Full complex input uses both components: magnitude and amplitude dB produce real results, "
+                         "while scale/offset produces complex results. Value bounds apply only to channel conversions."))
             if choice is None:
                 return
             full_complex = choice == ComplexDataChoice.COMPLEX
-        label = entry.label if document.is_complex else self._channel_label(entry)
-        index = self._export_profile_index() if self._profile_selected else None
+        label = first.matrix if document.is_complex else first.label
         dialog = DataConversionDialog(document, selection, label,
-                                      self.profile_direction.currentIndex() == 0, index, self, full_complex=full_complex)
+                                      first.row, first.index, self, full_complex=full_complex,
+                                      initial_operation=operation, sources=sources)
         self._conversion_dialog = dialog
 
         def generate(options: ConversionOptions, name: str) -> None:
             dialog.set_busy(True)
-            source_label = (f"{label} / {'Complex' if options.full_complex else selection.component.value}"
-                            if document.is_complex else label)
-            self._submit(JobKind.DATA_CONVERSION, partial(run_conversion, document, selection, crop, limits, options, source_label, name))
+            self._submit(JobKind.DATA_CONVERSION, partial(run_conversions, sources, options, name))
 
         dialog.generate_requested.connect(generate)
         dialog.exec()
@@ -1709,16 +1768,7 @@ class WorkspaceWindow(ViewerWindow):
     def _add_transform_result(self, result: TransformResult, kind: JobKind, operation: str) -> None:
         """Register a derived matrix in the owning workspace."""
         self._store_entry()
-        self._uid += 1
-        document = result.document
-        mode = ViewMode.SIGNAL if document.array.ndim == 1 else ViewMode.MATRIX
-        forward = ((document.transform is not None and document.transform.direction == TransformDirection.FORWARD)
-                   or (document.laplace is not None and document.laplace.direction == LaplaceDirection.FORWARD))
-        selection = result.selection or replace(default_selection(document, mode),
-                            component=Component.MAGNITUDE if forward or kind == JobKind.COMPLEX_MERGE else Component.REAL)
-        entry = MatrixEntry(self._uid, document, selection, COLORS[(self._uid - 1) % len(COLORS)],
-                            limits=Limits(mode=FilterMode(str(self._defaults["filter_mode"]))),
-                            settings=self._defaults.copy(), name=result.name, visible=False)
+        entry = self._transform_entry(result, kind)
         self.entries.append(entry)
         answer = QtWidgets.QMessageBox.question(
             self, f"{operation} complete",
@@ -1737,6 +1787,31 @@ class WorkspaceWindow(ViewerWindow):
         entry.visible = True
         self.reference_uid = entry.uid
         self._activate(entry)
+
+    def _transform_entry(self, result: TransformResult, kind: JobKind) -> MatrixEntry:
+        self._uid += 1
+        document = result.document
+        mode = ViewMode.SIGNAL if document.array.ndim == 1 else ViewMode.MATRIX
+        forward = ((document.transform is not None and document.transform.direction == TransformDirection.FORWARD)
+                   or (document.laplace is not None and document.laplace.direction == LaplaceDirection.FORWARD))
+        selection = result.selection or replace(default_selection(document, mode),
+                            component=Component.MAGNITUDE if forward or kind == JobKind.COMPLEX_MERGE else Component.REAL)
+        return MatrixEntry(self._uid, document, selection, COLORS[(self._uid - 1) % len(COLORS)],
+                           limits=Limits(mode=FilterMode(str(self._defaults["filter_mode"]))),
+                           settings=self._defaults.copy(), name=result.name, visible=False)
+
+    def _conversion_done(self, results: tuple[TransformResult, ...]) -> None:
+        if len(results) == 1:
+            self._transform_done(results[0], JobKind.DATA_CONVERSION)
+            return
+        self._store_entry()
+        entries = [self._transform_entry(result, JobKind.DATA_CONVERSION) for result in results]
+        self.entries.extend(entries)
+        if self._conversion_dialog is not None:
+            self._conversion_dialog.set_busy(False)
+            self._conversion_dialog.accept()
+        self._refresh_list(keep_current=True)
+        self.statusBar().showMessage(f"Batch conversion complete. Added {len(entries)} matrices.")
 
     def open_paths(self, paths: Sequence[Path], key: str | None = None, *, append: bool = False) -> None:
         """Load dialog-selected, dropped or CLI files sequentially into a workspace.
@@ -1779,7 +1854,7 @@ class WorkspaceWindow(ViewerWindow):
         path = paths[document.path]
         key = None if document.is_image else document.key
         return [members[0] for members in groups.values()
-                if paths[members[0].document.path] == path
+                if not members[0].is_workspace_copy and paths[members[0].document.path] == path
                 and members[0].document.transform is None and members[0].document.laplace is None
                 and not members[0].document.complex_provenance and not members[0].document.conversion_provenance
                 and not members[0].document.import_provenance.startswith("Slice snapshot:")
@@ -2051,6 +2126,11 @@ class WorkspaceWindow(ViewerWindow):
 
     def _job_done(self, number: int, kind_text: str, result: object) -> None:
         kind = JobKind(kind_text)
+        if kind == JobKind.DUPLICATE:
+            self._jobs.pop(number, None)
+            if not self._closing:
+                self._duplicates_done(cast(tuple[tuple[MatrixEntry, ...], ...], result))
+            return
         if kind == JobKind.INSPECT:
             self._jobs.pop(number, None)
             if not self._closing and self._latest.get(kind) == number:
@@ -2059,7 +2139,10 @@ class WorkspaceWindow(ViewerWindow):
         if kind in (JobKind.FOURIER, JobKind.LAPLACE, JobKind.COMPLEX_MERGE, JobKind.DATA_CONVERSION):
             self._jobs.pop(number, None)
             if not self._closing and self._latest.get(kind) == number:
-                self._transform_done(cast(TransformResult, result), kind)
+                if kind == JobKind.DATA_CONVERSION:
+                    self._conversion_done(cast(tuple[TransformResult, ...], result))
+                else:
+                    self._transform_done(cast(TransformResult, result), kind)
             return
         if kind not in (JobKind.BUNDLE, JobKind.OVERLAY_FRAMES):
             super()._job_done(number, kind_text, result)
@@ -2145,7 +2228,7 @@ class WorkspaceWindow(ViewerWindow):
                                 visible=multiple or not added,
                                 limits=Limits(mode=FilterMode(str(self._defaults["filter_mode"]))), settings=self._defaults.copy())
             duplicates = [item.instance for item in self.entries
-                          if item.document.path.name == document.path.name
+                          if not item.is_workspace_copy and item.document.path.name == document.path.name
                           and (item.document.key if not item.document.is_image else None) == (document.key if not document.is_image else None)]
             entry.instance = max(duplicates, default=0) + 1
             if replacement is not None:
@@ -2174,6 +2257,12 @@ class WorkspaceWindow(ViewerWindow):
 
     def _job_failed(self, number: int, kind_text: str, message: str) -> None:
         kind = JobKind(kind_text)
+        if kind == JobKind.DUPLICATE:
+            self._jobs.pop(number, None)
+            if not self._closing:
+                self.statusBar().showMessage("Matrix duplication failed.")
+                QtWidgets.QMessageBox.warning(self, "Cannot duplicate matrices", message)
+            return
         if kind == JobKind.LOAD and not self._closing and self._latest.get(kind) == number:
             super()._job_failed(number, kind_text, message)
             entry = self._entry()
@@ -2213,7 +2302,7 @@ class WorkspaceWindow(ViewerWindow):
         if entry is not None:
             entry.document = document
             entry.image_key = document.key if document.image_source is not None else None
-            entry.selection = self._channel_selection(document, entry.selection)
+            entry.selection = image_channel_selection(document, entry.selection)
             entry.frame = None
             entry.revision += 1
             self._loading_channel_uid = None
@@ -2268,7 +2357,7 @@ class WorkspaceWindow(ViewerWindow):
                 try:
                     if image_key is not None and document.key != image_key:
                         document = select_image_member(document, image_key)
-                        selection = self._channel_selection(document, selection)
+                        selection = image_channel_selection(document, selection)
                     frame = prepare_frame(document, selection, limits, edge if selection.mode == ViewMode.MATRIX else 0, crop, max_points=points)
                     results.append(PreparedEntry(uid, revision, frame, document=document, selection=selection))
                 except (ValueError, MemoryError) as exc:

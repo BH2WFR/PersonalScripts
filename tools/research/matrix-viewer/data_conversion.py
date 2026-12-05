@@ -1,4 +1,4 @@
-"""Pointwise numeric conversions that produce independent workspace matrices.
+"""Numeric conversions that produce independent workspace matrices.
 
 Requirements: numpy and the viewer data model. Usage: run_conversion in the
 existing worker pool. Coordinates and source arrays are never transformed.
@@ -16,10 +16,11 @@ from .data_model import (Array, Component, Crop, Document, Limits, RealArray,
                          Selection, ViewMode, default_selection, prepare_frame)
 from .exporting import _coordinate_table
 from .fourier import TransformRange, TransformResult
+from .normalization import DEFAULT_PERCENTILES, Normalization, clip_percentiles, normalize_values
 
 
 class Conversion(StrEnum):
-    """Pointwise operations; dB power input is already a power quantity."""
+    """Numeric operations; dB power input is already a power quantity."""
 
     AMPLITUDE_DB = "Amplitude to dB (20 log10)"
     POWER_DB = "Power to dB (10 log10)"
@@ -29,6 +30,8 @@ class Conversion(StrEnum):
     LOG10 = "Base-10 logarithm (log10)"
     LN = "Natural logarithm (ln)"
     AFFINE = "Linear scale + offset"
+    NORMALIZE = "Normalize"
+    PERCENTILE_CLIP = "Clip by percentile"
 
 
 class DBReference(StrEnum):
@@ -58,6 +61,8 @@ class ConversionOptions:
     offset: float = 0.0
     row: bool = True
     index: int = 0
+    normalization: Normalization = Normalization()
+    clip_percentiles: tuple[float, float] = DEFAULT_PERCENTILES
 
 
 def convert_values(values: Array, options: ConversionOptions) -> tuple[Array, str]:
@@ -65,10 +70,10 @@ def convert_values(values: Array, options: ConversionOptions) -> tuple[Array, st
 
     Args:
         values: One selected numeric channel or full complex samples.
-        options: dB reference/floor or affine gain/offset; unused fields ignored.
+        options: Numeric settings for the selected operation.
 
     Returns:
-        Owned floating/complex array and a description of the applied formula.
+        Owned numeric array and a description of the applied formula.
         Real logs require positive inputs; power dB rejects negative samples
         as NaN. Zero dB inputs become the chosen floor, or -Inf without a floor.
         Amplitude dB uses magnitude and does not retain sign or phase.
@@ -81,6 +86,10 @@ def convert_values(values: Array, options: ConversionOptions) -> tuple[Array, st
     complex_input = np.iscomplexobj(values)
     if complex_input and operation not in COMPLEX_CONVERSIONS:
         raise ValueError("This operation requires a real channel. Select Real, Imaginary, Magnitude or Phase first.")
+    if operation == Conversion.NORMALIZE:
+        return normalize_values(cast(RealArray, values), options.normalization), options.normalization.describe()
+    if operation == Conversion.PERCENTILE_CLIP:
+        return clip_percentiles(cast(RealArray, values), options.clip_percentiles)
     dtype = np.result_type(values.dtype, np.complex128 if complex_input else np.float64)
     source = np.asarray(values, dtype=dtype)
     valid = np.isfinite(source)
@@ -129,6 +138,14 @@ def convert_values(values: Array, options: ConversionOptions) -> tuple[Array, st
     if not np.any(np.isfinite(result)):
         raise ValueError("The conversion produced no finite samples. Check the input channel, operation and dB floor.")
     return cast(Array, result), description
+
+
+def conversion_slice(values: Array, crop: Crop, options: ConversionOptions) -> Array:
+    """Extract the requested source row or column from a cropped matrix."""
+    local = options.index - (crop.y_start if options.row else crop.x_start)
+    if values.ndim != 2 or not 0 <= local < values.shape[0 if options.row else 1]:
+        raise ValueError("The selected source slice is outside the current crop.")
+    return values[local, :] if options.row else values[:, local]
 
 
 def run_conversion(document: Document, selection: Selection, crop: Crop, limits: Limits,
@@ -185,10 +202,7 @@ def run_conversion(document: Document, selection: Selection, crop: Crop, limits:
     if options.range == TransformRange.SLICE:
         if selection.mode != ViewMode.MATRIX or values.ndim != 2:
             raise ValueError("Slice conversion requires a 2D matrix with a selected row/column.")
-        local = options.index - (frame.y_start if options.row else frame.x_start)
-        if not 0 <= local < values.shape[0 if options.row else 1]:
-            raise ValueError("The selected source slice is outside the current crop.")
-        values = values[local, :] if options.row else values[:, local]
+        values = conversion_slice(values, region, options)
         grids = (grids[1 if options.row else 0],)
         scope = f"{'Row' if options.row else 'Column'} {options.index}; {region}"
     converted, formula = convert_values(values, options)

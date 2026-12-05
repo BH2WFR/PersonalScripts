@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from .data_conversion import Conversion
 from .data_model import ViewMode
 from .bundle_export import BUNDLE_FORMATS
 from .exporting import ExportFormat, ExportTarget
@@ -168,17 +169,17 @@ class WorkspaceMenus(QtCore.QObject):
             members = self.window._groups().get(int(item.data(0, QtCore.Qt.ItemDataRole.UserRole)), [])
             entry = next((member for member in members if member.uid == self.window.active_uid), None)
             entry = entry or next((member for member in members if member.visible), None) or (members[0] if members else None)
-        targets = self._comparison_targets(item, entry)
+        targets = self.selected_targets(entry, item)
         if entry is not None and entry.uid != self.window.active_uid:
             self.window._activate(entry)
         self._popup(self.matrix_menu(entry, targets), tree.viewport().mapToGlobal(point))
 
-    def _comparison_targets(self, item: QtWidgets.QTreeWidgetItem | None,
-                            entry: MatrixEntry | None) -> tuple[MatrixEntry, ...]:
-        """Prefer explicitly selected channels over a selected parent in the same group."""
-        if item is None or entry is None:
+    def selected_targets(self, entry: MatrixEntry | None,
+                         item: QtWidgets.QTreeWidgetItem | None = None) -> tuple[MatrixEntry, ...]:
+        """Resolve highlighted rows in tree order, preferring selected children to their parent."""
+        if entry is None:
             return ()
-        if not item.isSelected():
+        if self.window.comparison_only or (item is not None and not item.isSelected()):
             return (entry,)
         groups = self.window._groups()
         result: list[MatrixEntry] = []
@@ -195,7 +196,7 @@ class WorkspaceMenus(QtCore.QObject):
                 members = groups[int(root.data(0, QtCore.Qt.ItemDataRole.UserRole))]
                 selected = next((m for m in members if m.uid == self.window.active_uid), None)
                 result.append(selected or next((m for m in members if m.visible), members[0]))
-        return tuple(result)
+        return tuple(result) or (entry,)
 
     def _view_requested(self, view: FigureView, point: QtCore.QPoint) -> None:
         self._popup(self.view_menu(view), point)
@@ -217,13 +218,26 @@ class WorkspaceMenus(QtCore.QObject):
     def _raw_requested(self, point: QtCore.QPoint) -> None:
         self._popup(self.raw_menu(), self.window.raw_view.table.viewport().mapToGlobal(point))
 
-    def _processing(self, menu: QtWidgets.QMenu) -> None:
+    def _processing(self, menu: QtWidgets.QMenu, targets: tuple[MatrixEntry, ...] = ()) -> None:
         window = self.window
         entry = window._entry()
-        processing = menu.addMenu("Process active matrix")
-        processing.menuAction().setToolTip(window._channel_label(entry) if entry else "No active matrix")
-        processing.setEnabled(entry is not None and not entry.document.is_text and window.matrix_box.isEnabled())
-        processing.addActions([window.conversion_action, window.fourier_action, window.laplace_action])
+        targets = targets or self.selected_targets(entry)
+        batch = len(targets) > 1
+        processing = menu.addMenu("Process selected matrices" if batch else "Process active matrix")
+        processing.setEnabled(window.matrix_box.isEnabled() and bool(targets) and (batch or not targets[0].document.is_text))
+        processing.menuAction().setToolTip(f"{len(targets)} selected rows" if batch else
+                                           window._channel_label(entry) if entry else "No active matrix")
+        for operation in Conversion:
+            if operation in (Conversion.DEG2RAD, Conversion.ABSOLUTE, Conversion.LOG10, Conversion.AFFINE):
+                processing.addSeparator()
+            command = QtGui.QAction(f"{operation.value}…", menu)
+            command.triggered.connect(lambda _checked=False, op=operation: window._choose_data_conversion(operation=op, targets=targets))
+            processing.addAction(command)
+        if batch:
+            processing.addSection("Active matrix")
+        else:
+            processing.addSeparator()
+        processing.addActions([window.fourier_action, window.laplace_action])
         processing.addSeparator()
         processing.addAction(window.merge_action)
 
@@ -330,10 +344,13 @@ class WorkspaceMenus(QtCore.QObject):
             menu.addSection("View")
             menu.addAction(window.keep_same_shape_view)
         if entry is not None:
+            targets = targets or self.selected_targets(entry)
             menu.addSection("Selected matrix")
-            self._add(menu, "View in independent window", partial(window.open_comparisons, targets or (entry,)))
+            self._add(menu, "View in independent window", partial(window.open_comparisons, targets))
             self._properties(menu, (entry,))
             self._add(menu, "Rename…", window._rename_selected)
+            if not window.comparison_only:
+                self._add(menu, "Duplicate", partial(window.duplicate_matrices, targets))
             self._add(menu, "Copy source path", lambda: QtWidgets.QApplication.clipboard().setText(str(entry.document.path)))
             display = menu.addMenu("Display")
             self._add(display, "Show only this channel", partial(window._show_only, entry))
@@ -352,7 +369,7 @@ class WorkspaceMenus(QtCore.QObject):
             if multiple:
                 self._add(display, "Hide all", window._hide_all, enabled=bool(window.entries))
             menu.addSection("Data")
-            self._processing(menu)
+            self._processing(menu, targets)
         menu.addAction(window.image_merge_action)
         export = menu.addMenu("Export")
         if entry is not None:

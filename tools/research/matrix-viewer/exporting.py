@@ -22,6 +22,7 @@ from scipy.io import savemat
 from .data_model import (Array, Crop, Document, ExportMode, FilterMode, Frame, RealArray,
                          Selection, ViewMode, apply_value_limits, export_array, prepare_frame)
 from .excel_io import serialize_excel
+from .normalization import Normalization, normalize_values
 
 
 class ExportTarget(StrEnum):
@@ -351,31 +352,11 @@ def normalized_grayscale(values: Array) -> np.ndarray[tuple[int, ...], np.dtype[
     if values.ndim != 2 or not values.size or values.dtype.kind not in "biuf":
         raise ValueError("PNG/BMP require a nonempty real 2D matrix. Export a real-valued channel first.")
     real = cast(RealArray, values)
-    finite = np.isfinite(real)
-    if not np.any(finite):
-        raise ValueError("Cannot normalize a matrix with no finite values.")
-    pixels = np.zeros(values.shape, dtype=np.uint8)
-    samples = real[finite]
-    low, high = samples.min(), samples.max()
-    if low == high:
-        return pixels
-    if values.dtype.kind in "iu":
-        # Subtract in modular uint64 before converting to float: close values
-        # near uint64.max must not collapse to a constant in float64.
-        offset = samples.astype(np.uint64) - np.uint64(int(low) % (1 << 64))
-        unit = offset.astype(np.float64) / (int(high) - int(low))
-    else:
-        data = samples.astype(np.longdouble)
-        lower, upper = np.longdouble(low), np.longdouble(high)
-        with np.errstate(over="ignore"):
-            span = upper - lower
-        if np.isfinite(span):
-            unit = (data - lower) / span
-        else:
-            scale = max(abs(lower), abs(upper))
-            unit = (data / scale - lower / scale) / (upper / scale - lower / scale)
-    pixels[finite] = np.rint(np.clip(unit, 0, 1) * 255).astype(np.uint8)
-    return pixels
+    if real.dtype.kind == "f":
+        real = real.astype(np.longdouble, copy=False)
+    pixels = normalize_values(real, Normalization(maximum=255))
+    np.nan_to_num(pixels, copy=False)
+    return np.rint(pixels).astype(np.uint8)
 
 
 def validate_mat_array(values: Array) -> None:

@@ -96,6 +96,98 @@ class DataConversionTests(unittest.TestCase):
         np.testing.assert_array_equal(full.document.array, source * 2 + 1)
         np.testing.assert_array_equal(doc.array, source)
 
+    def test_normalize_percentiles_with_and_without_clipping(self) -> None:
+        source = np.array([[0, 10, np.nan, np.inf], [20, 30, 100, -np.inf]])
+        original = source.copy()
+        options = conversion.ConversionOptions(operation=conversion.Conversion.NORMALIZE)
+        default, _ = conversion.convert_values(source, options)
+        np.testing.assert_allclose(default, [[0, .1, np.nan, np.nan], [.2, .3, 1, np.nan]])
+        settings = conversion.Normalization(-1, 1, (25, 75))
+        for clip, outside in ((True, (-1, 1)), (False, (-2, 8))):
+            actual, formula = conversion.convert_values(source, replace(options, normalization=replace(settings, clip=clip)))
+            np.testing.assert_allclose(actual, [[outside[0], -1, np.nan, np.nan], [0, 1, outside[1], np.nan]])
+            self.assertIn("P25 to P75", formula)
+        np.testing.assert_array_equal(source, original)
+
+    def test_normalize_slice_and_discrete_signal(self) -> None:
+        options = conversion.ConversionOptions(operation=conversion.Conversion.NORMALIZE)
+        source = np.arange(24).reshape(4, 6)
+        doc = model.Document(Path("grid.npy"), source)
+        crop = model.Crop(1, 4, 1, 2)
+        result = conversion.run_conversion(doc, model.default_selection(doc), crop, model.Limits(),
+            replace(options, range=fourier.TransformRange.SLICE, row=True, index=2), "grid")
+        np.testing.assert_allclose(result.document.array, [0, 1/3, 2/3, 1])
+        self.assertEqual(result.document.axes[0].origin, 1)
+        xy = model.Document(Path("xy.csv"), np.array([[2., 1], [1, 3], [1, 13], [-2, 7]]))
+        result = conversion.run_conversion(xy, model.default_selection(xy, model.ViewMode.XY), model.Crop(),
+                                           model.Limits(), options, "signal")
+        np.testing.assert_allclose(result.document.array, [[2, 0], [1, 1/6], [1, 1], [-2, .5]])
+
+    def test_percentile_clip_keeps_units_and_gaps(self) -> None:
+        options = conversion.ConversionOptions(operation=conversion.Conversion.PERCENTILE_CLIP, clip_percentiles=(25, 75))
+        values = np.array([[-50., np.nan, 10., 20.], [np.inf, 30., 90., -np.inf]])
+        original = values.copy()
+        result, formula = conversion.convert_values(values, options)
+        np.testing.assert_array_equal(result, [[10., np.nan, 10., 20.], [np.nan, 30., 30., np.nan]])
+        np.testing.assert_array_equal(values, original)
+        self.assertFalse(np.shares_memory(values, result))
+        self.assertIn("P25 to P75: [10, 30]", formula)
+        for data, expected in (([0, 3], [.75, 2.25]), ([0, 0, 0, 0, 5], [0]*5), ([8], [8])):
+            clipped, _ = conversion.convert_values(np.asarray(data), options)
+            np.testing.assert_array_equal(clipped, expected)
+        with self.assertRaisesRegex(ValueError, "no finite"):
+            conversion.convert_values(np.array([np.inf, np.nan]), options)
+        with self.assertRaisesRegex(ValueError, "percentiles"):
+            conversion.convert_values(values, replace(options, clip_percentiles=(80, 20)))
+
+    def test_percentile_clip_precision_and_source_slice(self) -> None:
+        options = conversion.ConversionOptions(operation=conversion.Conversion.PERCENTILE_CLIP, clip_percentiles=(25, 75))
+        top = 2**64 - 1
+        integers = np.array([top - i for i in range(5)], dtype=np.uint64)
+        result, _ = conversion.convert_values(integers, options)
+        self.assertEqual(result.dtype, integers.dtype)
+        np.testing.assert_array_equal(result, integers[[1, 1, 2, 3, 3]])
+        with self.assertRaisesRegex(ValueError, "precision"):
+            conversion.convert_values(integers[:2], options)
+        limit = np.finfo(np.float64).max
+        extreme, _ = conversion.convert_values(np.array([-limit, limit]), options)
+        np.testing.assert_allclose(extreme, [-limit / 2, limit / 2])
+        grid = np.array([[1000, 2000, 3000, 4000], [0, 10, 20, 30], [100, 200, 300, 400]])
+        doc = model.Document(Path("source.npy"), grid)
+        result = conversion.run_conversion(doc, model.default_selection(doc, model.ViewMode.MATRIX),
+            model.Crop(1, 3, 0, 2), model.Limits(), replace(options, range=fourier.TransformRange.SLICE, index=1), "grid")
+        np.testing.assert_array_equal(result.document.array, [15, 20, 25])
+        self.assertEqual(result.document.axes[0].origin, 1)
+
+    def test_normalize_validation_and_degenerate_ranges(self) -> None:
+        options = conversion.ConversionOptions(operation=conversion.Conversion.NORMALIZE,
+                                               normalization=conversion.Normalization(-1, 1, (25, 75)))
+        for output in ((1, 1), (2, 1), (np.nan, 1), (0, np.inf)):
+            with self.assertRaisesRegex(ValueError, "Output"):
+                conversion.Normalization(*output)
+        for percentiles in ((-1, 99), (10, 101), (50, 50), (80, 20), (0, np.nan)):
+            with self.assertRaisesRegex(ValueError, "percentiles"):
+                conversion.Normalization(percentiles=percentiles)
+        constant, _ = conversion.convert_values(np.array([7, np.nan, 7]), options)
+        np.testing.assert_allclose(constant, [-1, np.nan, -1])
+        with self.assertRaisesRegex(ValueError, "same value"):
+            conversion.convert_values(np.array([0, 0, 0, 0, 1]), options)
+        with self.assertRaisesRegex(ValueError, "no finite"):
+            conversion.convert_values(np.array([np.nan, np.inf]), options)
+        with self.assertRaisesRegex(ValueError, "real channel"):
+            conversion.convert_values(np.array([1j, 2j]), options)
+
+    def test_normalize_large_values_and_interpolated_percentiles(self) -> None:
+        options = conversion.ConversionOptions(operation=conversion.Conversion.NORMALIZE,
+                                               normalization=conversion.Normalization(percentiles=(25, 75)))
+        maximum = np.finfo(np.float64).max
+        extremes, _ = conversion.convert_values(np.array([-maximum, 0, maximum]), options)
+        np.testing.assert_allclose(extremes, [0, .5, 1])
+        source = np.array([0, 2**64 - 3, 2**64 - 2, 2**64 - 1], dtype=np.uint64)
+        percentiles = conversion.Normalization(percentiles=(50, 87.5))
+        actual, _ = conversion.convert_values(source, replace(options, normalization=percentiles))
+        np.testing.assert_allclose(actual, [0, 0, 4/9, 1])
+
     def test_xy_preserves_duplicates_order_and_axis_swap(self) -> None:
         source = np.array([[4., 180], [1, 90], [1, -180], [-2, 360]])
         for values in (source, source.T):

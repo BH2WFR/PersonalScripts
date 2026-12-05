@@ -1,134 +1,125 @@
-"""Modal, on-demand pointwise conversion settings for the active channel.
+"""Collect the source settings and lazily mount one conversion editor at a time.
 
-Requirements: PySide6 and the viewer data model. Usage: opened by WorkspaceWindow;
-Generate submits a worker job, while changing settings never recomputes arrays.
-The workspace first asks complex sources for a channel or full-complex input.
-Full-complex mode offers only compatible operations; changing an operation never
-silently substitutes a scalar channel. The input choice remains editable here.
+Visited editors belong to the dialog so switching operations restores their
+unfinished inputs. Generate passes only the active editor's options to the worker.
 """
-
-import math
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from .data_conversion import (COMPLEX_CONVERSIONS, DB_CONVERSIONS, DEFAULT_DB_FLOOR,
-                              Conversion, ConversionOptions, DBReference)
+from .conversion_batch import ConversionSource
+from .conversion_widgets import OPERATION_PANELS, ConversionPanel
+from .data_conversion import COMPLEX_CONVERSIONS, Conversion, ConversionOptions
 from .data_model import Component, Document, Selection, ViewMode, is_phase_view
 from .fourier import TransformRange
 from .ui_data_conversion_dialog import Ui_DataConversionDialog
 
 
 class DataConversionDialog(QtWidgets.QDialog, Ui_DataConversionDialog):
-    """Collect scope and arithmetic parameters without reading full arrays.
+    """Choose a conversion for the full input, its current crop or a selected slice.
 
-    Args:
-        document: Active source document.
-        selection: Current interpretation and component.
-        source_name: Matrix/channel identity shown above the settings.
-        row: Current slice direction, True for a row.
-        index: Selected source slice index, or None if no slice is selected.
-        parent: Owning viewer.
-        full_complex: Initial input choice; None uses full complex except when
-            the active channel is phase. Ignored for real sources.
-
-    Side effects:
-        Emits generate_requested(options, name) after validating numeric inputs.
+    Complex sources can use the active scalar channel or the full complex values.
+    The generate_requested signal carries the validated options and result name.
     """
 
     generate_requested = QtCore.Signal(object, str)
 
     def __init__(self, document: Document, selection: Selection, source_name: str,
                  row: bool = True, index: int | None = None,
-                 parent: QtWidgets.QWidget | None = None, *, full_complex: bool | None = None) -> None:
+                 parent: QtWidgets.QWidget | None = None, *, full_complex: bool | None = None,
+                 initial_operation: Conversion | None = None, sources: tuple[ConversionSource, ...] = ()) -> None:
         super().__init__(parent)
         self.setupUi(self)
+        self.setModal(True)
         self._busy = False
+        self._panels: dict[Conversion, ConversionPanel] = {}
+        self._active_panel: ConversionPanel | None = None
         self.document, self.selection = document, selection
         self.row, self.index = row, index
-        self.setModal(True)
-        component = f"\nCurrent channel: {selection.component.value}" if document.is_complex else ""
-        source = self.form_source
-        source.setText(f"Source: {source_name}\n{document.array.shape} · {document.array.dtype}{component}")
-        source.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-        for operation in Conversion:
-            self.operation.addItem(operation.value, operation)
-        for scope in (TransformRange.FULL, TransformRange.CROP, TransformRange.SLICE):
-            if scope == TransformRange.CROP and not document.supports_crop:
-                continue
-            if scope != TransformRange.SLICE or (selection.mode == ViewMode.MATRIX and index is not None):
-                self.range_selector.addItem(scope.value, scope)
-        complex_input = (selection.component != Component.PHASE) if full_complex is None else full_complex
-        self.full_complex.setChecked(document.is_complex and complex_input)
-        self.form.setRowVisible(self.full_complex, document.is_complex)
-        for mode in DBReference:
-            self.reference_mode.addItem(mode.value, mode)
-        self.use_floor.setChecked(True)
-        self.floor.setText(f"{DEFAULT_DB_FLOOR:g}")
-        self.generate = self.buttons.addButton("Generate matrix", QtWidgets.QDialogButtonBox.ButtonRole.ActionRole)
+        batch = len(sources) > 1
+        can_crop = all(s.document.supports_crop for s in sources) if sources else document.supports_crop
+        self._allow_bounds = can_crop and (any(not is_phase_view(s.document, s.selection) for s in sources)
+                                           if sources else not is_phase_view(document, selection))
+        has_slice = (all(s.selection.mode == ViewMode.MATRIX and s.index is not None for s in sources)
+                     if sources else selection.mode == ViewMode.MATRIX and index is not None)
+
+        details = f"{source_name} · {document.array.shape} · {document.array.dtype}"
+        if document.is_complex:
+            details += f" · Active channel: {selection.component.value}"
+        elif selection.mode == ViewMode.XY:
+            details += "\nConverts Y at the original X coordinates."
+        elif selection.mode == ViewMode.POINTS:
+            details += "\nConverts Z at the original X/Y coordinates."
+        elif selection.channel_axis is not None and selection.channel == -1:
+            details += "\nConverts the composite's grayscale values."
+        if batch:
+            self.setWindowTitle("Batch data conversion")
+            details = f"{len(sources)} selected rows · {sources[0].kind}. Settings apply to every row."
+            source_list = QtWidgets.QPlainTextEdit(self.settings)
+            source_list.setReadOnly(True)
+            source_list.setLineWrapMode(QtWidgets.QPlainTextEdit.LineWrapMode.NoWrap)
+            source_list.setPlainText("\n".join(s.label for s in sources))
+            source_list.setMaximumHeight(source_list.fontMetrics().lineSpacing() * 5 + 12)
+            self.form.insertRow(2, "Selected rows", source_list)
+            self.name_label.setText("Result name / prefix")
+        if document.is_complex and sources and selection.component != Component.MAGNITUDE_DB:
+            details += "\nComponent conversions create a linked complex result. Phase uses radians and magnitude must stay nonnegative."
+        self.form_source.setText(details)
+        self.range_selector.addItem(TransformRange.FULL.value, TransformRange.FULL)
+        if can_crop:
+            self.range_selector.addItem(TransformRange.CROP.value, TransformRange.CROP)
+        if has_slice:
+            self.range_selector.addItem(TransformRange.SLICE.value, TransformRange.SLICE)
+
+        complex_input = not is_phase_view(document, selection) if full_complex is None else full_complex
+        self.full_complex.setChecked(document.is_complex and complex_input and not batch
+                                     and (initial_operation is None or initial_operation in COMPLEX_CONVERSIONS))
+        one_channel_each = len({(s.group, s.selection.channel) for s in sources}) == len(sources)
+        self.form.setRowVisible(self.full_complex, document.is_complex and one_channel_each)
+        self._generate_label = "Run batch conversion" if batch else "Generate matrix"
+        self.generate = self.buttons.addButton(self._generate_label, QtWidgets.QDialogButtonBox.ButtonRole.ActionRole)
         self.buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel).setDefault(True)
         self.generate.clicked.connect(self._generate)
         self.buttons.rejected.connect(self.reject)
-        self.operation.currentIndexChanged.connect(self._update_controls)
-        self.reference_mode.currentIndexChanged.connect(self._update_controls)
-        self.full_complex.toggled.connect(self._update_controls)
-        self.use_floor.toggled.connect(self._update_controls)
-        if document.is_complex and selection.component == Component.PHASE and not self.full_complex.isChecked():
-            self.operation.setCurrentIndex(self.operation.findData(Conversion.RAD2DEG))
-        self._update_controls()
+        self.operation.currentIndexChanged.connect(self._show_operation)
+        self.full_complex.toggled.connect(lambda: self._update_operations())
+        self._update_operations(initial_operation)
 
-    def _update_controls(self) -> None:
-        full_complex = self.document.is_complex and self.full_complex.isChecked()
-        previous = self.operation.currentData()
-        operations = [operation for operation in Conversion if not full_complex or operation in COMPLEX_CONVERSIONS]
-        if [self.operation.itemData(index) for index in range(self.operation.count())] != operations:
-            with QtCore.QSignalBlocker(self.operation):
-                self.operation.clear()
-                for operation in operations:
+    def _update_operations(self, preferred: Conversion | None = None) -> None:
+        full_complex = self.full_complex.isChecked()
+        phase = is_phase_view(self.document, self.selection)
+        preferred = preferred or self.operation.currentData() or (Conversion.RAD2DEG if phase else Conversion.AMPLITUDE_DB)
+        with QtCore.QSignalBlocker(self.operation):
+            self.operation.clear()
+            for operation in Conversion:
+                if not full_complex or operation in COMPLEX_CONVERSIONS:
                     self.operation.addItem(operation.value, operation)
-                self.operation.setCurrentIndex(max(0, self.operation.findData(previous)))
+            self.operation.setCurrentIndex(max(0, self.operation.findData(preferred)))
+        self.bounds.setEnabled(self._allow_bounds and not full_complex)
+        self._show_operation()
+
+    def _show_operation(self) -> None:
         operation = Conversion(self.operation.currentData())
-        db = operation in DB_CONVERSIONS
-        self.full_complex.setEnabled(self.document.is_complex)
-        self.bounds.setEnabled(self.document.supports_crop and not full_complex and not is_phase_view(self.document, self.selection))
-        for widget in (self.reference_mode, self.reference, self.use_floor, self.floor):
-            self.form.setRowVisible(widget, db)
-        self.reference.setEnabled(self.reference_mode.currentData() == DBReference.FIXED)
-        self.floor.setEnabled(self.use_floor.isChecked())
-        for widget in (self.gain, self.offset):
-            self.form.setRowVisible(widget, operation == Conversion.AFFINE)
-        formulas = {
-            Conversion.AMPLITUDE_DB: "y = 20 × log10(abs(x) / reference). Uses amplitude magnitude; sign and complex phase are discarded.",
-            Conversion.POWER_DB: "y = 10 × log10(x / reference). Input must already represent power; negative samples become NaN. No implicit squaring.",
-            Conversion.DEG2RAD: "y = x × π / 180. Input: degrees; output: radians.",
-            Conversion.RAD2DEG: "y = x × 180 / π. Input: radians; output: degrees.",
-            Conversion.ABSOLUTE: "y = abs(x). Complex input produces a real magnitude matrix.",
-            Conversion.LOG10: "y = log10(x). Real input only; zero and negative samples become NaN.",
-            Conversion.LN: "y = ln(x). Real input only; zero and negative samples become NaN.",
-            Conversion.AFFINE: "y = x × scale + offset. For full complex input, the real offset is added to the real part only.",
-        }
-        self.formula.setText(formulas[operation])
+        panel = self._panels.get(operation)
+        if panel is None:
+            panel = OPERATION_PANELS[operation](self.settings)
+            self._panels[operation] = panel
+        if panel is self._active_panel:
+            return
+        if self._active_panel is not None:
+            self._active_panel.hide()
+            self.panel_layout.removeWidget(self._active_panel)
+        self.panel_layout.addWidget(panel)
+        panel.show()
+        self._active_panel = panel
 
     def _generate(self) -> None:
+        operation = Conversion(self.operation.currentData())
+        source = ConversionOptions(operation=operation, range=TransformRange(self.range_selector.currentData()),
+                                   full_complex=self.full_complex.isChecked(),
+                                   apply_bounds=self.bounds.isEnabled() and self.bounds.isChecked(),
+                                   row=self.row, index=self.index if self.index is not None else 0)
         try:
-            operation = Conversion(self.operation.currentData())
-            db = operation in DB_CONVERSIONS
-            reference_mode = DBReference(self.reference_mode.currentData())
-            reference = float(self.reference.text()) if db and reference_mode == DBReference.FIXED else 1.0
-            floor = float(self.floor.text()) if db and self.use_floor.isChecked() else None
-            gain = float(self.gain.text()) if operation == Conversion.AFFINE else 1.0
-            offset = float(self.offset.text()) if operation == Conversion.AFFINE else 0.0
-            if not math.isfinite(reference) or reference <= 0:
-                raise ValueError("The dB reference must be finite and greater than zero.")
-            if floor is not None and (not math.isfinite(floor) or floor >= 0):
-                raise ValueError("The dB floor must be finite and negative.")
-            if not math.isfinite(gain) or not math.isfinite(offset):
-                raise ValueError("Scale and offset must be finite numbers.")
-            options = ConversionOptions(
-                operation, TransformRange(self.range_selector.currentData()),
-                self.document.is_complex and self.full_complex.isChecked(),
-                self.bounds.isEnabled() and self.bounds.isChecked(), reference_mode, reference,
-                floor, gain, offset, self.row, self.index if self.index is not None else 0,
-            )
+            options = self._panels[operation].options(source)
         except ValueError as exc:
             QtWidgets.QMessageBox.warning(self, "Invalid conversion settings", str(exc))
             return
@@ -139,7 +130,7 @@ class DataConversionDialog(QtWidgets.QDialog, Ui_DataConversionDialog):
         self._busy = busy
         self.settings.setEnabled(not busy)
         self.buttons.setEnabled(not busy)
-        self.generate.setText("Converting…" if busy else "Generate matrix")
+        self.generate.setText("Converting…" if busy else self._generate_label)
 
     def reject(self) -> None:
         """Allow cancellation only before or after a conversion job."""

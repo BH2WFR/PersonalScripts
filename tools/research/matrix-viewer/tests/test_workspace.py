@@ -21,6 +21,44 @@ workspace = importlib.import_module("personal_matrix_viewer.workspace")
 class WorkspaceTests(unittest.TestCase):
     """Check physical coordinates independently of GUI widgets and renderers."""
 
+    def test_duplicate_names_continue_existing_series_and_reserve_batch_names(self) -> None:
+        self.assertEqual(workspace.duplicate_names(["A", "B", "A"], []), ["A_dup", "B_dup", "A_dup_2"])
+        self.assertEqual(workspace.duplicate_names(["A_dup", "A_dup_3", "A", "B"],
+                         ["A", "A_dup", "A_dup_3", "B_dup"]), ["A_dup_4", "A_dup_5", "A_dup_6", "B_dup_2"])
+
+    def test_duplicate_image_keeps_one_independent_pixel_buffer(self) -> None:
+        rgba = np.arange(80, dtype=np.uint8).reshape(4, 5, 4)
+        channels = tuple(model.ImageMember(key) for key in "RGBA")
+        source = model.ImageSource(rgba, channels, model.ImageMetadata("PNG", "RGBA", "8-bit", False))
+        base = model.Document(Path("image.png"), rgba, keys=source.keys, is_image=True, image_source=source)
+        image = model.select_image_member(base, model.ImageMember.RGB_GRAY.value)
+        # A cached channel's exact rounding must survive duplication.
+        image.array[0, 0] = np.nextafter(image.array[0, 0], np.inf)
+        red = model.select_image_member(image, "R")
+        entry = workspace.MatrixEntry(1, image, model.default_selection(image), "red", image_key=image.key)
+        members = (entry, replace(entry, uid=2, document=red, image_key="R"), replace(entry, uid=3, image_key="G"))
+        copies = workspace.duplicate_matrix(members)
+        pixels = copies[0].document.image_source.pixels
+        self.assertTrue(all(item.document.image_source.pixels is pixels for item in copies))
+        self.assertFalse(np.shares_memory(pixels, image.image_source.pixels))
+        self.assertTrue(np.shares_memory(copies[1].document.array, pixels))
+        for original, copy in zip(members, copies, strict=True):
+            np.testing.assert_array_equal(copy.document.array, original.document.array)
+            self.assertEqual(copy.image_key, original.image_key)
+
+    def test_duplicate_model_owns_vertices_faces_and_edges(self) -> None:
+        vertices = np.arange(12).reshape(4, 3)
+        topology = model.MeshTopology((np.array([[0, 1, 2]]),), np.array([[2, 3]]))
+        doc = model.Document(Path("model.ply"), vertices, is_xyz_source=True, topology=topology)
+        entry = workspace.MatrixEntry(1, doc, model.default_selection(doc), "blue")
+        duplicate, = workspace.duplicate_matrix((entry,))
+        self.assertEqual(duplicate.opening_mode, model.OpeningMode.MODEL)
+        for original, copy in ((vertices, duplicate.document.array),
+                               (topology.edges, duplicate.document.topology.edges),
+                               (topology.face_groups[0], duplicate.document.topology.face_groups[0])):
+            np.testing.assert_array_equal(copy, original)
+            self.assertFalse(np.shares_memory(copy, original))
+
     def test_alignment_uses_actual_ranges(self) -> None:
         """Translations retain spacing; stretching maps both range endpoints."""
         align = workspace.align_axis

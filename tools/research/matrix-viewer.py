@@ -103,11 +103,19 @@ frequencies and time zero at the first selected sample. Full frequency columns
 are required for inversion. Exported arrays omit the in-session metadata.
 Transform > Data conversion creates a new full-resolution matrix from the active
 channel, its current crop or selected slice, with optional source value bounds.
-Complex sources first choose current-channel or full-complex input. The settings
+Context menus open the chosen operation directly. For complex sources, operations
+that support both inputs offer current-channel or full-complex input. The settings
 offer only operations compatible with that choice; there is no automatic fallback
 from complex values to a scalar channel when changing the operation.
+Highlighted rows with the same opening mode and real/complex/image category can
+share conversion settings. Batch results are staged before insertion. Component
+conversions rebuild one complex result per source from Cartesian or polar parts,
+preserving the unselected part. Magnitude (dB) is derived from the new result.
 Operations include amplitude dB (20 log10(abs(x)/reference)), power dB
-(10 log10(x/reference)), deg2rad, rad2deg, magnitude, log10, ln and affine scaling.
+(10 log10(x/reference)), angle conversion, magnitude, logarithms, affine scaling
+and linear normalization. Normalization uses the finite extrema or a chosen
+percentile pair, with configurable output endpoints and optional clipping.
+Clip by percentile clamps each input to its own percentile bounds in source units.
 dB defaults to a 0 dB peak and -120 dB floor; fixed positive references and an
 optional floor are configurable. All-zero peak inputs use reference 1. Undefined
 real logs, negative power and nonfinite inputs become gaps. Full complex input
