@@ -65,7 +65,8 @@ Saving removes encryption and PDF/A identification using `utils.Pdf.save_new`.
 Crops hide content outside the chosen view; this is not secure redaction.
 
 One persistent QProcess owns all MuPDF calls on its main thread. Only one request
-can run; navigation/settings lock while rendering/exporting, with a busy cursor.
+can run. Navigation and general settings remain available during preview.
+Page-specific crop controls use the dimensions of the displayed page. Export locks editing.
 Original preview misses render without a debounce delay. Cache hits are immediate,
 within the common 512 MiB / 100-page budget. A shared RGB buffer avoids temporary
 image files. No PDF object crosses into the GUI. Geometry and output paper sizes

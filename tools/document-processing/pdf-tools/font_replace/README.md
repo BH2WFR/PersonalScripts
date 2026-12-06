@@ -66,7 +66,7 @@ the implementation lives in this package, loaded as `personal_pdf_tools.font_rep
    Marking and color persist across page turns; each new page renders or uses a
    cache entry matching the current draft. Invalid filters show a status message.
    Nothing is committed or exported by marking.
-6. **Export PDF** applies all active rules to a fresh copy of the full document.
+6. **Replace fonts** applies all active rules to a fresh copy of the full document.
    The default is `<source>_fonts.pdf`, numbered when occupied. Existing output
    replacement requires confirmation and uses staged publication; sources cannot
    be overwritten. No matches writes no output. Close discards session state
@@ -109,7 +109,7 @@ Rule revisions, current draft filters, marking color and view flags validate res
 remain separate from the latest marked or processed result, within the same
 cache budget. Cache hits are immediate; original
 misses skip debounce, and processed misses use one 300 ms timer. Navigation and
-settings lock during work, while viewer zoom/pan remain available. Previews render
+settings stay available during previews. Scans and exports lock editing. Previews render
 at 200 DPI subject to the shared pixel cap; export is independent of preview DPI.
 
 The bottom row keeps icon-and-text **Pause / Resume** and **Stop** buttons beside

@@ -18,6 +18,7 @@ class ApiSettingsForm(QtWidgets.QScrollArea):
         self.ui = Ui_ApiForm()
         page = QtWidgets.QWidget()
         self.ui.setupUi(page)
+        self.ui.refresh_balance_after_toc.hide()
         self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         self.setWidgetResizable(True)
         self.setWidget(page)
@@ -28,7 +29,6 @@ class LlmWindow(QtWidgets.QMainWindow):
 
     runner: JobRunner
     status: QtWidgets.QLabel
-    balance_summary: QtWidgets.QLabel
     _running: bool
     _closing: bool
     _close_when_idle: bool
@@ -73,7 +73,7 @@ class LlmWindow(QtWidgets.QMainWindow):
         button.clicked.connect(callback)
         return button
 
-    def _api_form(self, prompt: str) -> QtWidgets.QScrollArea:
+    def _api_form(self, prompt: str) -> ApiSettingsForm:
         form = ApiSettingsForm()
         self._bind_api_form(form, prompt)
         return form
@@ -347,19 +347,18 @@ class LlmWindow(QtWidgets.QMainWindow):
         except (ValueError, RuntimeError) as exc:
             self._models_completed([], str(exc))
 
-    def _set_balance(self, summary: str, detail: str, *, error: bool = False,
+    def _set_balance(self, detail: str, *, error: bool = False,
                      available: bool = False) -> None:
-        self.balance_summary.setText(f"API balance: {summary}")
-        self.balance_summary.setToolTip(detail)
         self.balance_status.setText(detail)
-        for label in (self.balance_summary, self.balance_status):
-            set_text_style(label, "red" if error else "blue" if available else None, bold=available and not error)
+        self.balance_status.setToolTip(detail)
+        set_text_style(self.balance_status, "red" if error else "blue" if available else None,
+                       bold=available and not error)
 
     def _invalidate_balance(self, *_args: object) -> None:
         # Invalidate before abort: Qt may deliver cancellation synchronously.
         self._balance_identity = None
         self.balance_client.cancel("Balance credentials changed.")
-        self._set_balance("not queried", "Credentials changed. Finish editing or refresh to query the current account.")
+        self._set_balance("Credentials changed. Finish editing or refresh to query the current account.")
 
     def _refresh_balance(self) -> None:
         if self._closing or self._close_when_idle or self._api_busy or self.balance_client.reply is not None:
@@ -369,15 +368,15 @@ class LlmWindow(QtWidgets.QMainWindow):
         try:
             Llm.balance_url(settings.base_url)
             if not key.strip():
-                self._set_balance("not queried", "Enter an API key to display the account balance.")
+                self._set_balance("Enter an API key to display the account balance.")
                 return
             self._balance_identity = (settings.base_url, key)
-            self._set_balance("checking…", "Querying API account balance; no PDF or model request is sent.")
+            self._set_balance("Querying API account balance…")
             self.balance_client.fetch_balance(settings, key)
             self._enabled()
         except NotImplementedError as exc:
             self._balance_identity = None
-            self._set_balance("unsupported", str(exc))
+            self._set_balance(str(exc))
         except (ValueError, RuntimeError) as exc:
             self._balance_identity = (settings.base_url, key)
             self._balance_completed([], str(exc))
@@ -389,10 +388,10 @@ class LlmWindow(QtWidgets.QMainWindow):
             if error:
                 hint = (" OpenRouter requires a management key in Balance key."
                         if QtCore.QUrl(identity[0]).host() == "openrouter.ai" else "")
-                self._set_balance("unavailable", f"Balance query failed: {error}{hint}", error=True)
+                self._set_balance(f"Balance query failed: {error}{hint}", error=True)
             else:
                 value = "; ".join(f"{currency} {amount}" for currency, amount in balances)
-                self._set_balance(value, f"API account balance: {value}", available=True)
+                self._set_balance(f"API account balance: {value}", available=True)
         self._enabled()
         if self._close_when_idle:
             QtCore.QTimer.singleShot(0, self.close)

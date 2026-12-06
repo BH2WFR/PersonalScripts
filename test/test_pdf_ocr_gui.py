@@ -144,6 +144,10 @@ class OcrGuiTests(unittest.TestCase):
         window.panel.color = QtGui.QColor("blue")
         window._appearance_changed()
         self.assertEqual(window.results[3], RESULT)
+        window.panel.angle.setCurrentIndex(window.panel.angle.findData("full"))
+        self.assertEqual(window.settings.angle, "full")
+        self.assertFalse(window.results)
+        window.results[3] = RESULT
         window.panel.controls["dpi"].setValue(200)
         window._settings_changed()
         self.assertFalse(window.results)
@@ -239,7 +243,7 @@ class OcrGuiTests(unittest.TestCase):
         self.settled()
         self.assertGreater(len(window.results[1].tokens), word_count)
         output = self.folder / "ocr.pdf"
-        with patch("PySide6.QtWidgets.QMessageBox.information"):
+        with patch("personal_pdf_tools.ocr.app.show_pdf_output"):
             window._set_ignored([1, 2], True)
             window._start({"operation": "export", "output": str(output)})
             self.settled()

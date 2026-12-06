@@ -49,6 +49,7 @@ class BatchWindow(QtWidgets.QWidget):
         self.destinations: dict[Path, Path] = {}
         self.conflict_action: ConflictAction | None = None
         self.overwrite = False
+        self._processed_output = False
         self.current: Path | None = None
         self.operation = ""
         self.passwords: dict[Path, str] = {}
@@ -267,6 +268,7 @@ class BatchWindow(QtWidgets.QWidget):
         if operation == "export" and not self.destinations:
             return
         self.conflict_action = None
+        self._processed_output = False
         self.operation = operation
         self.queue = deque(pending)
         self._next()
@@ -323,6 +325,8 @@ class BatchWindow(QtWidgets.QWidget):
         self._insert_pending_items()
         self._refresh()
         self.ui.activity.clear()
+        if self._processed_output:
+            QtWidgets.QApplication.alert(self)
 
     def _submit(self) -> None:
         path = self.current
@@ -351,6 +355,8 @@ class BatchWindow(QtWidgets.QWidget):
             return
         row = self.rows[path]
         kind = reply["kind"]
+        if kind in ("exported", "unchanged"):
+            self._processed_output = True
         self._update_details(row, reply)
         size = reply.get("size")
         if isinstance(size, int):
@@ -391,6 +397,7 @@ class BatchWindow(QtWidgets.QWidget):
         elif kind == "unchanged":
             status = str(reply["reason"])
         elif kind == "cancelled":
+            self._processed_output = False
             self.queue.clear()
             status = "Stopped"
         else:

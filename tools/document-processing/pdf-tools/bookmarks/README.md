@@ -72,6 +72,10 @@ actions, available during recognition pauses and from empty tree space.
    and the latest book-wide/current-page requirements.
    **Clear conversation before this run / retry** clears previous exchanges once,
    before the queue begins; leave it unchecked to retain the book's conversation.
+   **Reset page labels after recognition**, off by default for each PDF, applies
+   the current mapping when a recognition run or retry finishes successfully.
+   It labels marked TOC pages C1, C2 and so on, numbers body pages from the
+   printed page mapping, and keeps other front-matter labels.
    Recognition and PDF export share the icon-and-text **Pause / Resume** and
    **Stop** buttons beside progress in the preview area's bottom toolbar. They
    stay visible and disabled when idle; there are no separate controls on the left.
@@ -95,7 +99,7 @@ actions, available during recognition pauses and from empty tree space.
    the tree's target means a physical PDF page. Model issues and unreadable `null`
    pages must be resolved before that page's draft is applied. A negative printed page counts backward before 1,
    with no page zero. Levels begin at 1 and cannot skip a level in the final tree.
-6. **Export PDF** writes a new file beside the source by default. Page text,
+6. **Save As** writes a new file beside the source by default. Page text,
    graphics, links, annotations and attachments are retained. Existing outline
    actions, destinations, styles and collapse states survive if the entry is kept
    and its target is unchanged. Shared PDF policy removes encryption and PDF/A
@@ -286,11 +290,12 @@ The key may be empty unless the server requires authentication. An editable LAN
 URL can point to a server on another computer. The tool does not install/download
 models or host inference itself; selecting a text-only model cannot recognize images.
 
-**API balance** stays visible beside the export button; API settings also show
-the last update time and a **Refresh API balance** button. It queries the provider's
-available account balance, including usable grants/vouchers where reported, with
-its currency; it never substitutes an API key spending cap. Editing a key/URL and
-leaving the field, completing API Test, or finishing a TOC queue refreshes it.
+The **API** tab shows the account balance and a **Refresh API balance** button.
+The query reports the provider's available balance and currency, including usable
+grants or vouchers where reported. Leaving an edited
+key/URL field or completing API Test also refreshes the balance. Enable
+**Refresh API balance after TOC recognition** to refresh it when the queue
+finishes. This option is off by default and is saved across sessions.
 There is no periodic polling. **Balance key** is optional and defaults to the API
 key; a supplied key is used only for the balance GET, never for model calls.
 Changing hosts clears both keys. Changing either key or the URL cancels an old
@@ -409,7 +414,7 @@ bookmarks survive with promoted levels. At least one PDF page must remain.
 
 Deletion cannot be undone and clears bookmark undo history, preview cache and
 recognition conversation. It affects the current session; the source PDF stays
-unchanged, and **Export PDF** writes the remaining pages. Page navigation, new
+unchanged, and **Save As** writes the remaining pages. Page navigation, new
 bookmarks, TOC tasks and physical page fields use the new numbering immediately.
 Printed-page recognition and generated body labels retain gaps for deleted pages.
 Recognition targeting a removed printed page requires correction before acceptance.
@@ -423,9 +428,9 @@ out-of-range targets, which must be corrected before export.
 range such as `1,2,5-10,-1`, or select rows using Ctrl/Shift in **Pages**. The
 **All / Odd / Even** radio buttons synchronize with `|odd` / `|even` suffixes;
 All retains the entire entered range. Numbered
-labels allow a prefix and signed starting number. Clear selected/all labels, or
-generate C1/C2 labels for TOC pages and consecutive body numbers from the mapping;
-unrelated front matter keeps its current labels.
+labels allow a prefix and signed starting number. Use the tab to apply numbered
+labels or clear selected or all labels. For a custom label on one page, use
+**Edit label** in the **Pages** context menu.
 
 There are no project files, project-open/save buttons or autosaves. Open/drop PDFs
 only. Drafts, crops and API settings are session state and are not written into the
@@ -451,8 +456,9 @@ pixel cap. Packed RGB pixels cross a reusable shared-memory slot without PNG
 encoding or base64. Cached navigation needs no worker request. The cache retains
 one latest rotation per physical page within 512 MiB and 100 pages; rotation
 changes require a matching render, and opening another PDF clears the cache.
-Crop changes reuse the same pixels. There is only one pending render/request;
-render tasks cannot accumulate. No background full-book rendering is performed.
+Crop changes reuse the same pixels. Page turns keep settings and bookmark editing
+available. If several pages are selected during a render, only the latest
+selection is displayed. Recognition and export still lock structural editing. No background full-book rendering is performed.
 
 ## Module ownership and checks
 

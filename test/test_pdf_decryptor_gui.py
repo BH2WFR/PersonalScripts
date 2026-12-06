@@ -60,6 +60,7 @@ class DecryptorGuiTests(unittest.TestCase):
 
     def test_inspect_retry_skip_and_export_mixed_batch(self) -> None:
         w = self.window
+        alert = self.enterContext(patch.object(QtWidgets.QApplication, "alert"))
         plain = self.make_source("plain.pdf")
         locked = self.make_source("取消.pdf", "first")
         secure = self.make_source("加密.pdf", "second", pdfa=True)
@@ -107,6 +108,7 @@ class DecryptorGuiTests(unittest.TestCase):
                   ("", False), ("wrong", True), ("second", True)]) as prompt):
             w.ui.export_all.click()
             self.wait_idle()
+        alert.assert_called_once_with(w)
         self.assertEqual(prompt.call_count, 3)
         self.assertIn("Incorrect password", prompt.call_args.args[2])
         self.assertTrue(all(c.args[3] == QtWidgets.QLineEdit.EchoMode.Password for c in prompt.call_args_list))

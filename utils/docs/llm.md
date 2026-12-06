@@ -61,6 +61,9 @@ Catalog, balance and ordinary untraced calls do not emit these events.
 
 `truststore.SSLContext(PROTOCOL_TLS_CLIENT)` uses native system trust and hostname
 verification unless a source explicitly opts out. Proxy routing is unchanged.
+The Qt client selects Windows Schannel when available before creating its first
+network manager. This avoids a native crash in Qt's OpenSSL plugin under portable
+Python when fetching a balance or model catalog over HTTPS.
 Qt GETs ignore SSL errors only for opted-out requests and clear cached connections
 when that policy changes. Catalog and balance GETs retain native provider adapters;
 custom endpoint paths and discovery errors must survive transport handling.

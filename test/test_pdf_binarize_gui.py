@@ -274,7 +274,7 @@ class GuiTests(unittest.TestCase):
 
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory(prefix="pdf-gui-ui-", dir=ROOT / "tmp")
-        notice = patch.object(QtWidgets.QMessageBox, "information")
+        notice = patch("personal_pdf_tools.binarize.app.show_pdf_output", return_value=False)
         self.notice = notice.start()
         self.addCleanup(notice.stop)
         self.addCleanup(folder.cleanup)

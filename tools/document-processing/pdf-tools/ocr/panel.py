@@ -61,8 +61,11 @@ class OcrSettingsTabs(QtWidgets.QTabWidget, Ui_SettingsPanel):
             self._configure_number(control, settings, name, low, high, step, tip)
         if images:
             self.recognition_form.setRowVisible(self.controls['dpi'], False)
-        self.angle.setChecked(settings.angle)
-        self.angle.setToolTip("Classify text-line orientation; page rotation and geometry are not changed.")
+        for label, mode in (("Off", "off"), ("−100° to +100°", "limited"), ("All directions", "full")):
+            self.angle.addItem(label, mode)
+        self.angle.setCurrentIndex(self.angle.findData(settings.angle))
+        self.angle.setToolTip("Detected lines are straightened in every mode. Limit the reading direction "
+                              "to protect upright text, or allow all directions for upside-down lines.")
         self.tiling_group.setCheckable(True)
         self.tiling_group.setChecked(settings.tiled)
         self._configure_number(self.tile_size, settings, "tile_size", 512, 4096, 128,
@@ -98,7 +101,7 @@ class OcrSettingsTabs(QtWidgets.QTabWidget, Ui_SettingsPanel):
 
         self.refresh_languages()
         self.language_list.itemChanged.connect(self._language_changed)
-        self.angle.toggled.connect(self.recognitionChanged)
+        self.angle.currentIndexChanged.connect(self.recognitionChanged)
         self.tiling_group.toggled.connect(self.recognitionChanged)
         self.english.currentIndexChanged.connect(self.recognitionChanged)
         self.grayscale.toggled.connect(self.recognitionChanged)
@@ -163,7 +166,7 @@ class OcrSettingsTabs(QtWidgets.QTabWidget, Ui_SettingsPanel):
 
     def settings(self) -> Settings:
         """Read the committed form values."""
-        return Settings(languages=self.selected_languages(), angle=self.angle.isChecked(),
+        return Settings(languages=self.selected_languages(), angle=self.angle.currentData(),
             dpi=int(self.controls["dpi"].value()), side=int(self.controls["side"].value()),
             threads=int(self.controls["threads"].value()), threshold=float(self.controls["threshold"].value()),
             box_threshold=float(self.controls["box_threshold"].value()), unclip=float(self.controls["unclip"].value()),

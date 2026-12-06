@@ -14,20 +14,19 @@ class Recognizer:
     """Own at most the active preset's models; return anchors without retaining pixels."""
 
     def __init__(self, settings: Settings, checkpoint: Callable[[], None] = lambda: None) -> None:
-        from rapidocr import RapidOCR, ModelType, OCRVersion
+        from rapidocr import ModelType, OCRVersion
+        from .orientation import OrientedRapidOCR
 
         self.settings = settings
         registry = catalog()
         control = TaskControl()
         control.checkpoint = checkpoint
-        # RapidOCR constructs the classifier even when angle inference is off.
-        # Always provide its local path so initialization never downloads it.
         keys = ["detector", "classifier", *settings.recognition_models()]
         paths = {key: verify(registry[key], control) for key in keys}
         params: dict[str, Any] = {
             "Global.model_root_dir": str(cache_directory()),
             "Global.log_level": "warning", "Global.text_score": settings.score,
-            "Global.max_side_len": 6000, "Global.use_cls": settings.angle,
+            "Global.max_side_len": 6000, "Global.use_cls": False,  # Classify eligible crops once, with their boxes.
             "Global.return_word_box": True,
             "Global.return_single_char_box": settings.english_characters,
             "Det.ocr_version": OCRVersion.PPOCRV6, "Det.model_type": ModelType.SMALL,
@@ -47,7 +46,7 @@ class Recognizer:
             if language in EXTENSIONS:
                 current.update({"Rec.lang_type": EXTENSIONS[language][1], "Rec.model_type": ModelType.MOBILE,
                                 "Rec.ocr_version": OCRVersion.PPOCRV5})
-            self.engines.append(RapidOCR(params=current))
+            self.engines.append(OrientedRapidOCR(current, settings.angle))
 
     def recognize(self, rgb: np.ndarray, checkpoint: Callable[[], None]) -> Result:
         """Run a whole page or overlapping tiles using the same model instances."""

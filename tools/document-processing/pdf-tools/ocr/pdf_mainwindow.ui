@@ -134,7 +134,7 @@
            <item>
             <widget class="QPushButton" name="export_button">
              <property name="text">
-              <string>Run all / Export PDF</string>
+              <string>Run OCR on PDF</string>
              </property>
             </widget>
            </item>

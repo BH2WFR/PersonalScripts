@@ -206,16 +206,9 @@
             <layout class="QHBoxLayout" name="task_slot" />
            </item>
            <item>
-            <widget class="QPushButton" name="preview_export_button">
-             <property name="text">
-              <string>Save shown page</string>
-             </property>
-            </widget>
-           </item>
-           <item>
             <widget class="QPushButton" name="export_button">
              <property name="text">
-              <string>Export PDF</string>
+              <string>Binarize PDF</string>
              </property>
             </widget>
            </item>

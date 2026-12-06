@@ -3,7 +3,9 @@
 from collections.abc import Callable
 from enum import StrEnum
 import math
+from pathlib import Path
 from PySide6 import QtCore, QtGui, QtWidgets
+from .page_menu import DisplayedPage, show_page_menu
 
 MIN_SCALE = .025
 MAX_SCALE = 16.0
@@ -70,6 +72,7 @@ class PageViewer(QtWidgets.QGraphicsView):
         self.auto_fit = True
         self.navigation_enabled = True
         self._token: object = None
+        self._pdf_page: DisplayedPage | None = None
         self.mode = ViewMode.PAGE
         self.setBackgroundBrush(QtGui.QColor("#45484d"))
         self.setDragMode(QtWidgets.QGraphicsView.DragMode.ScrollHandDrag)
@@ -86,6 +89,7 @@ class PageViewer(QtWidgets.QGraphicsView):
 
     def set_pixmap(self, pixmap: QtGui.QPixmap, token: object) -> None:
         """Show detached image pixels; a changed token identifies a page turn."""
+        self._pdf_page = None
         same_page = token == self._token
         had_page = self._token is not None
         self.set_regions([])
@@ -111,6 +115,23 @@ class PageViewer(QtWidgets.QGraphicsView):
             self.centerOn(self._bounds.center())
         self._report()
 
+    def set_pdf_page(self, pixmap: QtGui.QPixmap, source: Path, number: int, entry: Path, password: str,
+                     *, source_number: int | None = None, token: object = None) -> None:
+        """Bind source extraction to this frame, including any session-to-source page mapping."""
+        self.set_pixmap(pixmap, (str(source), number) if token is None else token)
+        self._pdf_page = DisplayedPage(source, number, number if source_number is None else source_number,
+                                       entry, password)
+
+    def contextMenuEvent(self, event: QtGui.QContextMenuEvent) -> None:
+        if self._pdf_page is None or self._original.isNull():
+            super().contextMenuEvent(event)
+            return
+        event.accept()
+        page = self._pdf_page
+        action = show_page_menu(self, event.globalPos(), page, self._original)
+        if action is not None and self._pdf_page is page and action.isEnabled():
+            action.trigger()
+
     def clear(self) -> None:
         """Remove the displayed page when a new document is adopted."""
         self._item.setPixmap(QtGui.QPixmap())
@@ -119,6 +140,7 @@ class PageViewer(QtWidgets.QGraphicsView):
         self._mipmaps.clear()
         self._scene.setSceneRect(QtCore.QRectF())
         self._token = None
+        self._pdf_page = None
         self.set_regions([])
         self.set_image_highlight(None)
 

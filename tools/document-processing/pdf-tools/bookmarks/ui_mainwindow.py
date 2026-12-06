@@ -200,20 +200,25 @@ class Ui_BookmarksWindow(object):
 
         self.recognition_form.setWidget(8, QFormLayout.SpanningRole, self.requirements)
 
+        self.reset_page_labels = QCheckBox(self.recognition)
+        self.reset_page_labels.setObjectName(u"reset_page_labels")
+
+        self.recognition_form.setWidget(9, QFormLayout.SpanningRole, self.reset_page_labels)
+
         self.clear_context = QCheckBox(self.recognition)
         self.clear_context.setObjectName(u"clear_context")
 
-        self.recognition_form.setWidget(9, QFormLayout.SpanningRole, self.clear_context)
+        self.recognition_form.setWidget(10, QFormLayout.SpanningRole, self.clear_context)
 
         self.only_pending = QCheckBox(self.recognition)
         self.only_pending.setObjectName(u"only_pending")
 
-        self.recognition_form.setWidget(10, QFormLayout.SpanningRole, self.only_pending)
+        self.recognition_form.setWidget(11, QFormLayout.SpanningRole, self.only_pending)
 
         self.append_existing = QCheckBox(self.recognition)
         self.append_existing.setObjectName(u"append_existing")
 
-        self.recognition_form.setWidget(11, QFormLayout.SpanningRole, self.append_existing)
+        self.recognition_form.setWidget(12, QFormLayout.SpanningRole, self.append_existing)
 
         self.outline_actions = QHBoxLayout()
         self.outline_actions.setObjectName(u"outline_actions")
@@ -233,7 +238,7 @@ class Ui_BookmarksWindow(object):
         self.outline_actions.addWidget(self.undo_bookmarks)
 
 
-        self.recognition_form.setLayout(12, QFormLayout.SpanningRole, self.outline_actions)
+        self.recognition_form.setLayout(13, QFormLayout.SpanningRole, self.outline_actions)
 
         self.recognition_scroll.setWidget(self.recognition)
         self.tabs.addTab(self.recognition_scroll, "")
@@ -287,11 +292,6 @@ class Ui_BookmarksWindow(object):
         self.label_clear_all.setObjectName(u"label_clear_all")
 
         self.label_buttons.addWidget(self.label_clear_all, 1, 0, 1, 1)
-
-        self.generate_labels = QPushButton(self.labels_tab)
-        self.generate_labels.setObjectName(u"generate_labels")
-
-        self.label_buttons.addWidget(self.generate_labels, 1, 1, 1, 1)
 
         self.label_buttons.setColumnStretch(0, 1)
         self.label_buttons.setColumnStretch(1, 1)
@@ -473,11 +473,6 @@ class Ui_BookmarksWindow(object):
 
         self.footer.addLayout(self.task_slot)
 
-        self.balance_summary = QLabel(self.preview_body)
-        self.balance_summary.setObjectName(u"balance_summary")
-
-        self.footer.addWidget(self.balance_summary)
-
         self.export_button = QPushButton(self.preview_body)
         self.export_button.setObjectName(u"export_button")
 
@@ -527,6 +522,7 @@ class Ui_BookmarksWindow(object):
         self.draw_crop.setText(QCoreApplication.translate("BookmarksWindow", u"Draw recognition box", None))
         self.whole_page.setText(QCoreApplication.translate("BookmarksWindow", u"Whole page", None))
         self.unmark.setText(QCoreApplication.translate("BookmarksWindow", u"Unmark", None))
+        self.reset_page_labels.setText(QCoreApplication.translate("BookmarksWindow", u"Reset page labels after recognition", None))
         self.clear_context.setText(QCoreApplication.translate("BookmarksWindow", u"Clear conversation before this run / retry", None))
         self.only_pending.setText(QCoreApplication.translate("BookmarksWindow", u"Run only pending / failed pages", None))
         self.append_existing.setText(QCoreApplication.translate("BookmarksWindow", u"Keep existing PDF bookmarks", None))
@@ -540,7 +536,6 @@ class Ui_BookmarksWindow(object):
         self.label_numbered.setText(QCoreApplication.translate("BookmarksWindow", u"Apply numbered labels", None))
         self.label_clear.setText(QCoreApplication.translate("BookmarksWindow", u"Clear selected labels", None))
         self.label_clear_all.setText(QCoreApplication.translate("BookmarksWindow", u"Clear all labels", None))
-        self.generate_labels.setText(QCoreApplication.translate("BookmarksWindow", u"Generate TOC + body labels", None))
         self.label_note.setText(QCoreApplication.translate("BookmarksWindow", u"Navigation labels only; printed page content stays unchanged.", None))
         self.tabs.setTabText(self.tabs.indexOf(self.labels_tab), QCoreApplication.translate("BookmarksWindow", u"Page labels", None))
         self.run_button.setText(QCoreApplication.translate("BookmarksWindow", u"Run TOC", None))
@@ -564,8 +559,7 @@ class Ui_BookmarksWindow(object):
         self.delete_pages_button.setText(QCoreApplication.translate("BookmarksWindow", u"Delete selected pages...", None))
         self.navigation.setTabText(self.navigation.indexOf(self.pages_panel), QCoreApplication.translate("BookmarksWindow", u"Pages", None))
         self.status.setText(QCoreApplication.translate("BookmarksWindow", u"Open or drop a PDF.", None))
-        self.balance_summary.setText(QCoreApplication.translate("BookmarksWindow", u"API balance: not queried", None))
-        self.export_button.setText(QCoreApplication.translate("BookmarksWindow", u"Export PDF", None))
+        self.export_button.setText(QCoreApplication.translate("BookmarksWindow", u"Save As", None))
         self.toolbar.setWindowTitle("")
     # retranslateUi
 

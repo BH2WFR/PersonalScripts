@@ -195,6 +195,13 @@
     </widget>
    </item>
    <item row="16" column="0" colspan="2">
+    <widget class="QCheckBox" name="refresh_balance_after_toc">
+     <property name="text">
+      <string>Refresh API balance after TOC recognition</string>
+     </property>
+    </widget>
+   </item>
+   <item row="17" column="0" colspan="2">
     <widget class="QLabel" name="balance_status">
      <property name="text">
       <string>Enter an API key to display the account balance.</string>
@@ -204,7 +211,7 @@
      </property>
     </widget>
    </item>
-   <item row="17" column="0" colspan="2">
+   <item row="18" column="0" colspan="2">
     <widget class="QLabel" name="usage">
      <property name="text">
       <string>Context: no request yet</string>
@@ -214,14 +221,14 @@
      </property>
     </widget>
    </item>
-   <item row="18" column="0" colspan="2">
+   <item row="19" column="0" colspan="2">
     <widget class="QPushButton" name="test_button">
      <property name="text">
       <string>Test API (small image)</string>
      </property>
     </widget>
    </item>
-   <item row="19" column="0" colspan="2">
+   <item row="20" column="0" colspan="2">
     <widget class="QLabel" name="test_status">
      <property name="text">
       <string>API not tested</string>
@@ -231,7 +238,7 @@
      </property>
     </widget>
    </item>
-   <item row="20" column="0" colspan="2">
+   <item row="21" column="0" colspan="2">
     <widget class="QPushButton" name="copy_prompt">
      <property name="text">
       <string>Copy system prompt</string>

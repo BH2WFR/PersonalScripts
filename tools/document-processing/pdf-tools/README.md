@@ -23,7 +23,16 @@ After saving a form, run `conda run -n base python _pyside6_uic.py` from the rep
 
 PDF tools share `config-pdf-tools.yaml` in the directory returned by
 `ConfigStore.directory()` (all platforms: `~/.config/PersonalScripts`).
-Open/save PDF directories are shared across tools; project, region and font
+The binarizer, bookmark editor, font replacer, OCR tool and page splitter suggest
+an output beside the current source PDF, even after saving another file elsewhere.
+In their preview context menu, **Save this page as PDF (source)** extracts the corresponding
+source page with its text and vector graphics. **Save this page as PDF (image)** uses
+the displayed pixels at the source page's paper size. **Save this page as PNG**
+and **Copy this page as image** use the same full preview resolution. Zoom, pan
+and editing guides do not affect these image actions.
+These tools request a taskbar alert when processing finishes in the background.
+The compressor and decryptor alert once after the batch finishes.
+PDF open dialogs share their history across tools. Project, region and font
 dialogs keep separate histories. Missing directories fall back to the current
 document's directory or the native dialog default. Dragged PDFs update history
 after a successful open. Reads/writes lock only during file actions; contention
@@ -261,8 +270,9 @@ offers Choose PDF again, Exit (cancel this opening) or Open another project; the
 existing workspace is retained until validation succeeds. Equal page counts do
 not assert equal document contents. Relocating a PDF marks the project unsaved.
 
-Export PDF defaults to a new `<source>_binary.pdf` beside the input. Save shown page
-exports the current original/result view, optionally opening it externally. Output
+**Binarize PDF** defaults to a new `<source>_binary.pdf` beside the input. The preview
+menu's **Save shown page with binarizer settings** runs the single-page export
+with the current profile and output options, optionally opening it externally. Output
 PDFs use numbered defaults and require explicit confirmation to replace. Saving an existing project JSON is allowed after the
 user selects Save; Save as uses the standard overwrite-confirming dialog.
 PDF/A identification and encryption are removed by the shared ordinary-PDF policy;
@@ -283,9 +293,9 @@ Request revisions prevent an obsolete result replacing a more recent selection.
 Dialogs suspend pending timers.
 
 One persistent QProcess accepts at most one outstanding request. It owns all MuPDF
-calls on its main thread. During work, navigation and processing controls are
-disabled and the cursor is busy; zoom/pan remain available. There is no render-job
-queue. The GUI caches decoded pixels, region boxes and image metadata for at most 100 physical
+calls on its main thread. During previews, navigation and settings stay available.
+When the selection changes, only the latest requested view is needed. Opening a
+document and exporting still lock editing. There is no render-job queue. The GUI caches decoded pixels, region boxes and image metadata for at most 100 physical
 pages and 512 MiB, evicting the least recently viewed pages when either limit is
 reached. Each page has separate original/processed slots; a new result overwrites
 that view's previous settings version. Processed pixels and region overlays must
@@ -323,7 +333,7 @@ a sidecar error explicitly reports the already saved PDF.
 
 Both tools' **Close** action releases the PDF, clears cached previews/session
 state, and restores the startup window. Unsaved changes use the existing
-save/export/discard prompt. Successful exports show a completion dialog; Binarize
+save/export/discard prompt. After a successful export, **OK** dismisses the summary and **Open path** shows the output in its folder. Binarize
 includes source/output sizes and percentage change. `Paths.available_path` suggests
 unused `_1`, `_2`, … names. Selecting an existing output offers **Overwrite** or
 **Return**; replacement is published only after successful staging. Sources cannot

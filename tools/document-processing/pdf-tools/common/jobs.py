@@ -24,6 +24,7 @@ class JobRunner(QtCore.QObject):
     Args:
         entry: Source launcher, or current bundled executable in a frozen build.
         parent: Owner controlling the process lifetime.
+        worker_argument: Private launcher flag that selects the worker for this runner.
 
     Signals:
         completed: Terminal result/error object; busy is already false.
@@ -39,9 +40,11 @@ class JobRunner(QtCore.QObject):
     controlChanged = QtCore.Signal()
     controlStatus = QtCore.Signal(str)
 
-    def __init__(self, entry: Path, parent: QtCore.QObject | None = None) -> None:
+    def __init__(self, entry: Path, parent: QtCore.QObject | None = None, *,
+                 worker_argument: str = WORKER_ARGUMENT) -> None:
         super().__init__(parent)
         self.entry = entry
+        self.worker_argument = worker_argument
         self.process = QtCore.QProcess(self)
         self.process.setProcessChannelMode(QtCore.QProcess.ProcessChannelMode.SeparateChannels)
         self.process.started.connect(self._send)
@@ -50,6 +53,7 @@ class JobRunner(QtCore.QObject):
         self.process.errorOccurred.connect(self._error)
         self.process.finished.connect(self._finished)
         self.busy = False
+        self.previewing = False
         self._request: bytes | None = None
         self._buffer = bytearray()
         self._diagnostic = bytearray()
@@ -60,6 +64,11 @@ class JobRunner(QtCore.QObject):
         self.pause_marker: Path | None = None
         self.cancel_marker: Path | None = None
         self._controls: tempfile.TemporaryDirectory | None = None
+
+    @property
+    def blocks_editing(self) -> bool:
+        """Only foreground jobs lock editing. Previews still occupy the serial worker."""
+        return self.busy and not self.previewing
 
     def start(self, request: dict[str, Json]) -> bool:
         """Submit one JSON request, returning False if work is already running."""
@@ -76,6 +85,7 @@ class JobRunner(QtCore.QObject):
             request.update(pause=str(self.pause_marker), cancel=str(self.cancel_marker))
         self._request = f"{json.dumps(request, ensure_ascii=True, allow_nan=False)}\n".encode("utf-8")
         self._diagnostic.clear()
+        self.previewing = request.get("operation") == "preview"
         self.busy = True
         self.busyChanged.emit(True)
         if self.process.state() == QtCore.QProcess.ProcessState.Running:
@@ -87,7 +97,8 @@ class JobRunner(QtCore.QObject):
             environment.insert("PYTHONIOENCODING", "utf-8")
             self.process.setProcessEnvironment(environment)
             frozen = bool(getattr(sys, "frozen", False) or "__compiled__" in globals())
-            self.process.start(sys.executable, [WORKER_ARGUMENT] if frozen else [str(self.entry), WORKER_ARGUMENT])
+            arguments = [self.worker_argument] if frozen else [str(self.entry), self.worker_argument]
+            self.process.start(sys.executable, arguments)
         return True
 
     def _send(self) -> None:
@@ -121,6 +132,7 @@ class JobRunner(QtCore.QObject):
 
     def _complete(self, message: dict[str, Json]) -> None:
         self.busy = False
+        self.previewing = False
         self.controllable = self.paused = self.pause_requested = self.stopping = False
         self.pause_marker = self.cancel_marker = None
         if self._controls is not None:

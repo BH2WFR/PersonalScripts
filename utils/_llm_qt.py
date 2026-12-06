@@ -8,10 +8,21 @@ publishing completion. Catalog/balance GETs retain Qt's cancellable transport.
 import asyncio
 from collections.abc import Callable
 from dataclasses import replace
+from functools import cache
 import json
+import sys
 import threading
 from PySide6 import QtCore, QtNetwork
 from .llm import Llm, LlmResponse, LlmSettings
+
+
+@cache
+def _configure_qt_tls() -> None:
+    """Select the Windows TLS backend before creating the client's network manager."""
+    # Qt's OpenSSL backend can crash on the first HTTPS request in portable
+    # Python. Select Windows' native TLS stack before any Qt TLS connection.
+    if sys.platform == "win32" and "schannel" in QtNetwork.QSslSocket.availableBackends():
+        QtNetwork.QSslSocket.setActiveBackend("schannel")
 
 
 class _CompletionThread(QtCore.QThread):
@@ -77,6 +88,7 @@ class LlmQtClient(QtCore.QObject):
 
     def __init__(self, parent: QtCore.QObject | None = None) -> None:
         super().__init__(parent)
+        _configure_qt_tls()
         self.manager = QtNetwork.QNetworkAccessManager(self)
         self._reply: QtNetwork.QNetworkReply | None = None
         self._completion: _CompletionThread | None = None

@@ -67,6 +67,8 @@ def main() -> int:
         return 0
     try:
         importlib.import_module("truststore")
+        if "--pdf-page-worker" in sys.argv:
+            return cast(Callable[[], int], load_app("common.page_export").main)()
         if "--pdf-tools-worker" in sys.argv:
             return cast(Callable[[], int], load_app("bookmarks.worker").main)()
         return cast(Callable[[Path], int], load_app().main)(Path(__file__).resolve())

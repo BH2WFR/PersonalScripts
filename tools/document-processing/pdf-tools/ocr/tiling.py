@@ -66,11 +66,13 @@ def _join_line_fragments(lines: list[tuple[str, tuple[Token, ...]]], width: int,
     merged: list[tuple[str, tuple[Token, ...], np.ndarray, bool]] = []
     for text, tokens, box, horizontal in sorted(pending, key=lambda row: row[2][0]):
         target = None
+        rightward = tokens[0].quad[1][0] >= tokens[0].quad[0][0]
         if horizontal:
-            for index, (_, _, prior, eligible) in enumerate(merged):
+            for index, (_, prior_tokens, prior, eligible) in enumerate(merged):
                 h, ph = box[3] - box[1], prior[3] - prior[1]
                 gap = box[0] - prior[2]
-                if (eligible and -.15 * min(h, ph) <= gap <= max(h, ph)
+                prior_rightward = prior_tokens[0].quad[1][0] >= prior_tokens[0].quad[0][0]
+                if (eligible and rightward == prior_rightward and -.15 * min(h, ph) <= gap <= max(h, ph)
                         and abs((box[1] + box[3] - prior[1] - prior[3]) / 2) < .4 * min(h, ph)):
                     target = index
                     break
@@ -78,6 +80,9 @@ def _join_line_fragments(lines: list[tuple[str, tuple[Token, ...]]], width: int,
             merged.append((text, tokens, box, horizontal))
         else:
             old_text, old_tokens, _, _ = merged[target]
+            if not rightward:
+                old_text, text = text, old_text
+                old_tokens, tokens = tokens, old_tokens
             separator = " " if old_text and text and old_text[-1].isascii() and old_text[-1].isalnum() and text[0].isascii() and text[0].isalnum() else ""
             combined = old_tokens + tokens
             merged[target] = (old_text + separator + text, combined, *geometry(combined))

@@ -22,13 +22,13 @@ from utils import *
 from ..common.bookmark_editor import BookmarkEditor, OutlineRow
 from ..common.crop_viewer import Rectangle
 from ..common.file_drop import FileDropFilter
-from ..common.file_actions import choose_pdf_output
+from ..common.file_actions import choose_pdf_output, show_pdf_output
 from ..common.tooltips import TooltipFilter
 from ..common.jobs import JobRunner
 from ..common.page_toolbar import set_preview_tab_order
 from ..common.llm_window import LlmWindow
 from ..common.task_buttons import TaskButtons
-from ..common.preferences import choose_open_file, remember_directory
+from ..common.preferences import choose_open_file, read_preferences, remember_directory, save_preferences
 from ..common.protocol import Json
 from ..common.page_cache import PageCache, pixmap_bytes
 from ..common.preview_buffer import PreviewBuffer
@@ -69,6 +69,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         self._retry_run = False
         self._last_image_count = 0
         self._purpose = ""
+        self._render_target: tuple[int, float] | None = None
         self._shown: tuple[int, float] | None = None
         self._closing = False
         self._close_when_idle = False
@@ -129,13 +130,23 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         self.clear_context.setToolTip("Clear previous LLM exchanges once before the queue starts. Keeps recognized results, drafts and your requirements. Current-page diagnostics still accompany retries.")
         self.only_pending.setChecked(True)
         self.append_existing.setToolTip("Keep original bookmarks alongside recognized entries when applying YAML.")
+        self.reset_page_labels.setToolTip(
+            "After recognition completes, label marked TOC pages C1, C2, and so on, "
+            "and number body pages from the printed page mapping. Keep other front-matter labels.")
         for check in (self.clear_context, self.only_pending, self.append_existing):
             check.toggled.connect(self._options_changed)
         self.add_roots.clicked.connect(self._add_roots)
         self.clear_bookmarks.clicked.connect(self._clear_bookmarks)
         self.undo_bookmarks.clicked.connect(self._undo_bookmarks)
 
-        self.tabs.insertTab(1, self._api_form(SYSTEM_PROMPT), "API")
+        api_form = self._api_form(SYSTEM_PROMPT)
+        self.refresh_balance_after_toc = api_form.ui.refresh_balance_after_toc
+        preferences = read_preferences(self, "bookmarks")
+        self.refresh_balance_after_toc.setChecked(preferences.get("refresh_balance_after_toc") is True)
+        self.refresh_balance_after_toc.toggled.connect(
+            lambda checked: save_preferences(self, "bookmarks", {"refresh_balance_after_toc": checked}))
+        self.refresh_balance_after_toc.show()
+        self.tabs.insertTab(1, api_form, "API")
 
         self.label_range = QtWidgets.QLineEdit()
         self.label_range.setPlaceholderText("1,2,5-10,-1; append |odd or |even")
@@ -147,8 +158,6 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         self.label_numbered.clicked.connect(self._label_numbered)
         self.label_clear.clicked.connect(self._label_clear)
         self.label_clear_all.clicked.connect(lambda: self._label_clear(True))
-        self.generate_labels.clicked.connect(self._label_generate)
-        set_button_style(self.generate_labels, "blue")
 
         self.run_button.clicked.connect(lambda: self._request_recognition(self._run_all))
         set_button_style(self.run_button, "blue")
@@ -188,7 +197,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
                                    current_page=lambda: self.session.current_page if self.session else 1)
         self.tree.changed.connect(self._tree_changed)
         self.tree.pageRequested.connect(lambda index: self.go_page(index + 1))
-        on_theme_change(self.pages, self._refresh_page_colors)
+        on_theme_change(self.pages, self._refresh_toc_rows)
         self.pages.pageRequested.connect(lambda index: self.go_page(index + 1))
         self.pages.setToolTip("Click or use arrow/PgUp/PgDn keys to turn pages. Ctrl/Shift selects multiple pages.")
         self.pages.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -230,7 +239,6 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         self.content.setStretchFactor(0, 1)
         self.content.setSizes([650, 320])
         self.progress_bar.setVisible(False)
-        self.balance_summary.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.task_buttons = TaskButtons(self.runner, external_pause=self._toggle_queue_pause, external_stop=self._stop)
         self.pause_button = self.task_buttons.pause_button
         self.stop_button = self.task_buttons.stop_button
@@ -249,36 +257,38 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
             return
         session = self.session
         loaded = session is not None
-        idle = not self.runner.busy and not self._api_busy and self._pending_recognition is None
-        waiting = self._problem_page is not None and self._recognition_paused and not self.runner.busy
+        idle = not self.runner.blocks_editing and not self._api_busy and self._pending_recognition is None
+        worker_idle = idle and not self.runner.busy
+        waiting = self._problem_page is not None and self._recognition_paused and not self.runner.blocks_editing
         browsing = idle or (self._running and self._recognition_paused
-                            and self.client.reply is None and not self.runner.busy)
-        self.files.setEnabled(idle)
-        self.close_pdf_button.setEnabled(loaded and idle)
+                            and self.client.reply is None and not self.runner.blocks_editing)
+        self.files.setEnabled(worker_idle)
+        self.close_pdf_button.setEnabled(loaded and worker_idle)
         self.tabs.setEnabled(idle or waiting)
         self.recognition_scroll.setEnabled(loaded and not waiting)
         self.labels_tab.setEnabled(loaded and not waiting)
-        self.test_button.setEnabled(idle)
-        self.fetch_button.setEnabled(idle)
+        self.test_button.setEnabled(worker_idle)
+        self.fetch_button.setEnabled(worker_idle)
         self.balance_button.setEnabled(not self._api_busy and self.balance_client.reply is None)
         self.tree.set_editing_enabled(idle)
         self.tree.setEnabled(loaded and browsing)
         self.pages.setEnabled(loaded and browsing)
-        single_page = loaded and len(self.pages.selectedItems()) == 1
+        selected = self.pages.selectedItems()
+        single_page = loaded and len(selected) == 1
         self.page_toc_action.setVisible(single_page)
         self.page_toc_action.setEnabled(single_page and idle)
         with QtCore.QSignalBlocker(self.page_toc_action):
             self.page_toc_action.setChecked(bool(single_page and session
-                and int(self.pages.selectedItems()[0].text(0)) in session.toc))
+                and int(selected[0].text(0)) in session.toc))
         for action in self.page_mapping_actions:
             action.setVisible(single_page)
             action.setEnabled(single_page and idle)
         self.page_mapping_separator.setVisible(single_page)
-        can_delete = loaded and idle and bool(self.pages.selectedItems())
+        can_delete = loaded and idle and bool(selected)
         self.edit_label_action.setEnabled(can_delete)
         self.clear_label_action.setEnabled(can_delete)
-        self.delete_pages_action.setEnabled(can_delete)
-        self.delete_pages_button.setEnabled(can_delete)
+        self.delete_pages_action.setEnabled(can_delete and worker_idle)
+        self.delete_pages_button.setEnabled(can_delete and worker_idle)
         self.yaml.setEnabled(idle and session.current_page in session.toc if session else False)
         can_supplement = bool(session and session.current_page in session.toc
                               and (idle or waiting and session.current_page == self._problem_page))
@@ -291,7 +301,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         self.run_button.setEnabled(idle and has_toc)
         self.retry_all_button.setEnabled(idle and has_toc)
         self.retry_button.setEnabled(idle and session.current_page in session.toc if session else False)
-        self.export_button.setEnabled(loaded and idle)
+        self.export_button.setEnabled(loaded and worker_idle)
         self.toolbar.set_navigation_enabled(loaded and browsing, session.current_page if session else 1,
                                             session.page_count if session else 0)
         self.task_buttons.set_external_state(
@@ -303,8 +313,8 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
             with QtCore.QSignalBlocker(self.draw_crop):
                 self.draw_crop.setChecked(False)
         self.draw_crop.setEnabled(marked and idle)
-        self.viewer.set_crop_editing(marked and idle and self.draw_crop.isChecked())
-        active = self._api_busy or self.runner.busy or self._pending_recognition is not None
+        self.viewer.set_crop_editing(marked and worker_idle and self.draw_crop.isChecked())
+        active = self._api_busy or self.runner.blocks_editing or self._pending_recognition is not None
         self.progress_bar.setVisible(active)
         if self._running:
             self.progress_bar.setRange(0, self._queue_total)
@@ -314,7 +324,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         elif active:
             self.progress_bar.setRange(0, 0)
             self.progress_bar.setToolTip("Waiting for the current operation; progress is not available yet.")
-        busy = (self.runner.busy and not self.runner.paused) or (self._api_busy and not self._recognition_paused)
+        busy = (self.runner.blocks_editing and not self.runner.paused) or (self._api_busy and not self._recognition_paused)
         if busy and not self._cursor_busy:
             QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.BusyCursor)
             self._cursor_busy = True
@@ -442,31 +452,35 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
     def _refresh_pages(self) -> None:
         if self.session is None:
             return
-        selected = {int(item.text(0)) for item in self.pages.selectedItems()}
-        self.pages.clear()
-        for page, label in enumerate(self.session.labels, 1):
-            task = self.session.toc.get(page)
-            item = QtWidgets.QTreeWidgetItem([str(page), label, task.status.value if task else ""])
-            if task:
-                item.setToolTip(2, task.error)
-                if task.status in (Status.DONE, Status.MODIFIED, Status.ERROR, Status.NEEDS_INFO):
-                    font = item.font(2)
-                    font.setBold(True)
-                    item.setFont(2, font)
-            self.pages.addTopLevelItem(item)
-            item.setSelected(page in selected)
-        self._refresh_page_colors()
-        self.pages.select_page(self.session.current_page - 1, preserve_selection=True)
+        with QtCore.QSignalBlocker(self.pages):
+            selected = {int(item.text(0)) for item in self.pages.selectedItems()}
+            self.pages.clear()
+            for page, label in enumerate(self.session.labels, 1):
+                item = QtWidgets.QTreeWidgetItem([str(page), label, ""])
+                self.pages.addTopLevelItem(item)
+                item.setSelected(page in selected)
+            self._refresh_toc_rows()
+            self.pages.select_page(self.session.current_page - 1, preserve_selection=True)
+        self._enabled()
 
-    def _refresh_page_colors(self) -> None:
-        if self.session is None:
+    def _refresh_toc_rows(self) -> None:
+        if self.session is not None:
+            for task in self.session.toc.values():
+                self._refresh_task_row(task)
+
+    def _refresh_task_row(self, task: TocPage) -> None:
+        """Update recognition status without replacing any selected page items."""
+        item = self.pages.topLevelItem(task.page - 1)
+        if item is None:
             return
-        for page, task in self.session.toc.items():
-            item = self.pages.topLevelItem(page - 1)
-            if item is not None:
-                item.setForeground(0, QtGui.QBrush(theme_text_color("red", self.pages)))
-                if color := STATUS_COLORS.get(task.status):
-                    item.setForeground(2, QtGui.QBrush(theme_text_color(color, self.pages)))
+        item.setText(2, task.status.value)
+        item.setToolTip(2, task.error)
+        font = item.font(2)
+        font.setBold(task.status in (Status.DONE, Status.MODIFIED, Status.ERROR, Status.NEEDS_INFO))
+        item.setFont(2, font)
+        item.setForeground(0, QtGui.QBrush(theme_text_color("red", self.pages)))
+        color = STATUS_COLORS.get(task.status)
+        item.setForeground(2, QtGui.QBrush(theme_text_color(color, self.pages)) if color else QtGui.QBrush())
 
     def _load_page(self) -> None:
         if self.session is None:
@@ -628,7 +642,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
 
     def _use_current_page(self, target: QtWidgets.QSpinBox) -> None:
         """Fill a physical-page field; remap body targets immediately when requested."""
-        if self.session is None or self.runner.busy or self._api_busy:
+        if self.session is None or self.runner.blocks_editing or self._api_busy:
             return
         target.setValue(self.session.current_page)
         if target is self.body_pdf:
@@ -636,7 +650,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
 
     def _set_selected_page(self, target: QtWidgets.QSpinBox) -> None:
         """Set a TOC bound or atomically commit a physical/printed body anchor."""
-        if self.session is None or self.runner.busy or self._api_busy or self._pending_recognition is not None:
+        if self.session is None or self.runner.blocks_editing or self._api_busy or self._pending_recognition is not None:
             return
         selected = self.pages.selectedItems()
         if len(selected) != 1:
@@ -658,7 +672,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
             self.status.setText("TOC range updated. Click Mark TOC to apply.")
 
     def _mark_toc(self) -> None:
-        if self.session is None or self.runner.busy or self._api_busy or self._pending_recognition is not None:
+        if self.session is None or self.runner.blocks_editing or self._api_busy or self._pending_recognition is not None:
             return
         first, last = self.toc_first.value(), self.toc_last.value()
         if last < first:
@@ -669,7 +683,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
 
     def _clear_toc(self) -> None:
         """Clear all recognition tasks while retaining the current page and bookmarks."""
-        if (self.session is None or not self.session.toc or self.runner.busy
+        if (self.session is None or not self.session.toc or self.runner.blocks_editing
                 or self._api_busy or self._pending_recognition is not None):
             return
         self._replace_toc_tasks({})
@@ -699,7 +713,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
 
     def _toggle_selected_toc(self, checked: bool) -> None:
         """Toggle only the single selected page; preserve all other TOC tasks."""
-        if self.session is None or self.runner.busy or self._api_busy or self._pending_recognition is not None:
+        if self.session is None or self.runner.blocks_editing or self._api_busy or self._pending_recognition is not None:
             self._enabled()
             return
         selected = self.pages.selectedItems()
@@ -729,7 +743,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         self._mark_dirty()
 
     def _unmark_toc(self) -> None:
-        if self.session is None or self.runner.busy or self._api_busy or self._pending_recognition is not None:
+        if self.session is None or self.runner.blocks_editing or self._api_busy or self._pending_recognition is not None:
             return
         self._set_toc_page(self.session.current_page, False)
 
@@ -744,14 +758,16 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
             self._render("preview")
 
     def _crop_changed(self, crop: Rectangle) -> None:
-        if self.session and (task := self.session.toc.get(self.session.current_page)):
+        if self.session and self._shown == self._current_preview() and (task := self.session.toc.get(self.session.current_page)):
             task.crop = crop
             self._mark_dirty()
 
     def _whole_page(self) -> None:
-        self._crop_changed((0, 0, 1, 1))
-        if self.session and self.session.current_page in self.session.toc:
-            self.viewer.set_crop((0, 0, 1, 1))
+        if self.session and (task := self.session.toc.get(self.session.current_page)):
+            task.crop = (0, 0, 1, 1)
+            self._mark_dirty()
+            if self._shown == self._current_preview():
+                self.viewer.set_crop(task.crop)
 
     def _step(self, delta: int) -> None:
         if self.session:
@@ -764,7 +780,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
     def go_page(self, page: int, *, force: bool = False) -> None:
         """Navigate to a physical page; a single serial render prevents task buildup."""
         paused = self._running and self._recognition_paused and self.client.reply is None
-        if (self.session is None or self.runner.busy or self._api_busy and not paused
+        if (self.session is None or self.runner.blocks_editing or self._api_busy and not paused
                 or not 1 <= page <= self.session.page_count):
             return
         if page == self.session.current_page and not force:
@@ -777,23 +793,36 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         self._render("preview")
 
     def _render(self, purpose: str) -> None:
-        if self.session is None or self.runner.busy:
+        if self.session is None or self.runner.blocks_editing:
             return
         self._purpose = purpose
-        task = self.session.toc.get(self.session.current_page)
-        angle = task.angle if task else 0
-        cached = self.preview_cache.get(self.session.current_page)
+        page, angle = self._current_preview()
+        cached = self.preview_cache.get(page)
         if cached is not None and cached[0] == angle:
-            self._show_preview(self.session.current_page, angle, cached[1])
+            self._show_preview(page, angle, cached[1])
             return
+        self.viewer.set_crop(None)
+        self.viewer.set_crop_editing(False)
+        self.status.setText(f"Loading preview for page {page}...")
+        if self.runner.busy:
+            return
+        self._render_target = page, angle
         self.runner.start({"operation": "preview", "path": str(self.session.source), "password": self.password,
-                           "page": self.session.current_page, "angle": angle,
-                           "source_page": self.session.source_pages[self.session.current_page - 1],
+                           "page": page, "angle": angle,
+                           "source_page": self.session.source_pages[page - 1],
                            "pixel_buffer": self.preview_buffer.name})
+
+    def _current_preview(self) -> tuple[int, float]:
+        assert self.session is not None
+        page = self.session.current_page
+        task = self.session.toc.get(page)
+        return page, task.angle if task else 0
 
     def _show_preview(self, page: int, angle: float, pixmap: QtGui.QPixmap) -> None:
         assert self.session is not None
-        self.viewer.set_pixmap(pixmap, (str(self.session.source), page, angle))
+        self.viewer.set_pdf_page(pixmap, self.session.source, page, self.runner.entry, self.password,
+                                 source_number=self.session.source_pages[page - 1],
+                                 token=(str(self.session.source), page, angle))
         self._shown = page, angle
         task = self.session.toc.get(page)
         self.viewer.set_crop(task.crop if task else None)
@@ -824,7 +853,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         try:
             self._accept_draft(page, task.draft)
             task.status = Status.MODIFIED
-            self._refresh_pages()
+            self._refresh_task_row(task)
             set_text_style(self.yaml_status, None)
             self.yaml_status.setText("YAML applied. Comments retained; tree targets are physical PDF pages.")
             self._load_information()
@@ -837,7 +866,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
             self.yaml_status.setText(str(exc))
             self.yaml_status.setToolTip(str(exc))
             set_text_style(self.yaml_status, "red")
-            self._refresh_pages()
+            self._refresh_task_row(task)
             self._load_information()
             return False
 
@@ -850,7 +879,6 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         if not self.append_existing.isChecked():
             self.session.bookmarks = [item for item in self.session.bookmarks if item.original_xref is None]
         self._refresh_tree()
-        self._refresh_pages()
         self._mark_dirty()
 
     def _tree_changed(self, rows: list[OutlineRow]) -> None:
@@ -911,7 +939,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
     def _page_labels(self, *, clear: bool = False) -> None:
         """Edit labels for the Pages selection, independent of the tab's range."""
         session = self.session
-        if session is None or self.runner.busy or self._api_busy or self._pending_recognition is not None:
+        if session is None or self.runner.blocks_editing or self._api_busy or self._pending_recognition is not None:
             return
         pages = sorted(int(item.text(0)) for item in self.pages.selectedItems())
         if not pages:
@@ -962,17 +990,21 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
             except ValueError as exc:
                 self._error(str(exc))
 
-    def _label_generate(self) -> None:
-        if self.session:
-            self._mapping_changed()
-            Pdf.generate_page_labels(self.session.labels, self.session.body_pdf, self.session.body_book, list(self.session.toc))
-            # Printed numbers retain gaps where source pages were deleted.
-            anchor = self.session.source_pages[self.session.body_pdf - 1]
-            for index in range(self.session.body_pdf - 1, self.session.page_count):
-                if index + 1 not in self.session.toc:
-                    self.session.labels[index] = str(self.session.body_book + self.session.source_pages[index] - anchor)
-            self._refresh_pages()
-            self._mark_dirty()
+    def _reset_page_labels(self, session: BookSession) -> None:
+        """Apply the current TOC and body mapping to the navigation labels."""
+        labels = session.labels.copy()
+        Pdf.generate_page_labels(labels, session.body_pdf, session.body_book, list(session.toc))
+        # Printed numbers retain gaps where source pages were deleted.
+        anchor = session.source_pages[session.body_pdf - 1]
+        for index in range(session.body_pdf - 1, session.page_count):
+            if index + 1 not in session.toc:
+                labels[index] = str(session.body_book + session.source_pages[index] - anchor)
+        for index, (old, new) in enumerate(zip(session.labels, labels)):
+            if old != new:
+                item = self.pages.topLevelItem(index)
+                if item is not None:
+                    item.setText(1, new)
+        session.labels[:] = labels
 
     def _image(self) -> QtGui.QImage:
         if self.session is None or self.session.current_page not in self.session.toc:
@@ -994,7 +1026,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
 
     def _request_recognition(self, action: Callable[[], None]) -> None:
         """Accept one click before editor focus-out can start a preview render."""
-        if self.session is None or self._api_busy or self.runner.busy or self._pending_recognition is not None:
+        if self.session is None or self._api_busy or self.runner.blocks_editing or self._pending_recognition is not None:
             return
         self._pending_recognition = action
         focused = self.focusWidget()
@@ -1106,10 +1138,14 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
             self._running = False
             self._queue_pause_requested = self._recognition_paused = False
             self._active = None
+            if self.reset_page_labels.isChecked():
+                self._reset_page_labels(self.session)
             self._enabled()
             failures = sum(task.status in (Status.ERROR, Status.NEEDS_INFO) for task in self.session.toc.values())
             self.status.setText(f"Done · {failures} failed")
-            self._refresh_balance()
+            QtWidgets.QApplication.alert(self)
+            if self.refresh_balance_after_toc.isChecked():
+                self._refresh_balance()
             return
         if self._queue_pause_requested:
             self._recognition_paused = True
@@ -1128,7 +1164,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
                                             "book_requirements": self.session.requirements,
                                             "page_requirements": task.requirements}, ensure_ascii=False, indent=2))
         self._load_page()
-        self._refresh_pages()
+        self._refresh_task_row(task)
         self.status.setText(f"Preparing page {self._active}...")
         self._render("recognize")
 
@@ -1209,7 +1245,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
             self._queue_done += 1
         self._mark_dirty()
         self._load_page()
-        self._refresh_pages()
+        self._refresh_task_row(task)
         self._enabled()
         if blocked:
             self._show_recognition_warning(task.page, task.status.value, task.error)
@@ -1238,7 +1274,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         if self.session and self._active is not None and self.session.toc[self._active].status == Status.RUNNING:
             self.session.toc[self._active].status = Status.INTERRUPTED
             self._mark_dirty()
-            self._refresh_pages()
+            self._refresh_task_row(self.session.toc[self._active])
         self.client.cancel()
         self.status.setText("Stopped")
         self._load_information()
@@ -1249,6 +1285,10 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         if kind == "cancelled":
             self._after_export = None
             self.status.setText("Export cancelled. Edit settings and export again.")
+        elif (kind == "error" and self.session and self._purpose == "preview"
+              and self._render_target != self._current_preview()):
+            self._render("preview")
+            self._continue_recognition()
         elif kind == "error":
             self._pending_recognition = None
             self._after_export = None
@@ -1294,6 +1334,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
             self.append_existing.setChecked(self.session.keep_existing)
             self.only_pending.setChecked(self.session.pending_only)
             self.clear_context.setChecked(self.session.clear_context)
+            self.reset_page_labels.setChecked(False)
             self._loading = False
             self.dirty = False
             self._refresh_tree()
@@ -1306,14 +1347,17 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
             angle = float(cast(float, message["angle"]))
             pixmap = self.preview_buffer.read(int(cast(int, message["width"])), int(cast(int, message["height"])))
             self.preview_cache.put(page, (angle, pixmap))
-            self._show_preview(page, angle, pixmap)
+            if (page, angle) == self._current_preview():
+                self._show_preview(page, angle, pixmap)
+            else:
+                self._render("preview")
             self._continue_recognition()
         elif kind == "exported":
             assert self.session is not None
             self.status.setText(f"PDF saved: {message['path']}")
             self.dirty = False
             self.setWindowTitle(f"{self.session.source.name} — PDF Bookmark Editor")
-            QtWidgets.QMessageBox.information(self, "PDF processing complete", f"Saved:\n{message['path']}")
+            show_pdf_output(self, "PDF processing complete", f"Saved:\n{message['path']}", Path(str(message["path"])))
             callback, self._after_export = self._after_export, None
             if callback:
                 QtCore.QTimer.singleShot(0, callback)

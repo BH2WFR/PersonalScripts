@@ -9,6 +9,7 @@ from xml.etree import ElementTree
 
 import psutil
 
+from utils import System
 from utils._window_target_windows import (
     NO_ACTIVATE, PTR, U, _bind, _handles, _rect, _require, _scale, _text, _work_area,
     at_pointer as at_pointer, checked as checked, foreground as foreground, frame as frame, windows as windows,
@@ -18,7 +19,6 @@ from .model import MIN_OPACITY_PERCENT, Properties, PropertyGroup, Rows, Snapsho
 
 
 SHELL = C.WinDLL("shell32")
-OLE = C.WinDLL("ole32")
 KERNEL = C.WinDLL("kernel32", use_last_error=True)
 ADV = C.WinDLL("advapi32")
 VERSION = C.WinDLL("version")
@@ -61,9 +61,6 @@ _bind(U, "ShowWindowAsync", W.BOOL, W.HWND, C.c_int)
 _bind(U, "PostMessageW", W.BOOL, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
 _bind(U, "SendMessageTimeoutW", W.LPARAM, W.HWND, W.UINT, W.WPARAM, PTR, W.UINT, W.UINT, PTR)
 _bind(SHELL, "SHObjectProperties", W.BOOL, W.HWND, W.DWORD, W.LPCWSTR, W.LPCWSTR)
-_bind(SHELL, "SHParseDisplayName", W.LONG, W.LPCWSTR, PTR, C.POINTER(PTR), W.DWORD, PTR)
-_bind(SHELL, "SHOpenFolderAndSelectItems", W.LONG, PTR, W.UINT, PTR, W.DWORD)
-_bind(OLE, "CoTaskMemFree", None, PTR)
 _bind(KERNEL, "OpenProcess", W.HANDLE, W.DWORD, W.BOOL, W.DWORD)
 _bind(KERNEL, "CloseHandle", W.BOOL, W.HANDLE)
 _bind(KERNEL, "GetBinaryTypeW", W.BOOL, W.LPCWSTR, C.POINTER(W.DWORD))
@@ -440,13 +437,5 @@ def act(target: Window, action: str, value: int = 0) -> None:
 def file_action(path: str, properties: bool) -> None:
     if properties:
         _require(SHELL.SHObjectProperties(None, 2, path, None))
-        return
-    item = PTR()
-    result = SHELL.SHParseDisplayName(path, None, C.byref(item), 0, None)
-    if result >= 0:
-        try:
-            result = SHELL.SHOpenFolderAndSelectItems(item, 0, None, 0)
-        finally:
-            OLE.CoTaskMemFree(item)
-    if result < 0:
-        raise OSError(f"File Explorer could not locate the file (HRESULT 0x{result & 0xffffffff:08X}).")
+    else:
+        System.reveal_file(path)

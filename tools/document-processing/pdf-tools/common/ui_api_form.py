@@ -176,33 +176,38 @@ class Ui_ApiForm(object):
 
         self.settings_form.setWidget(15, QFormLayout.SpanningRole, self.balance_button)
 
+        self.refresh_balance_after_toc = QCheckBox(ApiForm)
+        self.refresh_balance_after_toc.setObjectName(u"refresh_balance_after_toc")
+
+        self.settings_form.setWidget(16, QFormLayout.SpanningRole, self.refresh_balance_after_toc)
+
         self.balance_status = QLabel(ApiForm)
         self.balance_status.setObjectName(u"balance_status")
         self.balance_status.setWordWrap(True)
 
-        self.settings_form.setWidget(16, QFormLayout.SpanningRole, self.balance_status)
+        self.settings_form.setWidget(17, QFormLayout.SpanningRole, self.balance_status)
 
         self.usage = QLabel(ApiForm)
         self.usage.setObjectName(u"usage")
         self.usage.setWordWrap(True)
 
-        self.settings_form.setWidget(17, QFormLayout.SpanningRole, self.usage)
+        self.settings_form.setWidget(18, QFormLayout.SpanningRole, self.usage)
 
         self.test_button = QPushButton(ApiForm)
         self.test_button.setObjectName(u"test_button")
 
-        self.settings_form.setWidget(18, QFormLayout.SpanningRole, self.test_button)
+        self.settings_form.setWidget(19, QFormLayout.SpanningRole, self.test_button)
 
         self.test_status = QLabel(ApiForm)
         self.test_status.setObjectName(u"test_status")
         self.test_status.setWordWrap(True)
 
-        self.settings_form.setWidget(19, QFormLayout.SpanningRole, self.test_status)
+        self.settings_form.setWidget(20, QFormLayout.SpanningRole, self.test_status)
 
         self.copy_prompt = QPushButton(ApiForm)
         self.copy_prompt.setObjectName(u"copy_prompt")
 
-        self.settings_form.setWidget(20, QFormLayout.SpanningRole, self.copy_prompt)
+        self.settings_form.setWidget(21, QFormLayout.SpanningRole, self.copy_prompt)
 
 #if QT_CONFIG(shortcut)
         self.api_url_label.setBuddy(self.api_url)
@@ -239,6 +244,7 @@ class Ui_ApiForm(object):
         self.skip_certificate_verification.setText(QCoreApplication.translate("ApiForm", u"Skip certificate verification", None))
         self.balance_key_label.setText(QCoreApplication.translate("ApiForm", u"Balance key", None))
         self.balance_button.setText(QCoreApplication.translate("ApiForm", u"Refresh API balance", None))
+        self.refresh_balance_after_toc.setText(QCoreApplication.translate("ApiForm", u"Refresh API balance after TOC recognition", None))
         self.balance_status.setText(QCoreApplication.translate("ApiForm", u"Enter an API key to display the account balance.", None))
         self.usage.setText(QCoreApplication.translate("ApiForm", u"Context: no request yet", None))
         self.test_button.setText(QCoreApplication.translate("ApiForm", u"Test API (small image)", None))

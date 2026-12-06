@@ -316,7 +316,7 @@ class SplitGuiTests(unittest.TestCase):
         window.panel.keep.setChecked(True)
         target = self.folder / "result.pdf"
         with patch("personal_pdf_tools.split_pages.app.choose_pdf_output", return_value=(target, False)), \
-                patch.object(QtWidgets.QMessageBox, "information") as complete:
+                patch("personal_pdf_tools.split_pages.app.show_pdf_output") as complete:
             window._export()
             self.assertTrue(window.runner.busy)
             window.go_page(3)

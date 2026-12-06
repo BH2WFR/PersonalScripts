@@ -138,11 +138,6 @@ class Ui_BinarizeWindow(object):
 
         self.footer.addLayout(self.task_slot)
 
-        self.preview_export_button = QPushButton(self.preview_body)
-        self.preview_export_button.setObjectName(u"preview_export_button")
-
-        self.footer.addWidget(self.preview_export_button)
-
         self.export_button = QPushButton(self.preview_body)
         self.export_button.setObjectName(u"export_button")
 
@@ -182,8 +177,7 @@ class Ui_BinarizeWindow(object):
         ___qtreewidgetitem.setText(1, QCoreApplication.translate("BinarizeWindow", u"Pages", None));
         ___qtreewidgetitem.setText(0, QCoreApplication.translate("BinarizeWindow", u"Profile", None));
         self.status.setText(QCoreApplication.translate("BinarizeWindow", u"Ready. No PDF loaded.", None))
-        self.preview_export_button.setText(QCoreApplication.translate("BinarizeWindow", u"Save shown page", None))
-        self.export_button.setText(QCoreApplication.translate("BinarizeWindow", u"Export PDF", None))
+        self.export_button.setText(QCoreApplication.translate("BinarizeWindow", u"Binarize PDF", None))
         self.view_toolbar.setWindowTitle("")
         self.tool_toolbar.setWindowTitle(QCoreApplication.translate("BinarizeWindow", u"Preview options", None))
     # retranslateUi

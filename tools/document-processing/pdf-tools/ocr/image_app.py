@@ -73,8 +73,6 @@ class ImageWindow(LlmWindow, Ui_ImageWindow):
             page.reset_each.toggled.connect(self._reset_changed)
             page.output.currentIndexChanged.connect(self._sync_preview_tab)
         self.saved_vision = self.vision_options.to_data()
-        self.balance_summary = QtWidgets.QLabel(self.left)
-        self.balance_summary.hide()
         self.mode.currentIndexChanged.connect(self._mode_changed)
         self.splitter.setSizes([350, 810])
         self.open_button.clicked.connect(self._open)

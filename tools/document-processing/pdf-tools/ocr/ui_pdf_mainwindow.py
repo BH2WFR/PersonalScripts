@@ -163,7 +163,7 @@ class Ui_OcrWindow(object):
         self.tabs.setTabText(self.tabs.indexOf(self.viewer), QCoreApplication.translate("OcrWindow", u"Page preview", None))
         self.tabs.setTabText(self.tabs.indexOf(self.text_tab), QCoreApplication.translate("OcrWindow", u"Recognized text", None))
         self.status.setText(QCoreApplication.translate("OcrWindow", u"Open or drop a PDF. OCR runs only when requested.", None))
-        self.export_button.setText(QCoreApplication.translate("OcrWindow", u"Run all / Export PDF", None))
+        self.export_button.setText(QCoreApplication.translate("OcrWindow", u"Run OCR on PDF", None))
         self.toolbar.setWindowTitle("")
         self.tool_toolbar.setWindowTitle(QCoreApplication.translate("OcrWindow", u"Preview options", None))
     # retranslateUi

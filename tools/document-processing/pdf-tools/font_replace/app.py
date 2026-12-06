@@ -9,7 +9,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from utils.qt_styles import set_button_style, color_swatch_icon, set_text_style
 from utils.qt_widgets import configure_qt_application
 from utils import *
-from ..common.file_actions import choose_pdf_output
+from ..common.file_actions import choose_pdf_output, show_pdf_output
 from ..common.preferences import choose_open_file, remember_directory
 from ..common.file_drop import FileDropFilter
 from ..common.jobs import JobRunner
@@ -46,7 +46,7 @@ class CachedPage:
 
 
 class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
-    """Keep rules and previews in memory; only Export PDF writes document changes."""
+    """Keep rules and previews in memory; only applying rules writes document changes."""
 
     def __init__(self, entry: Path) -> None:
         super().__init__()
@@ -138,9 +138,14 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
             return
         idle = not self.runner.busy
         loaded = self.source is not None
-        self.left.setEnabled(idle)
-        self.close_button.setEnabled(loaded)
+        editable = not self.runner.blocks_editing
+        self.left.setEnabled(editable)
+        self.open_button.setEnabled(idle)
+        self.close_button.setEnabled(loaded and idle)
         self.panel.setEnabled(loaded)
+        for button in (self.panel.scan_pages, self.panel.scan_current, self.panel.scan_all,
+                       self.panel.installed_button, self.panel.file_button):
+            button.setEnabled(idle)
         self.rule_list.setEnabled(loaded)
         selected = self.rule_list.selectedItems()
         self.panel.update_button.setEnabled(len(selected) == 1)
@@ -149,13 +154,13 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
         index = self.rule_list.indexOfTopLevelItem(selected[0]) if len(selected) == 1 else -1
         self.up_button.setEnabled(index > 0)
         self.down_button.setEnabled(0 <= index < len(self.rules) - 1)
-        self.navigation.setEnabled(loaded and idle)
-        self.raw.setEnabled(loaded and idle and not self.mark_matches.isChecked())
-        self.mark_matches.setEnabled(loaded and idle)
-        self.mark_color_button.setEnabled(loaded and idle)
+        self.navigation.setEnabled(loaded and editable)
+        self.raw.setEnabled(loaded and editable and not self.mark_matches.isChecked())
+        self.mark_matches.setEnabled(loaded and editable)
+        self.mark_color_button.setEnabled(loaded and editable)
         self.export_button.setEnabled(loaded and idle and bool(self.rules))
-        self.toolbar.set_navigation_enabled(loaded and idle, self.current_page, self.page_count)
-        working = self.runner.busy and not self.runner.paused
+        self.toolbar.set_navigation_enabled(loaded and editable, self.current_page, self.page_count)
+        working = self.runner.blocks_editing and not self.runner.paused
         if working and not self._cursor_busy:
             QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.BusyCursor)
             self._cursor_busy = True
@@ -279,7 +284,7 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
         self._schedule_preview()
 
     def _commit_rule(self, add: bool) -> None:
-        if self.runner.busy or self.source is None:
+        if self.runner.blocks_editing or self.source is None:
             return
         try:
             rule = self.panel.read_rule()
@@ -321,7 +326,7 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
 
     def go_page(self, page: int) -> None:
         """Navigate a one-based physical page, retaining raw/fit choices."""
-        if self.runner.busy or not 1 <= page <= self.page_count:
+        if self.runner.blocks_editing or not 1 <= page <= self.page_count:
             return
         self.current_page = page
         self.toolbar.page_number.setValue(page)
@@ -361,7 +366,7 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
     def _schedule_preview(self, *_args: object) -> None:
         self.timer.stop()
         set_text_style(self.raw, "orange" if self.raw.isChecked() else None, bold=True)
-        if self.source is None or self.runner.busy:
+        if self.source is None or self.runner.blocks_editing:
             return
         raw = self.raw.isChecked()
         marked = self.mark_matches.isChecked()
@@ -380,7 +385,8 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
                 self._show(pixmap, cached.count, cached.recolored_runs)
                 return
         self.status.setText(f"Page {self.current_page}: waiting for {'original' if raw else 'processed'} preview…")
-        self.timer.start(0 if raw or not self.rules else PREVIEW_DELAY_MS)
+        if not self.runner.busy:
+            self.timer.start(0 if raw or not self.rules else PREVIEW_DELAY_MS)
 
     def _render(self) -> None:
         if QtWidgets.QApplication.activeModalWidget() is not None:
@@ -401,7 +407,8 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
                 "pixel_buffer": self.preview_buffer.name})
 
     def _show(self, pixmap: QtGui.QPixmap, count: int, recolored_runs: int = 0) -> None:
-        self.viewer.set_pixmap(pixmap, (str(self.source), self.current_page))
+        assert self.source is not None
+        self.viewer.set_pdf_page(pixmap, self.source, self.current_page, self.runner.entry, self.password)
         view = "Original — replacement rules are not shown" if self.raw.isChecked() else f"Processed — {self._result_summary(count, recolored_runs)}"
         if self.mark_matches.isChecked():
             view = f"Applied replacements + current matches — marked {self.mark_color.upper()} (this page only)"
@@ -419,6 +426,10 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
 
     def _completed(self, message: dict[str, Json]) -> None:
         kind = message.get("kind")
+        if (kind == "error" and self._request.get("operation") == "preview"
+                and self._request.get("page") != self.current_page):
+            self._schedule_preview()
+            return
         if kind == "cancelled":
             self.status.setText("Task cancelled. Adjust settings and try again.")
         elif kind == "error":
@@ -495,9 +506,10 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
             self.dirty = False
             self.status.setText(f"Saved: {message['path']}")
             summary = self._result_summary(int(cast(int, message["count"])), int(cast(int, message.get("recolored_runs", 0))))
-            QtWidgets.QMessageBox.information(self, "Export complete", f"{summary}\n{message['path']}")
+            show_pdf_output(self, "Export complete", f"{summary}\n{message['path']}", Path(str(message["path"])))
         elif kind == "no_matches":
             self.status.setText("No matching text; no PDF was written.")
+            QtWidgets.QApplication.alert(self)
             QtWidgets.QMessageBox.information(self, "No matching text", "No text matched these rules. No PDF was written.")
         self._enabled()
 

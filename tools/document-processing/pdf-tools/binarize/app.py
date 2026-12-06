@@ -20,7 +20,7 @@ from ..common.page_toolbar import TOOLBAR_STYLE, set_preview_tab_order
 from ..common.jobs import JobRunner
 from ..common.task_buttons import TaskButtons
 from ..common.file_drop import FileDropFilter
-from ..common.file_actions import choose_pdf_output
+from ..common.file_actions import choose_pdf_output, show_pdf_output
 from ..common.preferences import choose_open_file, choose_save_file, remember_directory
 from ..common.tooltips import TooltipFilter
 from ..common.range_input import PageRangeDialog
@@ -181,15 +181,15 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self.task_buttons = TaskButtons(self.runner)
         self.pause_button = self.task_buttons.pause_button
         self.cancel_button = self.task_buttons.stop_button
-        self.preview_export_button.clicked.connect(lambda: self._invoke(lambda: self._export(True)))
+        self.save_shown_page = self.viewer.addAction("Save shown page with binarizer settings",
+                                                    lambda: self._invoke(lambda: self._export(True)))
         self.export_button.clicked.connect(lambda: self._invoke(lambda: self._export(False)))
         self.task_slot.addWidget(self.task_buttons)
-        for button in (self.preview_export_button, self.export_button):
-            set_button_style(button, "blue")
+        set_button_style(self.export_button, "blue")
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setSizes([390, 1050])
         set_preview_tab_order(self.file_toolbar, self.left, self.view_toolbar, self.tool_toolbar, self.content,
-                              self.task_buttons, self.preview_export_button, self.export_button)
+                              self.task_buttons, self.export_button)
 
     def _resize_profile_list(self) -> None:
         """Double the former list height, bounded to four through twelve rows."""
@@ -222,28 +222,31 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
     def _refresh_enabled(self) -> None:
         loaded = self.project is not None
         idle = not self.runner.busy
-        self.profiles_box.setEnabled(loaded and idle)
-        self.settings.setEnabled(loaded and idle)
+        editable = loaded and not self.runner.blocks_editing
+        self.profiles_box.setEnabled(editable)
+        self.settings.setEnabled(editable)
         for button in (self.open_pdf_button, self.open_project_button):
             button.setEnabled(idle)
-        for widget in (self.save_project_button, self.save_as_button,
-                       self.original, self.auto_fit, self.show_regions, self.navigation, self.close_pdf_button):
+        for widget in (self.save_project_button, self.save_as_button, self.close_pdf_button):
             widget.setEnabled(loaded and idle)
-        for button in (self.preview_export_button, self.export_button):
-            button.setEnabled(loaded and idle and self.settings.valid)
+        for widget in (self.original, self.auto_fit, self.show_regions, self.navigation):
+            widget.setEnabled(editable)
+        self.export_button.setEnabled(loaded and idle and self.settings.valid)
+        self.save_shown_page.setEnabled(self.export_button.isEnabled() and not self._preview_requested
+                                        and self.project is not None and self._displayed_page == self.project.current_page)
         exporting = self.runner.busy and self._operation in (Operation.EXPORT, Operation.EXPORT_PAGE)
         self.progress_bar.setVisible(exporting)
         index = self.project.current_page if self.project else 0
         count = self.project.page_count if self.project else 0
-        self.view_toolbar.set_navigation_enabled(loaded and idle, index + 1, count)
+        self.view_toolbar.set_navigation_enabled(editable, index + 1, count)
         identity = self.project.assignments[index] if self.project else SKIP_ID
         for tab in range(self.settings.count() - 1):
             page = self.settings.widget(tab)
             if page is not None:
-                page.setEnabled(loaded and idle and identity != SKIP_ID)
+                page.setEnabled(editable and identity != SKIP_ID)
 
     def _busy_changed(self, busy: bool) -> None:
-        working = busy and not self.runner.paused
+        working = busy and not self.runner.previewing and not self.runner.paused
         if working and not self._cursor_busy:
             QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.BusyCursor)
             self._cursor_busy = True
@@ -449,7 +452,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
 
     def _profile_selected(self, current: QtWidgets.QTreeWidgetItem | None,
                           previous: QtWidgets.QTreeWidgetItem | None) -> None:
-        if self._loading or self.runner.busy or self.project is None or current is None:
+        if self._loading or self.runner.blocks_editing or self.project is None or current is None:
             return
         identity = str(current.data(0, PROFILE_ROLE))
         selected = self.navigation.selected_pages() or (self.project.current_page,)
@@ -467,7 +470,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self._profile_changed_preview()
 
     def _add_profile(self) -> None:
-        if self.project is None or self.runner.busy:
+        if self.project is None or self.runner.blocks_editing:
             return
         if not self.settings.commit_pending():
             return
@@ -490,7 +493,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
             self._error(str(exc))
 
     def _rename_profile(self, identity: str | None = None) -> None:
-        if self.project is None or self.runner.busy:
+        if self.project is None or self.runner.blocks_editing:
             return
         identity = identity or self.project.assignments[self.project.current_page]
         if identity in BUILTIN_IDS:
@@ -507,7 +510,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
                 self._error(str(exc))
 
     def _delete_profile(self, identity: str | None = None) -> None:
-        if self.project is None or self.runner.busy:
+        if self.project is None or self.runner.blocks_editing:
             return
         identity = identity or self.project.assignments[self.project.current_page]
         if identity in BUILTIN_IDS:
@@ -525,7 +528,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
             self._profile_changed_preview()
 
     def _apply_profile_pages(self, identity: str | None = None) -> None:
-        if self.project is None or self.runner.busy or not self.settings.commit_pending():
+        if self.project is None or self.runner.blocks_editing or not self.settings.commit_pending():
             return
         identity = identity or self.project.assignments[self.project.current_page]
         value, accepted = PageRangeDialog.get_text(
@@ -542,7 +545,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
 
     def _profile_menu(self, point: QtCore.QPoint) -> None:
         item = self.profile_list.itemAt(point)
-        if item is None or self.project is None or self.runner.busy:
+        if item is None or self.project is None or self.runner.blocks_editing:
             return
         identity = str(item.data(0, PROFILE_ROLE))
         menu = QtWidgets.QMenu(self)
@@ -582,7 +585,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self._refresh_enabled()
 
     def _settings_changed(self, config: Config) -> None:
-        if self._loading or self.runner.busy or self.project is None:
+        if self._loading or self.runner.blocks_editing or self.project is None:
             return
         identity = self.project.assignments[self.project.current_page]
         if identity == SKIP_ID:
@@ -592,7 +595,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self._profile_changed_preview()
 
     def _output_changed(self) -> None:
-        if self._loading or self.runner.busy or self.project is None:
+        if self._loading or self.runner.blocks_editing or self.project is None:
             return
         options = self.project.output
         old_region = options.region_input
@@ -625,7 +628,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
             index: Zero-based physical page number.
             preserve_selection: Keep the page-tree batch selection during tree navigation.
         """
-        if self.project is None or self.runner.busy or not 0 <= index < self.project.page_count:
+        if self.project is None or self.runner.blocks_editing or not 0 <= index < self.project.page_count:
             return
         if index == self.project.current_page:
             return
@@ -644,7 +647,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
             self.go_page(self.project.current_page + delta)
 
     def _original_changed(self, checked: bool) -> None:
-        if self._loading or self.runner.busy or self.project is None:
+        if self._loading or self.runner.blocks_editing or self.project is None:
             return
         if not self.settings.commit_pending():
             with QtCore.QSignalBlocker(self.original):
@@ -695,10 +698,11 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         if self.project is None or not self.settings.valid:
             return
         self._preview_requested = True
+        self.save_shown_page.setEnabled(False)
         self._preview_revision += 1
         self.preview_timer.stop()
         state = PreviewState.from_project(self.project)
-        if not self.runner.busy and (frame := self.preview_cache.get(state)) is not None:
+        if not self.runner.blocks_editing and (frame := self.preview_cache.get(state)) is not None:
             self._preview_requested = False
             self._display_preview(frame, cached=True)
             return
@@ -734,7 +738,9 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         if self.project is None:
             return
         state = PreviewState.from_project(self.project)
-        self.viewer.set_pixmap(frame.pixmap, (str(self.project.source), state.page))
+        self.viewer.set_pdf_page(frame.pixmap, self.project.source, state.page + 1, self.runner.entry,
+                                 self.password, token=(str(self.project.source), state.page))
+        self.save_shown_page.setEnabled(not self.runner.busy and self.settings.valid)
         self.navigation.load_images(frame.images, page_size=frame.page_size,
                                     preview_pixels=(frame.pixmap.width(), frame.pixmap.height()))
         self._regions_available = frame.matches_regions(state)
@@ -854,12 +860,17 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
                 sizes += f"\nSize change: {(after / before - 1) * 100:+.1f}%"
             if message.get("one_page"):
                 sizes += "\nBefore size refers to the complete source PDF; after size is this page only."
-            QtWidgets.QMessageBox.information(self, "PDF processing complete", f"Saved:\n{path}\n\n{sizes}")
-            if message.get("one_page") and self.open_saved_preview.isChecked():
+            open_path = show_pdf_output(self, "PDF processing complete", f"Saved:\n{path}\n\n{sizes}", Path(path))
+            if message.get("one_page") and self.open_saved_preview.isChecked() and not open_path:
                 QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(path))
         elif kind == "cancelled":
             self.status.setText("Conversion cancelled.")
         elif kind == "error":
+            if (operation == Operation.PREVIEW and self.project is not None
+                    and self._inflight_preview != PreviewState.from_project(self.project)):
+                self._inflight_preview = None
+                self._resume_preview()
+                return
             if operation == Operation.INSPECT and message.get("code") == "password":
                 password, accepted = QtWidgets.QInputDialog.getText(self, "PDF password", "Password:",
                                                                    QtWidgets.QLineEdit.EchoMode.Password)

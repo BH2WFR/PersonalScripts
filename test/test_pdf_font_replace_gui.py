@@ -551,7 +551,7 @@ class FontGuiTests(unittest.TestCase):
         self.settled(window)
         output = self.folder / "gui-output.pdf"
         with patch("personal_pdf_tools.font_replace.app.choose_pdf_output", return_value=(output, False)), \
-                patch.object(QtWidgets.QMessageBox, "information") as information:
+                patch("personal_pdf_tools.font_replace.app.show_pdf_output") as information:
             window._export()
             self.settled(window)
         information.assert_called_once()

@@ -2,11 +2,12 @@
 
 from contextlib import closing
 import importlib.util
+import math
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pymupdf
@@ -36,6 +37,9 @@ class OcrEngineTests(unittest.TestCase):
 
     def test_settings_validation(self) -> None:
         self.assertEqual(Settings.from_data(Settings().to_data()), Settings())
+        self.assertEqual(Settings().angle, "limited")
+        self.assertEqual(Settings.from_data({"angle": True}).angle, "full")
+        self.assertEqual(Settings.from_data({"angle": False}).angle, "off")
         self.assertEqual(Settings().languages, ("chinese", "english"))
         self.assertEqual(Settings.from_data({"language": "cjk"}), Settings())
         self.assertEqual(Settings.from_data({"language": "mixed", "languages": ["english"]}).languages, ("english",))
@@ -48,6 +52,41 @@ class OcrEngineTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Settings.from_data(data)
         self.assertEqual(Result.from_data(RESULT.to_data()), RESULT)
+
+    def test_orientation_restricts_flips_in_page_coordinates(self) -> None:
+        from rapidocr import RapidOCR
+
+        oriented_engine = entry.load_app("ocr.orientation").OrientedRapidOCR
+        # Simulate a classifier that requests 180° for every eligible crop.
+        # Tall boxes are rectified by RapidOCR with the positive vertical axis first.
+        image = np.zeros((100, 100, 3), dtype=np.uint8)
+        crop = np.arange(36, dtype=np.uint8).reshape(2, 6, 3)
+        for mode, tall, skew, expected, classify in (
+            ("limited", False, 0, 0, False), ("limited", False, -28, -28, False),
+            ("limited", True, -11, 79, False), ("limited", True, -9, -99, True),
+            ("limited", True, 9, -81, True), ("limited", True, 11, -79, False),
+            ("off", True, 0, 90, False), ("full", False, 0, 180, True),
+        ):
+            with self.subTest(mode=mode, tall=tall, skew=skew):
+                w, h = (12, 60) if tall else (60, 12)
+                corners = np.array([[0, 0], [w, 0], [w, h], [0, h]], dtype=np.float32)
+                cos, sin = math.cos(math.radians(skew)), math.sin(math.radians(skew))
+                boxes = np.array([corners @ [[cos, sin], [-sin, cos]] + 40], dtype=np.float32)
+                with patch.object(RapidOCR, "__init__", return_value=None):
+                    ocr = oriented_engine({}, mode)
+                ocr.cfg = Mock()
+                ocr.cfg.Cls.cls_thresh = .9
+                classified = Mock(cls_res=[("180", .99)])
+                with patch.object(RapidOCR, "crop_text_regions", return_value=[crop]), patch.object(
+                    ocr, "cls_and_rotate", return_value=([crop[::-1, ::-1]], classified)
+                ) as classifier:
+                    result = ocr.crop_text_regions(image, boxes)
+                self.assertEqual(classifier.called, classify)
+                dx, dy = boxes[0, 1] - boxes[0, 0]
+                error = (math.degrees(math.atan2(dy, dx)) - expected + 180) % 360 - 180
+                self.assertAlmostEqual(error, 0, places=4)
+                flipped = abs(expected - (skew + 90 * tall)) > 90
+                np.testing.assert_array_equal(result[0], crop[::-1, ::-1] if flipped else crop)
 
     def test_preprocessing_preserves_geometry_input_and_disabled_behavior(self) -> None:
         image = np.zeros((100, 120, 3), dtype=np.uint8)

@@ -191,7 +191,7 @@
            <item>
             <widget class="QPushButton" name="export_button">
              <property name="text">
-              <string>Export PDF</string>
+              <string>Replace fonts</string>
              </property>
             </widget>
            </item>

@@ -767,6 +767,27 @@ class System:
             subprocess.run(["xdg-open", abs_path], check=False)
 
     @staticmethod
+    def reveal_file(path: str | os.PathLike[str]) -> None:
+        """Show a file in Explorer or Finder, or open its parent on other desktops.
+
+        On Windows, call from a COM-initialized thread, such as the Qt GUI thread.
+        """
+        filename = os.path.abspath(path)
+        if sys.platform == "win32":
+            # OleDLL checks each HRESULT, including failure to parse a network path.
+            shell = ctypes.OleDLL("shell32")
+            item = ctypes.c_void_p()
+            shell.SHParseDisplayName(ctypes.c_wchar_p(filename), None, ctypes.byref(item), 0, None)
+            try:
+                shell.SHOpenFolderAndSelectItems(item, 0, None, 0)
+            finally:
+                ctypes.windll.ole32.CoTaskMemFree(item)
+        elif sys.platform == "darwin":
+            subprocess.run(["/usr/bin/open", "-R", filename], check=True, timeout=5)
+        else:
+            System.open_with_default_app(os.path.dirname(filename))
+
+    @staticmethod
     def notify(title: str, body: str) -> None:
         """Send a desktop notification (best-effort, silently fails)."""
         try:

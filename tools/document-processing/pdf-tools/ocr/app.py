@@ -7,7 +7,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from utils import *
 from utils.qt_styles import set_button_style, set_text_style
 from utils.qt_widgets import configure_qt_application
-from ..common.file_actions import choose_pdf_output
+from ..common.file_actions import choose_pdf_output, show_pdf_output
 from ..common.file_drop import FileDropFilter
 from ..common.jobs import JobRunner
 from ..common.page_toolbar import set_preview_tab_order
@@ -112,18 +112,21 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         if not hasattr(self, "export_button"):
             return
         idle, loaded = not self.runner.busy, self.source is not None
-        self.left.setEnabled(idle)
-        self.close_button.setEnabled(loaded)
-        self.scan_button.setEnabled(loaded and self.current_page - 1 not in self.ignored)
+        editable = not self.runner.blocks_editing
+        self.left.setEnabled(editable)
+        self.open_button.setEnabled(idle)
+        self.close_button.setEnabled(loaded and idle)
+        self.panel.manage_models.setEnabled(idle)
+        self.scan_button.setEnabled(loaded and idle and self.current_page - 1 not in self.ignored)
         self.export_button.setEnabled(loaded and idle)
         self.panel.add_pages.setEnabled(loaded)
         self.panel.add_current.setEnabled(loaded and self.current_page - 1 not in self.ignored)
         self.panel.remove_pages.setEnabled(bool(self.panel.ignored_list.selectedItems()))
         self.panel.clear_pages.setEnabled(bool(self.ignored))
-        self.navigation.setEnabled(loaded and idle)
-        self.original.setEnabled(loaded and idle)
-        self.toolbar.set_navigation_enabled(loaded and idle, self.current_page, self.page_count)
-        working = self.runner.busy and not self.runner.paused
+        self.navigation.setEnabled(loaded and editable)
+        self.original.setEnabled(loaded and editable)
+        self.toolbar.set_navigation_enabled(loaded and editable, self.current_page, self.page_count)
+        working = self.runner.blocks_editing and not self.runner.paused
         if working and not self._cursor_busy:
             QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.BusyCursor)
             self._cursor_busy = True
@@ -168,7 +171,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
 
     def _add_ignored_pages(self) -> None:
         """Validate a batch expression before merging it into the ignored-page list."""
-        if self.source is None or self.runner.busy:
+        if self.source is None or self.runner.blocks_editing:
             return
         self.timer.stop()
         text = ""
@@ -192,7 +195,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self._set_ignored([int(item.data(0, PAGE_ROLE)) for item in self.panel.ignored_list.selectedItems()], False)
 
     def _context_actions(self, menu: QtWidgets.QMenu, tree: QtWidgets.QTreeWidget, point: QtCore.QPoint) -> None:
-        if self.runner.busy:
+        if self.runner.blocks_editing:
             return
         item = tree.itemAt(point)
         if item is not None and not item.isSelected():
@@ -206,7 +209,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         menu.addAction("Include selected pages", lambda: self._set_ignored(pages, False))
 
     def _set_ignored(self, pages: list[int], ignored: bool) -> None:
-        if self.runner.busy or self.source is None:
+        if self.runner.blocks_editing or self.source is None:
             return
         indexes = {index for index in pages if 0 <= index < self.page_count}
         self.ignored = self.ignored | indexes if ignored else self.ignored - indexes
@@ -282,13 +285,14 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         if self.runner.busy:
             return
         self.runner.shutdown()
+        self.preview_buffer.close()
         self._reset()
         self.status.setText("Open or drop a PDF.")
         self._enabled()
 
     def go_page(self, number: int) -> None:
-        """Navigate only when idle; debounce rendering without queuing page tasks."""
-        if self.runner.busy or not 1 <= number <= self.page_count:
+        """Select a page during preview and debounce uncached renders."""
+        if self.runner.blocks_editing or not 1 <= number <= self.page_count:
             return
         self.current_page = number
         self.toolbar.page_number.setValue(number)
@@ -311,7 +315,8 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             shown = raw
         else:
             shown = overlay_text(raw, adjusted_result(result, self.settings), self.panel.preview_font, self.panel.color)
-        self.viewer.set_pixmap(shown, (str(self.source), self.current_page))
+        assert self.source is not None
+        self.viewer.set_pdf_page(shown, self.source, self.current_page, self.runner.entry, self.password)
         state = "Ignored" if self.current_page - 1 in self.ignored else "Not recognized" if result is None else f"{len(result.tokens)} text anchors"
         self.status.setText(f"Page {self.current_page} / {self.page_count} — {state}")
         set_text_style(self.original, "orange" if self.original.isChecked() else None)
@@ -366,6 +371,10 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             self._enabled()
             return
         kind = message.get("kind")
+        if (kind == "error" and self._request.get("operation") == "preview"
+                and self._request.get("page") != self.current_page):
+            self._render()
+            return
         if kind == "opened":
             self._reset()
             self.source = Path(str(self._request["path"]))
@@ -381,16 +390,19 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             number = int(cast(int, message["page"]))
             pixmap = self.preview_buffer.read(int(cast(int, message["width"])), int(cast(int, message["height"])))
             self.cache.put(number, pixmap)
-            self._show_cached()
+            if not self._show_cached():
+                self.timer.start(0)
         elif kind == "recognized":
             self._store_result(message)
+            QtWidgets.QApplication.alert(self)
             self.original.setChecked(False)
             if not self._show_cached():
                 self.timer.start()
         elif kind == "exported":
             self._show_cached()
             self.status.setText(f"Saved: {message['path']}")
-            QtWidgets.QMessageBox.information(self, "OCR complete", f"Added {message['count']} invisible text anchors.\n{message['path']}")
+            details = f"Added {message['count']} invisible text anchors.\n{message['path']}"
+            show_pdf_output(self, "OCR complete", details, Path(str(message["path"])))
         elif kind == "cancelled":
             self._show_cached()
             self.status.setText("Stopped. Completed OCR results remain available.")

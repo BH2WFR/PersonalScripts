@@ -8,7 +8,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from utils.qt_styles import set_button_style, on_theme_change, theme_text_color, theme_tint
 from utils.qt_widgets import configure_qt_application
 from utils import *
-from ..common.file_actions import choose_pdf_output
+from ..common.file_actions import choose_pdf_output, show_pdf_output
 from ..common.preferences import choose_open_file, remember_directory
 from ..common.file_drop import FileDropFilter
 from ..common.jobs import JobRunner
@@ -109,14 +109,16 @@ class SplitWindow(QtWidgets.QMainWindow, Ui_SplitWindow):
 
     def _enabled(self, *_args: object) -> None:
         idle, loaded = not self.runner.busy, self.source is not None
-        self.left.setEnabled(idle)
-        self.close_button.setEnabled(loaded)
+        editable = not self.runner.blocks_editing
+        self.left.setEnabled(editable)
+        self.open_button.setEnabled(idle)
+        self.close_button.setEnabled(loaded and idle)
         self.panel.general.setEnabled(loaded)
         self.panel.current.setEnabled(loaded and self._shown is not None)
-        self.navigation.setEnabled(loaded and idle)
+        self.navigation.setEnabled(loaded and editable)
         self.export_button.setEnabled(loaded and idle)
-        self.toolbar.set_navigation_enabled(loaded and idle, self.current_page, self.page_count)
-        working = self.runner.busy and not self.runner.paused
+        self.toolbar.set_navigation_enabled(loaded and editable, self.current_page, self.page_count)
+        working = self.runner.blocks_editing and not self.runner.paused
         if working and not self._cursor_busy:
             QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.BusyCursor)
             self._cursor_busy = True
@@ -240,7 +242,7 @@ class SplitWindow(QtWidgets.QMainWindow, Ui_SplitWindow):
         self.status.setText(f"Output: {count} pages; {kept} kept whole. Export removes page labels.")
 
     def _global_changed(self) -> None:
-        if self.source is None or self.runner.busy:
+        if self.source is None or self.runner.blocks_editing:
             return
         proposed = self.panel.read_settings()
         if proposed == self.settings:
@@ -327,7 +329,7 @@ class SplitWindow(QtWidgets.QMainWindow, Ui_SplitWindow):
 
     def go_page(self, page: int) -> None:
         """Jump to a one-based original page, using cached originals without a delay."""
-        if self.runner.busy or not 1 <= page <= self.page_count:
+        if self.runner.blocks_editing or not 1 <= page <= self.page_count:
             return
         changed = page != self.current_page
         self.current_page = page
@@ -337,7 +339,7 @@ class SplitWindow(QtWidgets.QMainWindow, Ui_SplitWindow):
 
     def _schedule_preview(self, *, reset_selection: bool = False) -> None:
         self.timer.stop()
-        if self.source is None or self.runner.busy:
+        if self.source is None or self.runner.blocks_editing:
             return
         cached = self.cache.get(self.current_page)
         if cached is not None:
@@ -348,7 +350,8 @@ class SplitWindow(QtWidgets.QMainWindow, Ui_SplitWindow):
             self.page_info.setText(f"Page {self.current_page} / {self.page_count}\nSize: loading…")
             # Original-only previews have no artificial debounce. One timer and
             # a busy guard prevent render queues during fast navigation.
-            self.timer.start(0)
+            if not self.runner.busy:
+                self.timer.start(0)
         self._enabled()
 
     def _render(self) -> None:
@@ -360,7 +363,8 @@ class SplitWindow(QtWidgets.QMainWindow, Ui_SplitWindow):
 
     def _show(self, page: CachedPage, *, reset_selection: bool = False) -> None:
         self._shown = page
-        self.viewer.set_pixmap(page.pixmap, (str(self.source), self.current_page))
+        assert self.source is not None
+        self.viewer.set_pdf_page(page.pixmap, self.source, self.current_page, self.runner.entry, self.password)
         self._load_page_controls(reset_selection=reset_selection)
         self._summary()
 
@@ -369,6 +373,10 @@ class SplitWindow(QtWidgets.QMainWindow, Ui_SplitWindow):
 
     def _completed(self, message: dict[str, Json]) -> None:
         kind = message.get("kind")
+        if (kind == "error" and self._request.get("operation") == "preview"
+                and self._request.get("page") != self.current_page):
+            self._schedule_preview()
+            return
         if kind == "cancelled":
             self.status.setText("Task cancelled. Adjust settings and export again.")
         elif kind == "error":
@@ -410,7 +418,7 @@ class SplitWindow(QtWidgets.QMainWindow, Ui_SplitWindow):
             if message.get("skipped_links"):
                 details += f"\nSkipped {message['skipped_links']} unsupported/unresolved links."
             self.status.setText(f"Saved: {message['path']}")
-            QtWidgets.QMessageBox.information(self, "Export complete", details)
+            show_pdf_output(self, "Export complete", details, Path(str(message["path"])))
         self._enabled()
 
     def _export(self) -> None:

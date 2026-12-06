@@ -2,13 +2,14 @@
 
 from dataclasses import asdict, dataclass, replace
 import math
-from typing import Any
+from typing import Any, Literal
 
 from .models import EXTENSIONS
 
 LANGUAGES = ("chinese", "english", "japanese", *EXTENSIONS)
 LANGUAGE_LABELS = {"chinese": "Chinese", "english": "English", "japanese": "Japanese",
                    **{key: title for key, (title, _) in EXTENSIONS.items()}}
+AngleMode = Literal["off", "limited", "full"]
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,7 @@ class Settings:
     box_threshold: float = .4
     unclip: float = 1.6
     score: float = .1
-    angle: bool = True
+    angle: AngleMode = "limited"
     tiled: bool = False
     tile_size: int = 1600
     tile_overlap: int = 20
@@ -52,7 +53,9 @@ class Settings:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
                 raise ValueError(f"{name} must be from {low} to {high}.")
-        for name in ("angle", "tiled", "english_characters", "grayscale"):
+        if self.angle not in ("off", "limited", "full"):
+            raise ValueError("Unknown text orientation mode.")
+        for name in ("tiled", "english_characters", "grayscale"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be a boolean.")
         if self.contrast not in ("off", "auto", "local") or self.denoise not in ("off", "median", "bilateral"):
@@ -79,6 +82,8 @@ class Settings:
     def from_data(cls, data: dict[str, Any]) -> "Settings":
         """Validate settings, rejecting unknown keys instead of silently ignoring them."""
         values = dict(data)
+        if isinstance(values.get("angle"), bool):
+            values["angle"] = "full" if values["angle"] else "off"
         legacy = values.pop("language", None)
         if "languages" not in values and legacy is not None:
             presets = {"cjk": ("chinese", "english"), "korean": ("english", "korean"), "mixed": ("chinese", "english", "japanese", "korean")}

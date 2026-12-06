@@ -54,7 +54,8 @@ class BookmarksTests(unittest.TestCase):
         cls.application.setStyle("Fusion")
 
     def setUp(self) -> None:
-        notice = patch.object(QtWidgets.QMessageBox, "information")
+        self.enterContext(patch.object(QtWidgets.QMessageBox, "information"))
+        notice = patch("personal_pdf_tools.bookmarks.app.show_pdf_output", return_value=False)
         self.notice = notice.start()
         self.addCleanup(notice.stop)
         self.real_warning = BookmarksWindow._show_recognition_warning
@@ -190,15 +191,14 @@ class BookmarksTests(unittest.TestCase):
             window._refresh_balance()  # A repeated refresh must not accumulate work.
             wait_for(lambda: window.balance_client.reply is None)
         self.assertEqual(requests, [{"method": "GET", "path": "/v1/user/balance", "authorization": "Bearer test-key"}])
-        self.assertEqual(window.balance_summary.text(), "API balance: CNY 12.3456")
         self.assertEqual(window.balance_status.text(), "API account balance: CNY 12.3456")
         self.assertIsNone(window.session)
         self.assertFalse(window._cursor_busy)
         window.api_key.setText("different-key")
-        self.assertNotIn("12.3456", window.balance_summary.text())
+        self.assertNotIn("12.3456", window.balance_status.text())
         window.api_url.setEditText("https://api.siliconflow.cn/v1")
         window._refresh_balance()
-        self.assertIn("unsupported", window.balance_summary.text())
+        self.assertIn("retired its balance endpoint", window.balance_status.text())
         self.assertEqual(len(requests), 1)
 
     def test_balance_failure_cancel_and_credential_change_never_show_stale_balance(self) -> None:
@@ -212,7 +212,7 @@ class BookmarksTests(unittest.TestCase):
                 window._refresh_balance()
                 self.assertTrue(window.viewer.navigation_enabled)
                 wait_for(lambda: window.balance_client.reply is None)
-            self.assertIn("unavailable", window.balance_summary.text())
+            self.assertIn("Balance query failed", window.balance_status.text())
             self.assertNotIn("test-key", window.balance_status.text())
             self.assertEqual(len(requests), 1)
         for action in ("cancel", "key", "timeout"):
@@ -232,7 +232,7 @@ class BookmarksTests(unittest.TestCase):
                     window.balance_client.timer.start(1)
                 wait_for(lambda: window.balance_client.reply is None)
                 QtTest.QTest.qWait(250)
-            self.assertNotIn("999", window.balance_summary.text())
+            self.assertNotIn("999", window.balance_status.text())
             self.assertTrue(window.balance_button.isEnabled())
         self.assertEqual(window.session.bookmarks, BookSession.from_data(before, self.folder).bookmarks)
 
@@ -253,7 +253,7 @@ class BookmarksTests(unittest.TestCase):
         self.assertEqual(len(requests), 2)
         self.assertIn("messages", requests[0])
         self.assertEqual(requests[1]["authorization"], "Bearer management-key")
-        self.assertEqual(window.balance_summary.text(), "API balance: USD 3.50")
+        self.assertEqual(window.balance_status.text(), "API account balance: USD 3.50")
         endpoint, requests = self.api_server(delay=.2)
         window.api_url.setEditText(endpoint)
         self.assertEqual(window.balance_key.text(), "")
@@ -1042,6 +1042,8 @@ class BookmarksTests(unittest.TestCase):
     def test_delete_then_recognize_uses_current_pages_and_printed_gaps(self) -> None:
         base, requests = self.api_server(replies=['- {page: 4, level: 1, title: "Printed four"}'])
         window = self.window()
+        with patch.object(QtWidgets.QInputDialog, "getText", return_value=("Cover", True)):
+            window.edit_label_action.trigger()
         window.pages.clearSelection()
         for index in (1, 4):
             window.pages.topLevelItem(index).setSelected(True)
@@ -1057,13 +1059,16 @@ class BookmarksTests(unittest.TestCase):
         window.toc_last.setValue(2)
         window._mark_toc()
         wait_for(lambda: not window.runner.busy and window._shown == (2, 0))
+        window.reset_page_labels.setChecked(True)
         window._run_all()
         wait_for(lambda: not window._running and not window.runner.busy)
         self.assertEqual(window.session.toc[2].status, Status.DONE)
         self.assertEqual(window.session.bookmarks[-1].page, 4)
         self.assertIn("Physical PDF page: 2", requests[0]["messages"][-1]["content"][0]["text"])
-        window._label_generate()
-        self.assertEqual(window.session.labels, ["1", "C1", "2", "4"])
+        self.assertEqual(window.session.labels, ["Cover", "C1", "2", "4"])
+        self.assertEqual(window.pages.topLevelItem(0).text(1), "Cover")
+        self.assertEqual(window.pages.topLevelItem(1).text(1), "C1")
+        self.assertEqual(window.pages.topLevelItem(3).text(1), "4")
 
     def test_delete_pages_ctrl_shift_selection_and_scoped_shortcut(self) -> None:
         window = self.window()
@@ -1191,8 +1196,12 @@ class BookmarksTests(unittest.TestCase):
         self.assertIn("# note", window.session.toc[1].draft)
         window._undo_bookmarks()
         self.assertEqual(window.session.bookmarks[0].title, "Generated")
-        window._label_generate()
-        self.assertEqual(window.session.labels[:4], ["C1", "C2", "1", "2"])
+        window.tabs.setCurrentWidget(window.labels_tab)
+        window.label_range.setText("2-3")
+        window.label_prefix.setText("P")
+        window.label_first.setValue(10)
+        window.label_numbered.click()
+        self.assertEqual(window.session.labels[:4], ["1", "P10", "P11", "4"])
         original_size = window.viewer._original.size()
         window.angle.setValue(2.5)
         window._rotation_changed()
@@ -1211,23 +1220,44 @@ class BookmarksTests(unittest.TestCase):
         window.api_url.setEditText(endpoint)
         window.api_model.setCurrentText("test-model")
         window.api_key.setText("test-key")
+        page_item = window.pages.topLevelItem(0)
+        refresh_balance = self.enterContext(patch.object(window, "_refresh_balance"))
+        self.assertFalse(window.refresh_balance_after_toc.isChecked())
+        self.assertFalse(window.reset_page_labels.isChecked())
+        original_labels = window.session.labels.copy()
         window._run_all()
         wait_for(lambda: not window._running and not window.runner.busy)
+        refresh_balance.assert_not_called()
+        self.assertEqual(window.session.labels, original_labels)
         self.assertEqual(len(requests), 2)
+        self.assertIs(window.pages.topLevelItem(0), page_item)
+        self.assertEqual(page_item.text(2), Status.DONE.value)
         self.assertEqual([entry.title for entry in window.session.bookmarks], ["Recognized 1", "Recognized 2"])
         self.assertEqual([entry.page for entry in window.session.bookmarks], [3, 4])
         self.assertIn("data:image/jpeg;base64,", json.dumps(requests[0]))
         self.assertNotIn("Recognized 1", json.dumps(requests[0]))
         self.assertIn("Recognized 1", json.dumps(requests[1]))
+        window.refresh_balance_after_toc.setChecked(True)
+        window.reset_page_labels.setChecked(True)
         window.go_page(1)
         wait_for(lambda: not window.runner.busy)
         window._retry()
         wait_for(lambda: not window._running and not window.runner.busy)
+        refresh_balance.assert_called_once_with()
+        self.assertEqual(window.session.labels, ["C1", "C2", "1", "2", "3", "4"])
         self.assertEqual(len(requests), 3)
         self.assertIn("Recognized 2", json.dumps(requests[2]))
         self.assertIn("RETRY this page", requests[2]["messages"][-1]["content"][0]["text"])
         self.assertEqual(len(window.session.bookmarks), 2)
         self.assertEqual(window.session.last_prompt_tokens, 321)
+
+    def test_toc_balance_preference_persists_between_windows(self) -> None:
+        window = self.window()
+        window.refresh_balance_after_toc.setChecked(True)
+        reopened = self.window()
+        self.assertTrue(reopened.refresh_balance_after_toc.isChecked())
+        reopened.refresh_balance_after_toc.setChecked(False)
+        self.assertFalse(self.window().refresh_balance_after_toc.isChecked())
 
     def test_recognition_first_click_commits_rotation_and_waits_for_preview(self) -> None:
         for button_name in ("run_button", "retry_button", "retry_all_button"):
@@ -1502,6 +1532,8 @@ class BookmarksTests(unittest.TestCase):
                 wait_for(lambda: not window.runner.busy)
                 window.api_url.setEditText(endpoint)
                 window.api_model.setCurrentText("test-model")
+                window.reset_page_labels.setChecked(True)
+                initial_labels = window.session.labels.copy()
                 window._run_all()
                 wait_for(lambda: len(requests) == 1)
                 window.pause_button.click()
@@ -1524,6 +1556,7 @@ class BookmarksTests(unittest.TestCase):
                 self.assertEqual(window.status.text(), "Paused")
                 self.assertEqual(window.session.toc[1].status, Status.DONE)
                 self.assertEqual(window.session.toc[2].status, Status.PENDING)
+                self.assertEqual(window.session.labels, initial_labels)
                 QtTest.QTest.qWait(100)
                 self.assertEqual(len(requests), 1)
                 self.assertTrue(window.pages.isEnabled())
@@ -1554,7 +1587,9 @@ class BookmarksTests(unittest.TestCase):
                 wait_for(lambda: not window.runner.busy)
                 self.assertEqual(window.session.current_page, 6)
                 target = window.tree.tree.topLevelItem(0)
-                self.assertFalse(target.flags() & QtCore.Qt.ItemFlag.ItemIsEditable)
+                window.tree.tree.setCurrentItem(target)
+                QtTest.QTest.keyClick(window.tree.tree, QtCore.Qt.Key.Key_F2)
+                self.assertNotEqual(window.tree.tree.state(), QtWidgets.QAbstractItemView.State.EditingState)
                 menu = window.tree._make_context_menu(target)
                 self.assertEqual([action.text() for action in menu.actions() if not action.isSeparator()],
                                  ["Expand all", "Collapse over level 3", "Go to bookmark"])
@@ -1567,6 +1602,8 @@ class BookmarksTests(unittest.TestCase):
                 wait_for(lambda: not window._running and not window.runner.busy)
                 self.assertEqual(window.session.toc[1].status, Status.DONE)
                 self.assertEqual(window.session.toc[2].status, Status.PENDING if stop else Status.DONE)
+                self.assertEqual(window.session.labels,
+                                 initial_labels if stop else ["C1", "C2", "3", "4", "5", "6"])
                 self.assertEqual(len(requests), 1 if stop else 2)
                 self.assertFalse(window._recognition_paused)
                 self.assertTrue(window.run_button.isEnabled())
@@ -1948,6 +1985,23 @@ class BookmarksTests(unittest.TestCase):
         self.assertIn("Outdent (keep order)", [action.text() for action in menu.actions()])
         self.assertIn("Outdent (move below parent)", [action.text() for action in menu.actions()])
 
+    def test_preview_keeps_sidebar_selection_and_coalesces_uncached_pages(self) -> None:
+        window = self.window()
+        with patch.object(window.runner, "start", wraps=window.runner.start) as submit, \
+                patch.object(window, "_show_preview", wraps=window._show_preview) as show:
+            window.go_page(2)
+            self.assertTrue(window.runner.previewing)
+            self.assertTrue(window.tabs.isEnabled())
+            self.assertTrue(window.pages.isEnabled())
+            self.assertTrue(window.tree.toolbar.isEnabled())
+            window.go_page(3)
+            window.go_page(4)
+            self.assertEqual(window.session.current_page, 4)
+            wait_for(lambda: not window.runner.busy)
+            self.assertEqual(window._shown, (4, 0))
+            self.assertEqual([call.args[0]["page"] for call in submit.call_args_list], [2, 4])
+            self.assertEqual([call.args[0] for call in show.call_args_list], [4])
+
     def test_cached_navigation_and_rotation_invalidation(self) -> None:
         window = self.window()
         window.go_page(2)
@@ -2043,10 +2097,11 @@ class BookmarksTests(unittest.TestCase):
 
     def test_export_overwrite_shows_completion(self) -> None:
         window = self.window()
+        self.assertEqual(window.export_button.text(), "Save As")
         target = self.folder / "existing.pdf"
         target.write_bytes(b"Old output")
         with patch("personal_pdf_tools.bookmarks.app.choose_pdf_output", return_value=(target, True)):
-            window._export()
+            window.export_button.click()
         wait_for(lambda: not window.runner.busy)
         self.assertIn(str(target), self.notice.call_args.args[2])
         with pymupdf.open(target) as document:

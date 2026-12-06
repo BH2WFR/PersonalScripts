@@ -149,7 +149,7 @@ class Ui_SplitWindow(object):
         self.page_info.setText(QCoreApplication.translate("SplitWindow", u"Page: \u2014\n"
 "Size: \u2014", None))
         self.status.setText(QCoreApplication.translate("SplitWindow", u"Open or drop a PDF to begin.", None))
-        self.export_button.setText(QCoreApplication.translate("SplitWindow", u"Export PDF", None))
+        self.export_button.setText(QCoreApplication.translate("SplitWindow", u"Split PDF", None))
         self.toolbar.setWindowTitle("")
         self.tool_toolbar.setWindowTitle(QCoreApplication.translate("SplitWindow", u"Preview options", None))
     # retranslateUi

@@ -32,6 +32,7 @@ class CropViewer(PageViewer):
 
     def set_crop(self, crop: Rectangle | None) -> None:
         """Show a full-page/sub-page red box, or hide it for non-directory pages."""
+        self._start = None
         self._crop = crop
         self._crop_item.setVisible(crop is not None)
         if crop is not None:

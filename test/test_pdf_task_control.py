@@ -15,7 +15,7 @@ from collections.abc import Callable
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtCore, QtTest, QtWidgets
+from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 import pymupdf
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +24,11 @@ from utils import *
 
 TOOLS = ROOT / "tools/document-processing"
 runpy.run_path(str(TOOLS / "pdf-binarizer.py"))["load_app"]("common.task_control")
+from personal_pdf_tools.binarize.app import BinarizeWindow
+from personal_pdf_tools.ocr.app import OcrWindow
+from personal_pdf_tools.common.viewer import PageViewer
+from personal_pdf_tools.common.preferences import remember_directory
+from personal_pdf_tools.common.file_actions import show_pdf_output
 from personal_pdf_tools.common.jobs import JobRunner
 from personal_pdf_tools.common.task_control import Cancelled, TaskControl
 from personal_pdf_tools.bookmarks.app import BookmarksWindow
@@ -40,6 +45,30 @@ def wait_for(predicate: Callable[[], bool], timeout: float = 20) -> None:
             raise AssertionError("Timed out waiting for task control state.")
         QtWidgets.QApplication.processEvents()
         QtTest.QTest.qWait(10)
+
+
+def select_preview_action(viewer: PageViewer, name: str) -> list[str]:
+    """Open the viewport context menu and activate a named item through Qt."""
+    seen: list[str] = []
+
+    def choose() -> None:
+        menu = QtWidgets.QApplication.activePopupWidget()
+        if isinstance(menu, QtWidgets.QMenu):
+            actions = menu.actions()
+            seen.extend(action.text() for action in actions)
+            action = next((item for item in actions if item.text() == name), None)
+            if action is None or not action.isEnabled():
+                menu.close()
+            else:
+                menu.setActiveAction(action)
+                QtTest.QTest.keyClick(menu, QtCore.Qt.Key.Key_Return)
+
+    point = viewer.viewport().rect().center()
+    event = QtGui.QContextMenuEvent(QtGui.QContextMenuEvent.Reason.Mouse, point,
+                                    viewer.viewport().mapToGlobal(point))
+    QtCore.QTimer.singleShot(0, choose)
+    QtWidgets.QApplication.sendEvent(viewer.viewport(), event)
+    return seen
 
 
 class TaskControlTests(unittest.TestCase):
@@ -78,7 +107,7 @@ class TaskControlTests(unittest.TestCase):
         for window_class, entry in ((SplitWindow, "pdf-page-splitter.py"),
                                     (FontReplaceWindow, "pdf-font-replacer.py"),
                                     (BookmarksWindow, "pdf-bookmark-editor.py")):
-            with self.subTest(tool=entry), patch.object(QtWidgets.QMessageBox, "information"):
+            with self.subTest(tool=entry), patch.object(QtWidgets.QMessageBox, "exec", return_value=0):
                 window = window_class(TOOLS / entry)
                 self.addCleanup(self.close_window, window)
                 window.show()
@@ -130,6 +159,189 @@ class TaskControlTests(unittest.TestCase):
                         self.assertEqual(output.read_bytes(), b"existing output")
                 with Pdf.open_document(output, interactive=False) as (document, _):
                     self.assertGreaterEqual(document.page_count, 3)
+
+    def test_close_open_different_pdf_and_process_beside_new_source(self) -> None:
+        second = self.folder / "other folder" / "第二份.pdf"
+        second.parent.mkdir()
+        with pymupdf.open() as document:
+            document.new_page().insert_text((20, 30), "Second document")
+            document.save(second)
+
+        for window_class, entry, suffix in (
+                (BinarizeWindow, "pdf-binarizer", "_binary"),
+                (BookmarksWindow, "pdf-bookmark-editor", "_bookmarked"),
+                (FontReplaceWindow, "pdf-font-replacer", "_fonts"),
+                (OcrWindow, "pdf-ocr", "_ocr"),
+                (SplitWindow, "pdf-page-splitter", "_split")):
+            with self.subTest(tool=entry), patch.object(QtWidgets.QApplication, "alert") as alert:
+                window = window_class(TOOLS / f"{entry}.py")
+                self.addCleanup(self.close_window, window)
+                window.show()
+                for source in (self.source, second):
+                    with patch.object(QtWidgets.QFileDialog, "getOpenFileName", return_value=(str(source), "")):
+                        opener = window.open_pdf_button if isinstance(window, BinarizeWindow) else window.open_button
+                        opener.click()
+                    wait_for(lambda: self.idle(window) and window.viewer._token is not None
+                             and window.viewer._token[0] == str(source))
+                    if source == self.source:
+                        closer = (window.close_pdf_button if isinstance(window, (BookmarksWindow, BinarizeWindow))
+                                  else window.close_button)
+                        closer.click()
+                        self.assertTrue(window.isVisible())
+                        self.assertIsNone(window.viewer._token)
+                        self.assertFalse(window.export_button.isEnabled())
+                        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+                if isinstance(window, FontReplaceWindow):
+                    window.rules = [ReplacementRule(color_only=True, color="#123456")]
+                    window._enabled()
+                elif isinstance(window, OcrWindow):
+                    window._set_ignored([0], True)  # Exercise PDF output without installing OCR models.
+                remember_directory(window, "save-pdf", self.source)
+                output = second.with_name(f"{second.stem}{suffix}.pdf")
+                alert.assert_not_called()
+                with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(output), "")) as save, \
+                        patch.object(QtWidgets.QMessageBox, "exec", return_value=0) as completed:
+                    window.export_button.click()
+                    self.assertEqual(Path(save.call_args.args[2]), output)
+                    wait_for(lambda: output.is_file() and self.idle(window))
+                completed.assert_called_once()
+                alert.assert_called_once_with(window)
+                with Pdf.open_document(output, interactive=False) as (result, _):
+                    self.assertEqual(result.page_count, 2 if isinstance(window, SplitWindow) else 1)
+
+    def test_completion_dialog_opens_only_the_chosen_output(self) -> None:
+        parent = QtWidgets.QWidget()
+        output = self.folder / "目录 with spaces" / "result.pdf"
+        message = f"Saved:\n{output}"
+        for choice in ("OK", "Open path", "Escape"):
+            with self.subTest(choice=choice), patch.object(System, "reveal_file") as reveal:
+                seen: list[tuple[str, set[str]]] = []
+
+                def choose() -> None:
+                    box = QtWidgets.QApplication.activeModalWidget()
+                    if isinstance(box, QtWidgets.QMessageBox):
+                        actions = {button.text(): button for button in box.buttons()}
+                        seen.append((box.text(), set(actions)))
+                        if choice in actions:
+                            actions[choice].click()
+                        else:
+                            QtTest.QTest.keyClick(box, QtCore.Qt.Key.Key_Escape)
+
+                QtCore.QTimer.singleShot(0, choose)
+                self.assertEqual(show_pdf_output(parent, "Processing complete", message, output),
+                                 choice == "Open path")
+                self.assertEqual(seen, [(message, {"OK", "Open path"})])
+                if choice == "Open path":
+                    reveal.assert_called_once_with(output)
+                else:
+                    reveal.assert_not_called()
+
+    def test_preview_context_menu_outputs_in_all_five_tools(self) -> None:
+        """Drive real viewport menus and check the content of each output format."""
+        slot_errors = self.enterContext(patch.object(sys, "excepthook"))
+        source = self.folder / "预览.pdf"
+        with pymupdf.open() as fixture:
+            fixture.new_page()
+            page = fixture.new_page(width=300, height=200)
+            page.draw_rect(pymupdf.Rect(50, 50, 100, 100), color=(0, .5, 1))
+            page.insert_text((20, 30), "Page 2")
+            page.set_rotation(90)
+            fixture.save(source)
+        labels = ["Save this page as PDF (source)", "Save this page as PDF (image)", "Save this page as PNG",
+                  "", "Copy this page as image"]
+        for window_class, entry in ((BinarizeWindow, "pdf-binarizer"), (BookmarksWindow, "pdf-bookmark-editor"),
+                                    (FontReplaceWindow, "pdf-font-replacer"), (OcrWindow, "pdf-ocr"),
+                                    (SplitWindow, "pdf-page-splitter")):
+            with self.subTest(tool=entry):
+                window = window_class(TOOLS / f"{entry}.py")
+                self.addCleanup(self.close_window, window)
+                window.show()
+                window.open_path(source)
+                wait_for(lambda: window.viewer._pdf_page is not None and self.idle(window))
+                window.go_page(1 if isinstance(window, BinarizeWindow) else 2)
+                wait_for(lambda: window.viewer._pdf_page is not None and
+                         window.viewer._pdf_page.number == 2 and self.idle(window))
+                viewer = window.viewer
+                viewer.set_zoom(10)
+                viewer.set_regions([(.1, .1, .5, .5)])
+                expected = viewer._original.toImage().convertToFormat(QtGui.QImage.Format.Format_RGB888)
+                wanted_labels = labels + (["", "Save shown page with binarizer settings"]
+                                           if isinstance(window, BinarizeWindow) else [])
+                for name in (labels[0], labels[1], labels[2], labels[4]):
+                    with self.subTest(action=name):
+                        filename = f"{entry}-{labels.index(name)}" + (".png" if name == labels[2] else ".pdf")
+                        output = self.folder / filename
+                        with patch.object(QtWidgets.QFileDialog, "getSaveFileName",
+                                          return_value=(str(output), "")) as select, \
+                                patch("personal_pdf_tools.common.page_menu.show_pdf_output") as complete, \
+                                patch.object(QtWidgets.QMessageBox, "warning") as warning:
+                            seen = select_preview_action(viewer, name)
+                        self.assertEqual(seen, wanted_labels)
+                        warning.assert_not_called()
+                        if name == labels[4]:
+                            select.assert_not_called()
+                            clipboard = self.application.clipboard().image()
+                            self.assertEqual(clipboard.convertToFormat(expected.format()), expected)
+                            continue
+                        default = Path(select.call_args.args[2])
+                        self.assertEqual(default.parent, source.parent)
+                        self.assertIn("_p2", default.name)
+                        complete.assert_called_once()
+                        if name == labels[2]:
+                            self.assertEqual(QtGui.QImage(str(output)).convertToFormat(expected.format()), expected)
+                            continue
+                        with Pdf.open_document(output, interactive=False) as (document, _):
+                            self.assertEqual(document.page_count, 1)
+                            self.assertEqual(document[0].rect, pymupdf.Rect(0, 0, 200, 300))
+                            if name == labels[0]:
+                                self.assertEqual(document[0].get_text().strip(), "Page 2")
+                                self.assertTrue(document[0].get_drawings())
+                            else:
+                                self.assertEqual(document[0].get_text(), "")
+                                image, = document[0].get_images()
+                                self.assertEqual(image[2:4], (expected.width(), expected.height()))
+                                raster = pymupdf.Pixmap(document, image[0])
+                                actual = QtGui.QImage(raster.samples, raster.width, raster.height, raster.stride,
+                                                      QtGui.QImage.Format.Format_RGB888).copy()
+                                self.assertEqual(actual, expected)
+
+                if isinstance(window, BinarizeWindow):
+                    output = self.folder / "profile-page.pdf"
+                    window.open_saved_preview.setChecked(False)
+                    with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(output), "")), \
+                            patch("personal_pdf_tools.binarize.app.show_pdf_output") as completed:
+                        select_preview_action(viewer, wanted_labels[-1])
+                        wait_for(lambda: self.idle(window) and output.exists())
+                        completed.assert_called_once()
+                    with Pdf.open_document(output, interactive=False) as (document, _):
+                        self.assertEqual(document.page_count, 1)
+                        self.assertEqual(document[0].get_text().strip(), "Page 2")
+                slot_errors.assert_not_called()
+
+    def test_source_page_save_keeps_mapping_and_password_while_dialog_is_open(self) -> None:
+        source = self.folder / "locked.pdf"
+        output = self.folder / "extracted.pdf"
+        with Pdf.open_document(self.source, interactive=False) as (document, _):
+            document.save(source, encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="owner", user_pw="reader")
+        viewer = PageViewer()
+        self.addCleanup(viewer.close)
+        pixmap = QtGui.QPixmap(100, 100)
+        pixmap.fill(QtCore.Qt.GlobalColor.white)
+        viewer.set_pdf_page(pixmap, source, 1, TOOLS / "pdf-bookmark-editor.py", "reader", source_number=3)
+        viewer.show()
+
+        def choose_destination(*args: object, **kwargs: object) -> tuple[str, str]:
+            viewer.clear()
+            return str(output), ""
+
+        with patch.object(QtWidgets.QFileDialog, "getSaveFileName", side_effect=choose_destination), \
+                patch("personal_pdf_tools.common.page_menu.show_pdf_output") as complete:
+            select_preview_action(viewer, "Save this page as PDF (source)")
+            complete.assert_called_once()
+        self.assertIsNone(viewer._pdf_page)
+        with Pdf.open_document(output, interactive=False) as (document, _):
+            self.assertEqual(document[0].get_text().strip(), "Page 3")
 
     def test_cancel_during_save_never_publishes_stage(self) -> None:
         cancel = self.folder / "stop"

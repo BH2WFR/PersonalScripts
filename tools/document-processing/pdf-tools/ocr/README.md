@@ -170,6 +170,23 @@ page results remain available after stopping. Native inference must finish its
 current call; model downloads have chunk-level checkpoints. Pixel previews use the shared
 512 MiB/100-page cache. No whole-book image cache is retained.
 
+**Text orientation** controls the reading direction of each detected line.
+All modes straighten the detected quadrilateral before recognition.
+
+- **Off** uses the detector's crop orientation without a classification pass.
+- **−100° to +100°** (default for new settings) measures the line direction
+  relative to the displayed page's rightward horizontal. Upright and moderately
+  slanted lines keep the in-range direction. Within 10° of vertical, both
+  directions fit, so the classifier chooses between them.
+- **All directions** also allows upside-down horizontal or slanted text. Use
+  it for scans containing inverted material. The classifier can flip an
+  upright line in error.
+
+These modes apply to PDF OCR and local image text OCR. Existing checked and
+unchecked preferences map to All directions and Off, respectively. Orientation
+is estimated per detected line. Accuracy depends on the detector finding
+the line and, where both readings are allowed, on the classifier.
+
 ## Tiles, anchors and preprocessing
 
 Tiled recognition is off by default. When enabled, a page is rendered once

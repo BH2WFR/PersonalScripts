@@ -184,7 +184,7 @@ class Ui_FontReplaceWindow(object):
         self.up_button.setText(QCoreApplication.translate("FontReplaceWindow", u"\u2191", None))
         self.down_button.setText(QCoreApplication.translate("FontReplaceWindow", u"\u2193", None))
         self.status.setText(QCoreApplication.translate("FontReplaceWindow", u"Open or drop a PDF to begin.", None))
-        self.export_button.setText(QCoreApplication.translate("FontReplaceWindow", u"Export PDF", None))
+        self.export_button.setText(QCoreApplication.translate("FontReplaceWindow", u"Replace fonts", None))
         self.toolbar.setWindowTitle("")
         self.tool_toolbar.setWindowTitle(QCoreApplication.translate("FontReplaceWindow", u"Preview options", None))
     # retranslateUi

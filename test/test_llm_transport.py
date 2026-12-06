@@ -295,11 +295,13 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(len(self.requests), 1)
 
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from PySide6 import QtCore, QtWidgets
+        from PySide6 import QtCore, QtNetwork, QtWidgets
         application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         assert isinstance(application, QtWidgets.QApplication)
         application.setStyle("Fusion")
         client = Llm.create_qt_client()
+        if sys.platform == "win32" and "schannel" in QtNetwork.QSslSocket.availableBackends():
+            self.assertEqual(QtNetwork.QSslSocket.activeBackend(), "schannel")
         loop = QtCore.QEventLoop()
         results: list[tuple[list[str], str]] = []
 

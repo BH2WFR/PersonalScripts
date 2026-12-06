@@ -17,6 +17,7 @@ Implementation: [environment.py](../environment.py), [system.py](../system.py), 
 | Print env info (conda, python, shell) | `Environment.print_env_info(probe_versions=..., show_elevation=...)`. The launcher enables `show_elevation` to display process elevation below Arch. Disabling version probes avoids starting external tools. Conda details appear only for a Conda interpreter. |
 | Desktop notification | `System.notify(title, body)` |
 | Open a file in the default app | `System.open_with_default_app(path)` |
+| Reveal a file in its folder | `System.reveal_file(path)` selects the file in Explorer or Finder and opens its parent on other desktops. Shared by the PDF completion dialog and Window Inspector. On Windows the GUI thread provides COM initialization. |
 | Open a URL safely (headless-safe) | `System.open_browser_safe(url)` |
 | Resolve `$VAR` / `{{placeholders}}` in paths | `Paths.resolve_vars(path, schema_dir=..., script_dir=...)` |
 | Locate downloaded resource packs | `Paths.dependencies_directory() -> Path` returns `deps/` under the source project root or beside a standalone executable. Callers select the resource subdirectory and create it when writing. |

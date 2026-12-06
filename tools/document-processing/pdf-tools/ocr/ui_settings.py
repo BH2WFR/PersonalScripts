@@ -176,10 +176,15 @@ class Ui_SettingsPanel(object):
 
         self.recognition_form.setWidget(6, QFormLayout.FieldRole, self.score)
 
-        self.angle = QCheckBox(self.recognition_group)
+        self.angle_label = QLabel(self.recognition_group)
+        self.angle_label.setObjectName(u"angle_label")
+
+        self.recognition_form.setWidget(7, QFormLayout.LabelRole, self.angle_label)
+
+        self.angle = NoWheelComboBox(self.recognition_group)
         self.angle.setObjectName(u"angle")
 
-        self.recognition_form.setWidget(7, QFormLayout.SpanningRole, self.angle)
+        self.recognition_form.setWidget(7, QFormLayout.FieldRole, self.angle)
 
 
         self.ocr_form.setWidget(6, QFormLayout.SpanningRole, self.recognition_group)
@@ -391,6 +396,7 @@ class Ui_SettingsPanel(object):
         self.box_threshold_label.setBuddy(self.box_threshold)
         self.unclip_label.setBuddy(self.unclip)
         self.score_label.setBuddy(self.score)
+        self.angle_label.setBuddy(self.angle)
         self.tile_size_label.setBuddy(self.tile_size)
         self.tile_overlap_label.setBuddy(self.tile_overlap)
         self.english_label.setBuddy(self.english)
@@ -425,7 +431,7 @@ class Ui_SettingsPanel(object):
         self.box_threshold_label.setText(QCoreApplication.translate("SettingsPanel", u"Box threshold", None))
         self.unclip_label.setText(QCoreApplication.translate("SettingsPanel", u"Box expansion", None))
         self.score_label.setText(QCoreApplication.translate("SettingsPanel", u"Minimum text score", None))
-        self.angle.setText(QCoreApplication.translate("SettingsPanel", u"Text angle classification", None))
+        self.angle_label.setText(QCoreApplication.translate("SettingsPanel", u"Text orientation", None))
         self.ocr_note.setText(QCoreApplication.translate("SettingsPanel", u"Existing text is retained. OCR adds invisible text only.\n"
 "Recognition and preprocessing changes clear results; anchor margins and preview appearance do not.", None))
         SettingsPanel.setTabText(SettingsPanel.indexOf(self.ocr_scroll), QCoreApplication.translate("SettingsPanel", u"OCR", None))

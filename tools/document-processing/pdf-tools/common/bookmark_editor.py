@@ -162,16 +162,11 @@ class BookmarkEditor(QtWidgets.QWidget):
         self._navigation_timer.stop()
         if self.toolbar is not None:
             self.toolbar.setEnabled(enabled)
+        # Rows retain their editing capability. Lock user edits at the view
+        # so finishing recognition never mutates the newly populated outline.
         self._update_edit_triggers()
         self.tree.setDragDropMode(QtWidgets.QAbstractItemView.DragDropMode.InternalMove if enabled
                                   else QtWidgets.QAbstractItemView.DragDropMode.NoDragDrop)
-        with QtCore.QSignalBlocker(self.tree):
-            iterator = QtWidgets.QTreeWidgetItemIterator(self.tree)
-            while (item := iterator.value()) is not None:
-                flags = item.flags()
-                item.setFlags(flags | QtCore.Qt.ItemFlag.ItemIsEditable if enabled
-                              else flags & ~QtCore.Qt.ItemFlag.ItemIsEditable)
-                iterator += 1
 
     def load(self, rows: list[OutlineRow]) -> None:
         """Replace displayed rows without emitting edits; preserve selected IDs."""
@@ -198,7 +193,7 @@ class BookmarkEditor(QtWidgets.QWidget):
         item = QtWidgets.QTreeWidgetItem(values)
         item.setData(0, IDENTITY_ROLE, row.id)
         set_bookmark_tooltip(item, row.title, row.level, row.page)
-        if self._editing_enabled:
+        if self.editable:
             item.setFlags(item.flags() | QtCore.Qt.ItemFlag.ItemIsEditable)
         return item
 

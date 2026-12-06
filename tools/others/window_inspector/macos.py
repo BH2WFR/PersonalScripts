@@ -5,6 +5,7 @@ import time
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from utils import System
 from utils._window_target_macos import (
     A, AX, CG, _attribute, _ax_window, _ax_windows, _geometry, _record, _rect, _window_id,
     application_target as application_target, at_pointer as at_pointer, checked as checked,
@@ -204,4 +205,4 @@ end tell
 end run'''
         subprocess.run(["/usr/bin/osascript", "-e", script, path], check=True, timeout=15)
     else:
-        subprocess.run(["/usr/bin/open", "-R", path], check=True, timeout=5)
+        System.reveal_file(path)

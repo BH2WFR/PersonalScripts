@@ -231,27 +231,34 @@
            </widget>
           </item>
           <item row="9" column="0" colspan="2">
+           <widget class="QCheckBox" name="reset_page_labels">
+            <property name="text">
+             <string>Reset page labels after recognition</string>
+            </property>
+           </widget>
+          </item>
+          <item row="10" column="0" colspan="2">
            <widget class="QCheckBox" name="clear_context">
             <property name="text">
              <string>Clear conversation before this run / retry</string>
             </property>
            </widget>
           </item>
-          <item row="10" column="0" colspan="2">
+          <item row="11" column="0" colspan="2">
            <widget class="QCheckBox" name="only_pending">
             <property name="text">
              <string>Run only pending / failed pages</string>
             </property>
            </widget>
           </item>
-          <item row="11" column="0" colspan="2">
+          <item row="12" column="0" colspan="2">
            <widget class="QCheckBox" name="append_existing">
             <property name="text">
              <string>Keep existing PDF bookmarks</string>
             </property>
            </widget>
           </item>
-          <item row="12" column="0" colspan="2">
+          <item row="13" column="0" colspan="2">
            <layout class="QHBoxLayout" name="outline_actions">
             <item>
              <widget class="QPushButton" name="add_roots">
@@ -340,13 +347,6 @@
             <widget class="QPushButton" name="label_clear_all">
              <property name="text">
               <string>Clear all labels</string>
-             </property>
-            </widget>
-           </item>
-           <item row="1" column="1">
-            <widget class="QPushButton" name="generate_labels">
-             <property name="text">
-              <string>Generate TOC + body labels</string>
              </property>
             </widget>
            </item>
@@ -602,7 +602,7 @@
           </widget>
          </item>
          <item>
-          <layout class="QHBoxLayout" name="footer" stretch="1,0,0,0,0">
+          <layout class="QHBoxLayout" name="footer" stretch="1,0,0,0">
            <item>
             <widget class="QLabel" name="status">
              <property name="text">
@@ -636,16 +636,9 @@
             <layout class="QHBoxLayout" name="task_slot" />
            </item>
            <item>
-            <widget class="QLabel" name="balance_summary">
-             <property name="text">
-              <string>API balance: not queried</string>
-             </property>
-            </widget>
-           </item>
-           <item>
             <widget class="QPushButton" name="export_button">
              <property name="text">
-              <string>Export PDF</string>
+              <string>Save As</string>
              </property>
             </widget>
            </item>

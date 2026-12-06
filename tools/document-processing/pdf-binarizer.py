@@ -84,6 +84,8 @@ def main() -> int:
         print(HELP)
         return 0
     try:
+        if "--pdf-page-worker" in sys.argv:
+            return cast(Callable[[], int], load_app("common.page_export").main)()
         if WORKER_ARGUMENT in sys.argv:
             return cast(Callable[[], int], load_app("binarize.worker").main)()
         application = load_app()
