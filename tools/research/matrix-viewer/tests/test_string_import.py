@@ -14,8 +14,9 @@ from scipy.io import savemat
 from fixture_store import fixture_directory
 from test_data_model import model
 
-catalog = importlib.import_module("personal_matrix_viewer.import_catalog")
-workspace = importlib.import_module("personal_matrix_viewer.workspace")
+catalog = importlib.import_module("personal_matrix_viewer.formats.import_catalog")
+workspace = importlib.import_module("personal_matrix_viewer.core.workspace")
+loader = importlib.import_module("personal_matrix_viewer.formats.document_loader")
 
 
 class StringImportTests(TestCase):
@@ -38,7 +39,7 @@ class StringImportTests(TestCase):
                 key = "words" if suffix == "npz" else None
                 inspected = catalog.inspect_source(path)
                 self.assertFalse(inspected.members[0].error)
-                loaded = workspace.load_file(path, choices=(catalog.ImportChoice(key),))
+                loaded = loader.load_file(path, choices=(catalog.ImportChoice(key),))
                 doc = loaded.documents[0]
                 self.assertTrue(doc.is_text)
                 self.assertEqual(doc.array.dtype, values.dtype)
@@ -68,7 +69,7 @@ class StringImportTests(TestCase):
             node.attrs["MATLAB_class"] = np.bytes_("char")
         for path, expected in ((legacy, np.array([list("hello"), list("world")])), (modern, values)):
             self.assertFalse(catalog.inspect_source(path).members[0].error)
-            doc = model.load_document(path, "words")
+            doc = loader.load_document(path, "words")
             self.assertTrue(doc.is_text)
             np.testing.assert_array_equal(doc.array, expected)
             self.assertEqual(model.default_selection(doc).mode, model.ViewMode.RAW)
@@ -81,6 +82,6 @@ class StringImportTests(TestCase):
             path = self.folder / f"invalid-{index}.npy"
             np.save(path, values)
             with self.subTest(index=index), self.assertRaises(ValueError):
-                model.load_document(path, allow_3d=True)
+                loader.load_document(path, allow_3d=True)
             with self.assertRaises(ValueError):
                 catalog.inspect_source(path)

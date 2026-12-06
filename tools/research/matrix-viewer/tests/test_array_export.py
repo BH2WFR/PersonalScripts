@@ -20,7 +20,7 @@ if "personal_matrix_viewer" not in sys.modules:
     package = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = package
     spec.loader.exec_module(package)
-model = importlib.import_module("personal_matrix_viewer.data_model")
+model = importlib.import_module("personal_matrix_viewer.core.data_model")
 
 
 class ArrayExportTests(unittest.TestCase):

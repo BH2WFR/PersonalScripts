@@ -472,7 +472,7 @@ def main() -> int:
             package = importlib.util.module_from_spec(spec)
             sys.modules[PACKAGE_NAME] = package
             spec.loader.exec_module(package)
-        app_module = importlib.import_module(f"{PACKAGE_NAME}.app")
+        app_module = importlib.import_module(f"{PACKAGE_NAME}.application.app")
     except ImportError as exc:
         print(f"{FLRed}Viewer dependency could not be imported: {exc}{CRst}")
         print(f"Install with: conda run -n base python -m pip install {DEPENDENCIES}")

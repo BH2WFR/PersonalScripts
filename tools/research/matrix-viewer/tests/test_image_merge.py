@@ -15,9 +15,9 @@ from PIL import Image
 
 from test_data_model import model
 
-merge = importlib.import_module("personal_matrix_viewer.image_merge")
-exporting = importlib.import_module("personal_matrix_viewer.exporting")
-components = importlib.import_module("personal_matrix_viewer.complex_merge")
+merge = importlib.import_module("personal_matrix_viewer.processing.image_merge")
+exporting = importlib.import_module("personal_matrix_viewer.formats.exporting")
+components = importlib.import_module("personal_matrix_viewer.processing.complex_merge")
 
 
 def candidate(values: np.ndarray, label: str = "source") -> components.MergeInput:

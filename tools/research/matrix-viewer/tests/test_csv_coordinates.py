@@ -22,8 +22,9 @@ if "personal_matrix_viewer" not in sys.modules:
     package = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = package
     spec.loader.exec_module(package)
-model = importlib.import_module("personal_matrix_viewer.data_model")
-derivatives = importlib.import_module("personal_matrix_viewer.derivatives")
+model = importlib.import_module("personal_matrix_viewer.core.data_model")
+derivatives = importlib.import_module("personal_matrix_viewer.processing.derivatives")
+loader = importlib.import_module("personal_matrix_viewer.formats.document_loader")
 
 
 class CSVCoordinateTests(unittest.TestCase):
@@ -45,31 +46,31 @@ class CSVCoordinateTests(unittest.TestCase):
         for delimiter in (",", ";", "\t"):
             with self.subTest(delimiter=repr(delimiter)):
                 text = f'\ufeff"time"{delimiter}"value"\n\n0{delimiter}2\n1{delimiter}\n2{delimiter}4\n'
-                doc = model.load_document(self._csv(text))
+                doc = loader.load_document(self._csv(text))
                 self.assertEqual(doc.csv_headers, ("time", "value"))
                 np.testing.assert_array_equal(doc.array, [[0, 2], [1, np.nan], [2, 4]])
                 self.assertEqual(model.default_selection(doc).mode, model.ViewMode.MATRIX)
 
     def test_csv_integer_precision_and_invalid_records(self) -> None:
         """Large integer cells remain exact; malformed records never disappear."""
-        doc = model.load_document(self._csv("18446744073709551615,9007199254740993\n0,1\n"))
+        doc = loader.load_document(self._csv("18446744073709551615,9007199254740993\n0,1\n"))
         self.assertEqual(doc.array.dtype, np.uint64)
         self.assertEqual(str(doc.array[0, 0]), "18446744073709551615")
         self.assertEqual(str(doc.array[0, 1]), "9007199254740993")
         for text in ("1,2\n3\n", "1,2\n3,error\n", "x,y\n", "", "18446744073709551616\n",
                      "9007199254740993,0.5\n"):
             with self.subTest(text=text), self.assertRaises(ValueError):
-                model.load_document(self._csv(text))
+                loader.load_document(self._csv(text))
 
     def test_whitespace_xyz_inspection_and_loading(self) -> None:
-        catalog = importlib.import_module("personal_matrix_viewer.import_catalog")
+        catalog = importlib.import_module("personal_matrix_viewer.formats.import_catalog")
         path = self.folder / "xyz.txt"
         path.write_text("X Y Z\n  -9.2   -60.01 464.2\n-8.5\t -59   463\n", encoding="utf-8")
         detected = catalog.inspect_source(path)
         self.assertEqual(detected.members[0].shape, (3, 3))
         self.assertEqual(detected.members[0].preview[1], ("-9.2", "-60.01", "464.2"))
         self.assertEqual(catalog.inspect_text(path, ",")[1].shape, (3, 1))
-        doc = model.load_document(path)
+        doc = loader.load_document(path)
         self.assertEqual(doc.csv_headers, ("X", "Y", "Z"))
         np.testing.assert_array_equal(doc.array, [[-9.2, -60.01, 464.2], [-8.5, -59, 463]])
 

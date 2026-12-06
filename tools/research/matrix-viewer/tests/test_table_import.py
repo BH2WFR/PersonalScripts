@@ -18,11 +18,12 @@ from scipy.io import savemat
 from fixture_store import fixture_directory
 from test_data_model import model
 
-catalog = importlib.import_module("personal_matrix_viewer.import_catalog")
-excel = importlib.import_module("personal_matrix_viewer.excel_io")
-exports = importlib.import_module("personal_matrix_viewer.exporting")
-tables = importlib.import_module("personal_matrix_viewer.table_data")
-workspace = importlib.import_module("personal_matrix_viewer.workspace")
+catalog = importlib.import_module("personal_matrix_viewer.formats.import_catalog")
+excel = importlib.import_module("personal_matrix_viewer.formats.excel_io")
+exports = importlib.import_module("personal_matrix_viewer.formats.exporting")
+tables = importlib.import_module("personal_matrix_viewer.formats.table_data")
+workspace = importlib.import_module("personal_matrix_viewer.core.workspace")
+loader = importlib.import_module("personal_matrix_viewer.formats.document_loader")
 
 
 class TableImportTests(TestCase):
@@ -42,24 +43,24 @@ class TableImportTests(TestCase):
             inspected = catalog.inspect_source(path)
             self.assertEqual(inspected.members[0].shape, (5, 4))
             region = tables.TableRange(2, 2, 4, 3)
-            doc = model.load_document(path, region=region, header=tables.HeaderMode.FIRST)
+            doc = loader.load_document(path, region=region, header=tables.HeaderMode.FIRST)
             np.testing.assert_array_equal(doc.array, [[1, 10], [2, 20]])
             self.assertEqual(doc.csv_headers, ("x", "y"))
             self.assertTrue(doc.import_provenance)
             with self.assertRaisesRegex(ValueError, "row 5, column 2"):
-                model.load_document(path, region=replace(region, row_end=5), header=tables.HeaderMode.FIRST)
+                loader.load_document(path, region=replace(region, row_end=5), header=tables.HeaderMode.FIRST)
             with self.assertRaises(ValueError):
-                model.load_document(path, region=tables.TableRange(6))
+                loader.load_document(path, region=tables.TableRange(6))
             with self.assertRaises(ValueError):
-                model.load_document(path, delimiter=",;")
+                loader.load_document(path, delimiter=",;")
 
     def test_text_integer_header_none_and_blank_records(self) -> None:
         """An explicit numeric header and whitespace records do not corrupt data."""
         path = self.folder / "integers.csv"
         path.write_text("2026\n \n9007199254740993\n18446744073709551615\n", encoding="utf-8")
-        doc = model.load_document(path, header=tables.HeaderMode.FIRST)
+        doc = loader.load_document(path, header=tables.HeaderMode.FIRST)
         np.testing.assert_array_equal(doc.array, np.array([[2**53 + 1], [2**64 - 1]], dtype=np.uint64))
-        complete = model.load_document(path, header=tables.HeaderMode.NONE)
+        complete = loader.load_document(path, header=tables.HeaderMode.NONE)
         self.assertEqual(complete.array.shape, (3, 1))
 
     def test_npz_catalog_disables_unsupported_and_loads_only_selected(self) -> None:
@@ -70,9 +71,9 @@ class TableImportTests(TestCase):
         inspected = catalog.inspect_source(path)
         self.assertEqual([member.shape for member in inspected.members], [(4, 5), (7,), (1,), (2, 2, 2)])
         self.assertEqual([bool(member.error) for member in inspected.members], [False, False, True, False])
-        with patch.object(workspace, "load_document", wraps=model.load_document) as loader:
-            loaded = workspace.load_file(path, choices=(catalog.ImportChoice("selected"),))
-        self.assertEqual(loader.call_count, 1)
+        with patch.object(loader, "load_document", wraps=loader.load_document) as read_spy:
+            loaded = loader.load_file(path, choices=(catalog.ImportChoice("selected"),))
+        self.assertEqual(read_spy.call_count, 1)
         self.assertEqual(len(loaded.documents), 1)
         np.testing.assert_array_equal(loaded.documents[0].array, source)
         with self.assertRaisesRegex(ValueError, "unavailable"):
@@ -95,7 +96,7 @@ class TableImportTests(TestCase):
             self.assertEqual(numeric.shape, (4, 5))
             self.assertFalse(numeric.error)
             self.assertFalse(next(item for item in inspected.members if item.key == "words").error)
-            loaded = workspace.load_file(path, choices=(catalog.ImportChoice("numeric"),))
+            loaded = loader.load_file(path, choices=(catalog.ImportChoice("numeric"),))
             np.testing.assert_array_equal(loaded.documents[0].array, source)
 
     def test_excel_per_sheet_ranges_and_unselected_bad_cells(self) -> None:
@@ -119,15 +120,15 @@ class TableImportTests(TestCase):
         self.assertEqual([member.shape for member in inspected.members], [(4, 3), (2, 3), (1, 1)])
         choices = (catalog.ImportChoice("A", tables.TableRange(2, 2), tables.HeaderMode.FIRST),
                    catalog.ImportChoice("B", tables.TableRange(1, 2), tables.HeaderMode.NONE))
-        loaded = workspace.load_file(path, choices=choices)
+        loaded = loader.load_file(path, choices=choices)
         self.assertEqual([doc.key for doc in loaded.documents], ["A", "B"])
         np.testing.assert_array_equal(loaded.documents[0].array, [[1, 10], [2, 20]])
         np.testing.assert_array_equal(loaded.documents[1].array, [[8, 7], [6, 5]])
         self.assertEqual(loaded.documents[0].csv_headers, ("x", "y"))
         with self.assertRaisesRegex(ValueError, "formula has no cached result"):
-            model.load_document(path, "Invalid")
+            loader.load_document(path, "Invalid")
         with self.assertRaisesRegex(ValueError, "exceeds"):
-            model.load_document(path, "A", region=tables.TableRange(1, 4))
+            loader.load_document(path, "A", region=tables.TableRange(1, 4))
 
     def test_excel_blank_vector_cells_retain_positions(self) -> None:
         """An empty cell between two values is a gap, not a deleted sample."""
@@ -140,7 +141,7 @@ class TableImportTests(TestCase):
         sheet.append([3])
         book.save(path)
         book.close()
-        doc = model.load_document(path)
+        doc = loader.load_document(path)
         np.testing.assert_array_equal(doc.array, [[1], [np.nan], [3]])
         self.assertEqual(model.default_selection(doc).mode, model.ViewMode.SIGNAL)
 
@@ -152,11 +153,11 @@ class TableImportTests(TestCase):
         assert sheet is not None
         book.save(path)
         with self.assertRaisesRegex(ValueError, "no numeric records"):
-            model.load_document(path)
+            loader.load_document(path)
         sheet.append(["nan"])
         book.save(path)
         book.close()
-        np.testing.assert_array_equal(model.load_document(path).array, [[np.nan]])
+        np.testing.assert_array_equal(loader.load_document(path).array, [[np.nan]])
 
     def test_excel_real_complex_and_integer_export_round_trip(self) -> None:
         """Separate complex sheets preserve both components and large integers."""
@@ -168,10 +169,10 @@ class TableImportTests(TestCase):
         names = tuple(member.key for member in catalog.inspect_source(path).members)
         self.assertTrue(names[0].endswith("_real"))
         self.assertTrue(names[1].endswith("_imag"))
-        real, imag = (model.load_document(path, name).array for name in names[:2])
+        real, imag = (loader.load_document(path, name).array for name in names[:2])
         np.testing.assert_array_equal(real + 1j * imag, source)
-        np.testing.assert_array_equal(model.load_document(path, "large").array[:, 0], integers)
-        np.testing.assert_array_equal(model.load_document(path, "gaps").array[:, 0], [np.nan, np.inf, -np.inf, .25])
+        np.testing.assert_array_equal(loader.load_document(path, "large").array[:, 0], integers)
+        np.testing.assert_array_equal(loader.load_document(path, "gaps").array[:, 0], [np.nan, np.inf, -np.inf, .25])
         self.assertEqual(exports.output_paths(path, source, exports.ExportFormat.XLSX), (path,))
         book = load_workbook(BytesIO(exports.serialize_array(source, exports.ExportFormat.XLSX)))
         try:

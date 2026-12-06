@@ -15,7 +15,8 @@ from scipy.io import savemat
 from fixture_store import fixture_directory
 from test_data_model import model
 
-workspace = importlib.import_module("personal_matrix_viewer.workspace")
+workspace = importlib.import_module("personal_matrix_viewer.core.workspace")
+loader = importlib.import_module("personal_matrix_viewer.formats.document_loader")
 
 
 class WorkspaceTests(unittest.TestCase):
@@ -58,6 +59,25 @@ class WorkspaceTests(unittest.TestCase):
                                (topology.face_groups[0], duplicate.document.topology.face_groups[0])):
             np.testing.assert_array_equal(copy, original)
             self.assertFalse(np.shares_memory(copy, original))
+
+    def test_overlay_layers_preserve_signal_samples_and_individual_jump_settings(self) -> None:
+        overlays = importlib.import_module("personal_matrix_viewer.core.overlay_layers")
+        styles = importlib.import_module("personal_matrix_viewer.core.render_style")
+        first = model.Document(Path("a.npy"), np.array([1., 8., 2.]))
+        second = model.Document(Path("b.npy"), np.array([3., 4.]))
+        entries = []
+        for uid, doc in enumerate((first, second), 1):
+            selection = model.default_selection(doc)
+            frame = model.prepare_frame(doc, selection, model.Limits(), max_edge=0)
+            entries.append(workspace.MatrixEntry(uid, doc, selection, "blue", frame=frame))
+        entries[1].align_x = workspace.Alignment.STRETCH
+        entries[1].settings = {"jump_mode": styles.JumpMode.CUSTOM, "jump_threshold": 2.5}
+        a, b = overlays.build_overlay_layers(entries, entries[0])
+        self.assertIsNone(a.threshold)
+        self.assertEqual(b.threshold, 2.5)
+        self.assertEqual((b.x.forward(0), b.x.forward(1)), (0, 2))
+        self.assertIs(b.frame, entries[1].frame)
+        np.testing.assert_array_equal(b.frame.scalar, second.array)
 
     def test_alignment_uses_actual_ranges(self) -> None:
         """Translations retain spacing; stretching maps both range endpoints."""
@@ -188,17 +208,17 @@ class WorkspaceTests(unittest.TestCase):
         folder = fixture_directory("unit-files/workspace")
         archive = folder / "bundle.npz"
         np.savez(archive, unsupported=np.zeros((2, 3, 4)), signal=np.arange(8), matrix=np.eye(4))
-        loaded = workspace.load_file(archive)
+        loaded = loader.load_file(archive)
         self.assertEqual([doc.key for doc in loaded.documents], ["signal", "matrix"])
         self.assertEqual(len(loaded.errors), 1)
         self.assertIn("unsupported", loaded.errors[0])
         with self.assertRaisesRegex(ValueError, "unsupported"):
-            workspace.load_file(archive, "unsupported")
-        selected = workspace.load_file(archive, "matrix")
+            loader.load_file(archive, "unsupported")
+        selected = loader.load_file(archive, "matrix")
         self.assertEqual(selected.documents[0].key, "matrix")
         mat = folder / "bundle.mat"
         savemat(mat, {"curve": np.arange(5), "surface": np.eye(3)})
-        loaded = workspace.load_file(mat)
+        loaded = loader.load_file(mat)
         self.assertEqual({doc.key for doc in loaded.documents}, {"curve", "surface"})
 
 

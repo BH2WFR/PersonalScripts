@@ -17,7 +17,8 @@ from scipy.io import loadmat
 from fixture_store import fixture_directory, preserve_document
 from test_array_export import model
 
-exports = importlib.import_module("personal_matrix_viewer.exporting")
+exports = importlib.import_module("personal_matrix_viewer.formats.exporting")
+loader = importlib.import_module("personal_matrix_viewer.formats.document_loader")
 
 
 class ExportFormatTests(unittest.TestCase):
@@ -91,7 +92,7 @@ class ExportFormatTests(unittest.TestCase):
             self.assertEqual([path.stem for path in paths], ["complex_real", "complex_imag"])
             for path, values in zip(paths, (result.values.real, result.values.imag), strict=True):
                 path.write_bytes(exports.serialize_array(values, format_))
-            recovered = model.load_document(paths[0]).array + 1j * model.load_document(paths[1]).array
+            recovered = loader.load_document(paths[0]).array + 1j * loader.load_document(paths[1]).array
             np.testing.assert_array_equal(recovered, source)
         with self.assertRaisesRegex(ValueError, "split complex"):
             exports.serialize_array(source, exports.ExportFormat.CSV)
@@ -117,7 +118,7 @@ class ExportFormatTests(unittest.TestCase):
             for format_ in (exports.ExportFormat.NPY, exports.ExportFormat.MAT):
                 path = self.folder / f"sample-{index}.{format_.value}"
                 path.write_bytes(exports.serialize_array(source, format_))
-                recovered = model.load_document(path).array
+                recovered = loader.load_document(path).array
                 expected = source[:, None] if source.ndim == 1 and format_ == exports.ExportFormat.MAT else source
                 np.testing.assert_array_equal(recovered, expected)
                 self.assertEqual(recovered.dtype, source.dtype)
@@ -133,7 +134,7 @@ class ExportFormatTests(unittest.TestCase):
             for format_ in (exports.ExportFormat.CSV, exports.ExportFormat.TXT):
                 path = self.folder / f"precision-{index}.{format_.value}"
                 path.write_bytes(exports.serialize_array(source, format_))
-                recovered = model.load_document(path).array.ravel().astype(source.dtype)
+                recovered = loader.load_document(path).array.ravel().astype(source.dtype)
                 np.testing.assert_array_equal(recovered, source)
 
     def test_invalid_and_empty_cloud_exports(self) -> None:
@@ -212,7 +213,7 @@ class ExportFormatTests(unittest.TestCase):
         source = np.arange(80, dtype=np.uint8).reshape(4, 5, 4)
         path = self.folder / "rgba.png"
         Image.fromarray(source).save(path)
-        document = model.load_document(path, "R")
+        document = loader.load_document(path, "R")
         selection = model.default_selection(document)
         frame = model.prepare_frame(document, selection, model.Limits(25, 45, model.FilterMode.CLAMP),
                                     2, model.Crop(1, 3, 1, 2))

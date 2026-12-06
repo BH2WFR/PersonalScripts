@@ -10,7 +10,8 @@ import numpy as np
 from fixture_store import fixture_directory
 from test_data_model import model
 
-catalog = import_module("personal_matrix_viewer.import_catalog")
+catalog = import_module("personal_matrix_viewer.formats.import_catalog")
+loader = import_module("personal_matrix_viewer.formats.document_loader")
 
 
 class PlyImportTests(unittest.TestCase):
@@ -28,7 +29,7 @@ class PlyImportTests(unittest.TestCase):
             data = (f"255 3 2 {precise} 1 1\n0 6 5 4 0\n".encode() if not order else
                     struct.pack(order + "BdfdBiBdfdB", 255, 3, 2, precise, 1, 1, 0, 6, 5, 4, 0))
             with self.subTest(encoding=encoding):
-                doc = model.load_document(self.fixture(encoding, header, data))
+                doc = loader.load_document(self.fixture(encoding, header, data))
                 self.assertEqual(model.default_selection(doc).mode, model.ViewMode.POINTS)
                 surface = model.prepare_frame(doc, model.default_selection(doc), model.Limits(), 32).surface
                 assert surface is not None
@@ -40,7 +41,7 @@ class PlyImportTests(unittest.TestCase):
                   "property double x\nproperty uint z\nproperty float nx")
         for encoding, order in (("binary_little_endian", "<"), ("binary_big_endian", ">")):
             data = struct.pack(order + "fhdIf", 1.5, -17, 1.000000000001, 4000000000, .25)
-            doc = model.load_document(self.fixture(encoding, header, data))
+            doc = loader.load_document(self.fixture(encoding, header, data))
             np.testing.assert_array_equal(doc.array, [[1.000000000001, -17, 4000000000]])
 
     def test_mixed_geometry_requires_an_explicit_vertex_choice(self) -> None:
@@ -55,10 +56,10 @@ class PlyImportTests(unittest.TestCase):
             assert info is not None
             self.assertEqual((info.points, info.edges, info.faces), (3, 1, 1))
             with self.assertRaisesRegex(ValueError, "Open points only"):
-                model.load_document(path)
-            np.testing.assert_array_equal(model.load_document(path, ply_vertices_only=True).array,
+                loader.load_document(path)
+            np.testing.assert_array_equal(loader.load_document(path, ply_vertices_only=True).array,
                                           [[1, 2, 3], [4, 5, 6], [7, 8, 9]])
-            topology = model.load_document(path, ply_vertices_only=False).topology
+            topology = loader.load_document(path, ply_vertices_only=False).topology
             assert topology is not None
             np.testing.assert_array_equal(topology.face_groups[0], [[0, 1, 2]])
             np.testing.assert_array_equal(topology.edges, [[0, 2]])
@@ -76,7 +77,7 @@ class PlyImportTests(unittest.TestCase):
             path = self.fixture("ascii", f"{vertices}\n{element}", records + connections)
             for points_only in (True, False):
                 with self.subTest(element=element, points_only=points_only):
-                    doc = model.load_document(path, ply_vertices_only=points_only)
+                    doc = loader.load_document(path, ply_vertices_only=points_only)
                     self.assertEqual(doc.supports_crop, points_only)
                     frame = model.prepare_frame(doc, model.default_selection(doc), limits, 32, crop)
                     assert frame.surface is not None
@@ -90,21 +91,21 @@ class PlyImportTests(unittest.TestCase):
         for record in (b"3 0 1 3\n", b"3 -1 0 1\n", b"2 0 1\n"):
             path = self.fixture("ascii", header, b"0 0 0\n1 0 0\n0 1 0\n" + record)
             with self.subTest(record=record), self.assertRaises(ValueError):
-                model.load_document(path, ply_vertices_only=False)
-            self.assertEqual(model.load_document(path, ply_vertices_only=True).array.shape, (3, 3))
+                loader.load_document(path, ply_vertices_only=False)
+            self.assertEqual(loader.load_document(path, ply_vertices_only=True).array.shape, (3, 3))
 
     def test_export_binary_ply_roundtrip(self) -> None:
-        export = import_module("personal_matrix_viewer.exporting")
+        export = import_module("personal_matrix_viewer.formats.exporting")
         for dtype in (">f8", "f2", ">u4", "i8"):
             xyz = np.arange(15).reshape(5, 3).astype(dtype)
             path = fixture_directory("unit-files/ply") / "roundtrip.ply"
             path.write_bytes(export.serialize_array(xyz, export.ExportFormat.PLY))
-            np.testing.assert_array_equal(model.load_document(path).array, xyz)
+            np.testing.assert_array_equal(loader.load_document(path).array, xyz)
         with self.assertRaisesRegex(ValueError, "precision"):
             export.serialize_array(np.array([[2**60 + 1, 0, 1]], dtype=np.int64), export.ExportFormat.PLY)
 
     def test_original_cloud_export_preserves_assigned_coordinate_axes(self) -> None:
-        export = import_module("personal_matrix_viewer.exporting")
+        export = import_module("personal_matrix_viewer.formats.exporting")
         xyz = np.arange(15, dtype=np.int32).reshape(5, 3)
         for source in (xyz, xyz.T):
             doc = model.Document(Path("cloud.npy"), source)
@@ -128,4 +129,4 @@ class PlyImportTests(unittest.TestCase):
             (xyz, "binary_little_endian", bytes(11)),
         ):
             with self.subTest(header=header, encoding=encoding), self.assertRaises(ValueError):
-                model.load_document(self.fixture(encoding, header, data))
+                loader.load_document(self.fixture(encoding, header, data))

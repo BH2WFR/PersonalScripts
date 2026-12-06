@@ -15,9 +15,10 @@ from PIL import Image
 from fixture_store import fixture_directory
 from test_data_model import model
 
-merge = importlib.import_module("personal_matrix_viewer.complex_merge")
-exporting = importlib.import_module("personal_matrix_viewer.exporting")
-coordinates = importlib.import_module("personal_matrix_viewer.coordinates")
+merge = importlib.import_module("personal_matrix_viewer.processing.complex_merge")
+exporting = importlib.import_module("personal_matrix_viewer.formats.exporting")
+coordinates = importlib.import_module("personal_matrix_viewer.core.coordinates")
+loader = importlib.import_module("personal_matrix_viewer.formats.document_loader")
 
 
 class ComplexMergeTests(unittest.TestCase):
@@ -40,7 +41,7 @@ class ComplexMergeTests(unittest.TestCase):
         for format_ in (exporting.ExportFormat.NPY, exporting.ExportFormat.MAT):
             path = folder / f"reconstructed.{format_.value}"
             path.write_bytes(exporting.serialize_array(result.document.array, format_))
-            loaded = model.load_document(path)
+            loaded = loader.load_document(path)
             self.assertTrue(loaded.is_complex)
             np.testing.assert_array_equal(loaded.array, expected)
         for format_ in (exporting.ExportFormat.CSV, exporting.ExportFormat.TXT):
@@ -48,7 +49,7 @@ class ComplexMergeTests(unittest.TestCase):
             self.assertEqual(len(paths), 2)
             for path, values in zip(paths, (expected.real, expected.imag), strict=True):
                 path.write_bytes(exporting.serialize_array(values, format_))
-            sources = [model.load_document(path) for path in paths]
+            sources = [loader.load_document(path) for path in paths]
             merged = merge.run_merge(*(merge.MergeInput(doc, model.default_selection(doc), doc.path.name) for doc in sources),
                                      merge.MergeMode.CARTESIAN)
             np.testing.assert_array_equal(merged.document.array, expected)
@@ -115,7 +116,7 @@ class ComplexMergeTests(unittest.TestCase):
         pixels[..., 1] = 60
         path = folder / "channels.png"
         Image.fromarray(pixels).save(path)
-        doc = model.load_document(path)
+        doc = loader.load_document(path)
         selection = model.default_selection(doc)
         result = merge.run_merge(merge.MergeInput(doc, selection, "R", model.ImageMember.RED),
                                  merge.MergeInput(doc, selection, "G", model.ImageMember.GREEN), merge.MergeMode.CARTESIAN)

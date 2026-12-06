@@ -14,8 +14,9 @@ from scipy.io import savemat
 from fixture_store import fixture_directory
 from test_data_model import model
 
-catalog = importlib.import_module("personal_matrix_viewer.import_catalog")
-workspace = importlib.import_module("personal_matrix_viewer.workspace")
+catalog = importlib.import_module("personal_matrix_viewer.formats.import_catalog")
+workspace = importlib.import_module("personal_matrix_viewer.core.workspace")
+loader = importlib.import_module("personal_matrix_viewer.formats.document_loader")
 
 
 class Rank3ImportTests(TestCase):
@@ -41,10 +42,10 @@ class Rank3ImportTests(TestCase):
             self.assertEqual(member.shape, values.shape)
             self.assertFalse(member.error)
             with self.assertRaises(ValueError):
-                model.load_document(path, key)
+                loader.load_document(path, key)
             for axis in catalog.SplitAxis:
                 with self.subTest(path=path.name, axis=axis):
-                    loaded = workspace.load_file(path, choices=(catalog.ImportChoice(key, split_axis=axis),))
+                    loaded = loader.load_file(path, choices=(catalog.ImportChoice(key, split_axis=axis),))
                     self.assertEqual(len(loaded.documents), values.shape[axis])
                     for index, doc in enumerate(loaded.documents):
                         np.testing.assert_array_equal(doc.array, np.take(values, index, axis=axis))
@@ -65,7 +66,7 @@ class Rank3ImportTests(TestCase):
         self.assertFalse(members["complex_channels"].error)
         for key in ("rank4", "objects", "empty"):
             self.assertTrue(members[key].error)
-        loaded = workspace.load_file(path, choices=(catalog.ImportChoice("signal"),
+        loaded = loader.load_file(path, choices=(catalog.ImportChoice("signal"),
                     catalog.ImportChoice("complex_channels", split_axis=catalog.SplitAxis.THIRD)))
         self.assertEqual(len(loaded.documents), 7)
         self.assertEqual(loaded.documents[0].key, "signal")
@@ -73,6 +74,6 @@ class Rank3ImportTests(TestCase):
             self.assertTrue(doc.is_complex)
             np.testing.assert_array_equal(doc.array, values[..., index])
         with self.assertRaises(ValueError):
-            workspace.load_file(path, choices=(catalog.ImportChoice("complex_channels"),))
+            loader.load_file(path, choices=(catalog.ImportChoice("complex_channels"),))
         with self.assertRaises(ValueError):
-            workspace.load_file(path, choices=(catalog.ImportChoice("signal", split_axis=catalog.SplitAxis.THIRD),))
+            loader.load_file(path, choices=(catalog.ImportChoice("signal", split_axis=catalog.SplitAxis.THIRD),))

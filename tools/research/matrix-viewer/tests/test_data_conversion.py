@@ -13,10 +13,10 @@ import numpy as np
 
 from test_data_model import model
 
-conversion = importlib.import_module("personal_matrix_viewer.data_conversion")
-coordinates = importlib.import_module("personal_matrix_viewer.coordinates")
-exporting = importlib.import_module("personal_matrix_viewer.exporting")
-fourier = importlib.import_module("personal_matrix_viewer.fourier")
+conversion = importlib.import_module("personal_matrix_viewer.processing.data_conversion")
+coordinates = importlib.import_module("personal_matrix_viewer.core.coordinates")
+exporting = importlib.import_module("personal_matrix_viewer.formats.exporting")
+fourier = importlib.import_module("personal_matrix_viewer.processing.fourier")
 
 
 class DataConversionTests(unittest.TestCase):

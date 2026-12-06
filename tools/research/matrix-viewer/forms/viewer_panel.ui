@@ -1,0 +1,177 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>ViewerPanel</class>
+ <widget class="QWidget" name="ViewerPanel" native="true">
+  <layout class="QVBoxLayout" name="right_layout">
+   <property name="leftMargin">
+    <number>2</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item>
+    <widget class="QSplitter" name="vertical">
+     <property name="orientation">
+      <enum>Qt::Vertical</enum>
+     </property>
+     <property name="childrenCollapsible">
+      <bool>false</bool>
+     </property>
+     <widget class="QTabWidget" name="tabs">
+      <widget class="QStackedWidget" name="primary_view">
+       <attribute name="title">
+        <string>2D image</string>
+       </attribute>
+       <widget class="ImageView" name="image_view" />
+      </widget>
+      <widget class="QStackedWidget" name="secondary_view">
+       <attribute name="title">
+        <string>3D View</string>
+       </attribute>
+       <widget class="SurfaceView" name="surface_view" />
+      </widget>
+      <widget class="RawDataView" name="raw_view">
+       <attribute name="title">
+        <string>Raw data</string>
+       </attribute>
+      </widget>
+     </widget>
+     <widget class="QWidget" name="profile_area" native="true">
+      <layout class="QVBoxLayout" name="profile_layout">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>2</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+       <item>
+        <widget class="QWidget" name="profile_controls" native="true">
+         <layout class="QVBoxLayout" name="profile_selector_layout">
+          <property name="leftMargin">
+           <number>0</number>
+          </property>
+          <property name="topMargin">
+           <number>0</number>
+          </property>
+          <property name="rightMargin">
+           <number>0</number>
+          </property>
+          <property name="bottomMargin">
+           <number>0</number>
+          </property>
+          <item>
+           <layout class="QHBoxLayout" name="profile_selector_selector" stretch="0,0,0,1,0">
+            <item>
+             <widget class="QLabel" name="profile_selector_profile_inline">
+              <property name="text">
+               <string>Profile</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="NoWheelComboBox" name="profile_direction">
+              <item>
+               <property name="text">
+                <string>Row</string>
+               </property>
+              </item>
+              <item>
+               <property name="text">
+                <string>Column</string>
+               </property>
+              </item>
+             </widget>
+            </item>
+            <item>
+             <widget class="OptionalIndexSpinBox" name="profile_index" />
+            </item>
+            <item>
+             <widget class="QSlider" name="profile_slider">
+              <property name="orientation">
+               <enum>Qt::Horizontal</enum>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="profile_toggle">
+              <property name="text">
+               <string>Select current</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="ProfileView" name="profile_view" />
+       </item>
+       <item>
+        <widget class="OverlayProfile" name="overlay_profile" />
+       </item>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="hint">
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>ImageView</class>
+   <extends>QWidget</extends>
+   <header>..views.image_view</header>
+  </customwidget>
+  <customwidget>
+   <class>NoWheelComboBox</class>
+   <extends>QComboBox</extends>
+   <header>utils.qt_widgets</header>
+  </customwidget>
+  <customwidget>
+   <class>ProfileView</class>
+   <extends>QWidget</extends>
+   <header>..views.profile_view</header>
+  </customwidget>
+  <customwidget>
+   <class>RawDataView</class>
+   <extends>QWidget</extends>
+   <header>..views.raw_view</header>
+  </customwidget>
+  <customwidget>
+   <class>SurfaceView</class>
+   <extends>QWidget</extends>
+   <header>..views.surface_view</header>
+  </customwidget>
+  <customwidget>
+   <class>OptionalIndexSpinBox</class>
+   <extends>QSpinBox</extends>
+   <header>..views.qt_widgets</header>
+  </customwidget>
+  <customwidget>
+   <class>OverlayProfile</class>
+   <extends>QWidget</extends>
+   <header>..views.overlay_profile</header>
+  </customwidget>
+ </customwidgets>
+ <resources />
+ <connections />
+</ui>

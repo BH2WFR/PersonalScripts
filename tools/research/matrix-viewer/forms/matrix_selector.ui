@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>MatrixSelector</class>
+ <widget class="QGroupBox" name="MatrixSelector">
+  <property name="title">
+   <string>Matrices / channels</string>
+  </property>
+  <layout class="QVBoxLayout" name="matrix_panel_layout">
+   <item>
+    <layout class="QHBoxLayout" name="matrix_panel_bar">
+     <item>
+      <widget class="QToolButton" name="add_overlay">
+       <property name="toolTip">
+        <string>Open one or more files, or choose Open and replace from the arrow menu. Files can also be dropped anywhere in the window.</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="fourier_button">
+       <property name="text">
+        <string>Transform…</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QRadioButton" name="single_matrix_mode">
+       <property name="text">
+        <string>Single matrix</string>
+       </property>
+       <property name="toolTip">
+        <string>Click a channel or single-channel matrix to show it exclusively. Click a multichannel matrix to expand its channels.</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QRadioButton" name="multiple_matrix_mode">
+       <property name="text">
+        <string>Multiple matrices</string>
+       </property>
+       <property name="toolTip">
+        <string>Use channel checkboxes to overlay compatible matrices/channels. Row clicks only choose the editing target.</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="matrix_panel_bar_spacer">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeHint">
+        <size>
+         <width>0</width>
+         <height>0</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="matrix_panel_actions">
+     <item>
+      <widget class="QToolButton" name="remove_matrix">
+       <property name="toolTip">
+        <string>Close the selected matrix and its channels. The source file is unchanged.</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="none_visible">
+       <property name="text">
+        <string>Hide all</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="ChannelTree" name="matrix_list">
+     <property name="minimumSize">
+      <size>
+       <width>0</width>
+       <height>90</height>
+      </size>
+     </property>
+     <property name="indentation">
+      <number>14</number>
+     </property>
+     <property name="toolTip">
+      <string>Single matrix: click a channel or single-channel matrix to show it. Multichannel matrices expand without changing visibility. Multiple matrices: click rows to edit and use checkboxes to combine channels. F2 renames the matrix.</string>
+     </property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>ChannelTree</class>
+   <extends>QTreeWidget</extends>
+   <header>..views.channel_tree</header>
+  </customwidget>
+ </customwidgets>
+ <resources />
+ <connections />
+</ui>

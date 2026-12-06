@@ -14,13 +14,13 @@ from scipy.signal.windows import hann
 
 from test_data_model import model
 
-fourier = importlib.import_module("personal_matrix_viewer.fourier")
-special = importlib.import_module("personal_matrix_viewer.fourier_values")
-conversion = importlib.import_module("personal_matrix_viewer.data_conversion")
-coordinates = importlib.import_module("personal_matrix_viewer.coordinates")
-exporting = importlib.import_module("personal_matrix_viewer.exporting")
-workspace = importlib.import_module("personal_matrix_viewer.workspace")
-derivatives = importlib.import_module("personal_matrix_viewer.derivatives")
+fourier = importlib.import_module("personal_matrix_viewer.processing.fourier")
+special = importlib.import_module("personal_matrix_viewer.processing.fourier_values")
+conversion = importlib.import_module("personal_matrix_viewer.processing.data_conversion")
+coordinates = importlib.import_module("personal_matrix_viewer.core.coordinates")
+exporting = importlib.import_module("personal_matrix_viewer.formats.exporting")
+workspace = importlib.import_module("personal_matrix_viewer.core.workspace")
+derivatives = importlib.import_module("personal_matrix_viewer.processing.derivatives")
 
 
 class FourierTests(unittest.TestCase):

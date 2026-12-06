@@ -22,7 +22,7 @@ if PACKAGE_NAME not in sys.modules:
     package = importlib.util.module_from_spec(spec)
     sys.modules[PACKAGE_NAME] = package
     spec.loader.exec_module(package)
-derivatives = importlib.import_module(f"{PACKAGE_NAME}.derivatives")
+derivatives = importlib.import_module(f"{PACKAGE_NAME}.processing.derivatives")
 
 
 class DerivativeTests(unittest.TestCase):

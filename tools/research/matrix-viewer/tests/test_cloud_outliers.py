@@ -9,7 +9,7 @@ import numpy as np
 
 from test_data_model import model
 
-cloud = importlib.import_module("personal_matrix_viewer.cloud_outliers")
+cloud = importlib.import_module("personal_matrix_viewer.processing.cloud_outliers")
 
 
 class CloudOutlierTests(unittest.TestCase):

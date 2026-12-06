@@ -13,9 +13,9 @@ from PySide6 import QtWidgets
 from test_data_model import model
 from utils.qt_widgets import configure_qt_application
 
-dialogs = importlib.import_module("personal_matrix_viewer.data_conversion_dialog")
-widgets = importlib.import_module("personal_matrix_viewer.conversion_widgets")
-conversion = importlib.import_module("personal_matrix_viewer.data_conversion")
+dialogs = importlib.import_module("personal_matrix_viewer.dialogs.data_conversion_dialog")
+widgets = importlib.import_module("personal_matrix_viewer.dialogs.conversion_widgets")
+conversion = importlib.import_module("personal_matrix_viewer.processing.data_conversion")
 
 
 class ConversionDialogTests(unittest.TestCase):

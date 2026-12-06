@@ -11,7 +11,7 @@ Usage from the repository root:
         --distpath D:/Portable_Programs --workpath BUILD/MatrixViewer/work \
         tools/research/matrix-viewer/packaging/MatrixViewer.spec
 
-The source directory has a hyphen, so stage only its top-level Python modules
+The source directory has a hyphen, so stage its runtime packages and modules
 as personal_matrix_viewer for static analysis and frozen imports. Tests, manual
 samples and packaging helpers are not application resources. The launcher keeps
 its existing source-mode loader and uses normal imports when frozen.
@@ -20,6 +20,7 @@ MatrixViewer directory, including _internal. UPX and one-file extraction are off
 UTF-8 interpreter mode also keeps redirected diagnostics safe on Windows.
 """
 
+from collections.abc import Iterator
 from importlib import metadata
 import filecmp
 import hashlib
@@ -71,12 +72,24 @@ os.environ["PYVISTA_VTK_BACKEND"] = "vtk"
 if not PACKAGE_DIR.resolve().is_relative_to(WORK_DIR):
     raise SystemExit("The generated package path must remain inside the work directory.")
 PACKAGE_DIR.mkdir(parents=True, exist_ok=True)
-modules = sorted(SOURCE_DIR.glob("*.py"))
-for obsolete in PACKAGE_DIR.glob("*.py"):
-    if not (SOURCE_DIR / obsolete.name).is_file():
+
+
+def package_modules(directory: Path) -> Iterator[Path]:
+    """Walk importable packages only, excluding tests, build helpers and samples."""
+    yield from directory.glob("*.py")
+    for child in directory.iterdir():
+        if (child / "__init__.py").is_file():
+            yield from package_modules(child)
+
+
+modules = sorted(package_modules(SOURCE_DIR))
+relative_modules = {source.relative_to(SOURCE_DIR) for source in modules}
+for obsolete in PACKAGE_DIR.rglob("*.py"):
+    if obsolete.relative_to(PACKAGE_DIR) not in relative_modules:
         obsolete.unlink()
 for source in modules:
-    target = PACKAGE_DIR / source.name
+    target = PACKAGE_DIR / source.relative_to(SOURCE_DIR)
+    target.parent.mkdir(exist_ok=True, parents=True)
     if not target.exists() or not filecmp.cmp(source, target, shallow=False):
         shutil.copy2(source, target)
 
@@ -102,7 +115,8 @@ unused_components = [
     "vtk",  # PyVista uses vtkmodules; the eager vtk shim imports every module.
 ]
 hiddenimports = [PACKAGE_NAME, "openpyxl", "xlrd", "pyvista.plotting"]
-hiddenimports.extend(f"{PACKAGE_NAME}.{source.stem}" for source in modules if source.stem != "__init__")
+hiddenimports.extend(".".join((PACKAGE_NAME, *path.with_suffix("").parts))
+                     for path in sorted(relative_modules) if path.stem != "__init__")
 
 analysis = Analysis(
     [str(SOURCE_DIR.with_suffix(".py"))],

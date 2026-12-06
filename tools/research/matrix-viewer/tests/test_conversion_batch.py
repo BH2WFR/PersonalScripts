@@ -9,9 +9,9 @@ import numpy as np
 
 from test_data_model import model
 
-batch = importlib.import_module("personal_matrix_viewer.conversion_batch")
-conversion = importlib.import_module("personal_matrix_viewer.data_conversion")
-fourier = importlib.import_module("personal_matrix_viewer.fourier")
+batch = importlib.import_module("personal_matrix_viewer.processing.conversion_batch")
+conversion = importlib.import_module("personal_matrix_viewer.processing.data_conversion")
+fourier = importlib.import_module("personal_matrix_viewer.processing.fourier")
 C = model.Component
 
 

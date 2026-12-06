@@ -27,7 +27,8 @@ if "personal_matrix_viewer" not in sys.modules:
     package = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = package
     spec.loader.exec_module(package)
-model = importlib.import_module("personal_matrix_viewer.data_model")
+model = importlib.import_module("personal_matrix_viewer.core.data_model")
+loader = importlib.import_module("personal_matrix_viewer.formats.document_loader")
 
 
 class ImageChannelTests(unittest.TestCase):
@@ -58,7 +59,7 @@ class ImageChannelTests(unittest.TestCase):
                     source = np.arange(3 * 4 * channels).reshape(3, 4, channels).astype(dtype)
                     source[0, 0, 0] = maximum
                     path = self._save(f"color-{channels}-{maximum}.png", source)
-                    doc = model.load_document(path)
+                    doc = loader.load_document(path)
                     self.assertEqual(doc.key, model.ImageMember.RGB_GRAY)
                     self.assertIn("RGB color", doc.keys)
                     self.assertEqual("RGBA color" in doc.keys, channels == 4)
@@ -77,7 +78,7 @@ class ImageChannelTests(unittest.TestCase):
     def test_grayscale_fusions_keep_distinct_alpha_semantics(self) -> None:
         """RGB ignores alpha; RGBA grayscale composites against black."""
         source = np.array([[[65535, 0, 0, 0], [0, 65535, 0, 32768], [0, 0, 65535, 65535]]], dtype=np.uint16)
-        doc = model.load_document(self._save("alpha16.png", source))
+        doc = loader.load_document(self._save("alpha16.png", source))
         luminance = source[..., :3].astype(np.float64) @ np.array([0.2126, 0.7152, 0.0722])
         gray = model.select_image_member(doc, model.ImageMember.RGB_GRAY)
         weighted = model.select_image_member(doc, model.ImageMember.RGBA_GRAY)
@@ -116,7 +117,7 @@ class ImageChannelTests(unittest.TestCase):
         for extension in ("jpg", "jpeg", "png", "bmp", "tif", "tiff", "webp"):
             with self.subTest(extension=extension):
                 path = self._save(f"rgb.{extension}", source)
-                doc = model.load_document(path)
+                doc = loader.load_document(path)
                 self.assertEqual(doc.keys, expected)
                 self.assertEqual(doc.image_source.layout, "RGB")
                 color = model.select_image_member(doc, model.ImageMember.RGB_COLOR)
@@ -128,7 +129,7 @@ class ImageChannelTests(unittest.TestCase):
                     with self.assertRaises(KeyError):
                         model.select_image_member(doc, member)
                     with self.assertRaisesRegex(ValueError, "Unknown image matrix"):
-                        model.load_document(path, member)
+                        loader.load_document(path, member)
                 # A caller cannot revive the removed synthetic-alpha behavior
                 # by supplying stale cached member labels.
                 stale = replace(doc, keys=(*doc.keys, model.ImageMember.RGBA_COLOR.value))
@@ -139,7 +140,7 @@ class ImageChannelTests(unittest.TestCase):
         """An explicitly stored A channel is retained even when all samples are 255."""
         source = np.full((3, 4, 4), 255, dtype=np.uint8)
         source[..., 0] = 100
-        doc = model.load_document(self._save("opaque-rgba.png", source))
+        doc = loader.load_document(self._save("opaque-rgba.png", source))
         for member in (model.ImageMember.ALPHA, model.ImageMember.RGBA_GRAY, model.ImageMember.RGBA_COLOR):
             self.assertIn(member, doc.keys)
         color = model.select_image_member(doc, model.ImageMember.RGBA_COLOR)
@@ -157,7 +158,7 @@ class ImageChannelTests(unittest.TestCase):
                     palette.save(path, transparency=bytes([0, 128, 255]))
                 else:
                     palette.save(path)
-                doc = model.load_document(path)
+                doc = loader.load_document(path)
                 self.assertEqual(model.ImageMember.ALPHA in doc.image_source.channels, transparent)
                 self.assertEqual(model.ImageMember.RGBA_COLOR in doc.keys, transparent)
                 self.assertEqual(model.ImageMember.RGBA_GRAY in doc.keys, transparent)
@@ -168,13 +169,13 @@ class ImageChannelTests(unittest.TestCase):
     def test_monochrome_16bit_and_1bit_metadata(self) -> None:
         """Original 1-bit PNGs are distinguished from their expanded uint8 buffers."""
         source = np.array([[0, 1000, 65535]], dtype=np.uint16)
-        doc = model.load_document(self._save("gray16.png", source))
+        doc = loader.load_document(self._save("gray16.png", source))
         self.assertEqual(doc.keys, ("Monochrome", "Monochrome color"))
         self.assertEqual(doc.image_source.metadata.depth, "16-bit per channel")
         np.testing.assert_array_equal(doc.array, source)
         binary = self.folder / "binary.png"
         Image.fromarray(np.array([[True, False, True]])).save(binary)
-        doc = model.load_document(binary)
+        doc = loader.load_document(binary)
         self.assertEqual(doc.image_source.metadata.depth, "1-bit per channel")
         self.assertEqual(doc.array.dtype, np.uint8)
         self.assertEqual(doc.keys, ("Monochrome", "Monochrome color"))
@@ -186,7 +187,7 @@ class ImageChannelTests(unittest.TestCase):
         values = np.array([[[25, 0], [180, 128], [255, 255]]], dtype=np.uint8)
         path = self.folder / "gray-alpha.png"
         Image.fromarray(values).save(path)
-        doc = model.load_document(path)
+        doc = loader.load_document(path)
         self.assertEqual(doc.image_source.metadata.mode, "LA")
         self.assertEqual(doc.image_source.channels, (model.ImageMember.MONO, model.ImageMember.ALPHA))
         self.assertEqual(doc.keys, ("Monochrome", "A", model.ImageMember.RGBA_GRAY.value,
@@ -211,12 +212,12 @@ class ImageChannelTests(unittest.TestCase):
         palette.putdata([0, 1, 2, 3, 2, 1])
         path = self.folder / "palette.png"
         palette.save(path, bits=2)
-        doc = model.load_document(path)
+        doc = loader.load_document(path)
         self.assertEqual(doc.image_source.metadata.depth, "2-bit palette indices")
         self.assertEqual(doc.image_source.metadata.mode, "P")
         self.assertEqual(doc.image_source.channels, (model.ImageMember.RED, model.ImageMember.GREEN, model.ImageMember.BLUE))
         values = np.array([[[65535, 32768, 12345], [0, 1, 2]]], dtype=np.uint16)
-        tiff = model.load_document(self._save("color16.tiff", values))
+        tiff = loader.load_document(self._save("color16.tiff", values))
         self.assertEqual(tiff.image_source.metadata.depth, "16-bit per channel")
         np.testing.assert_array_equal(tiff.image_source.pixels, values)
 
@@ -224,7 +225,7 @@ class ImageChannelTests(unittest.TestCase):
         """Member switches need no file I/O and keep full-resolution crop indices."""
         source = np.arange(5 * 7 * 4, dtype=np.uint16).reshape(5, 7, 4)
         path = self._save("cropped.png", source)
-        doc = model.load_document(path, "G")
+        doc = loader.load_document(path, "G")
         payload = path.read_bytes()
         try:
             path.unlink()
@@ -240,7 +241,7 @@ class ImageChannelTests(unittest.TestCase):
         """RGB is opaque; RGBA preserves opacity, while heights remain luminance."""
         source = np.array([[[65535, 0, 0, 0], [0, 65535, 0, 32768]],
                            [[0, 0, 65535, 65535], [65535, 65535, 65535, 10000]]], dtype=np.uint16)
-        doc = model.load_document(self._save("render16.png", source))
+        doc = loader.load_document(self._save("render16.png", source))
         gray = source[..., :3].astype(float) @ np.asarray(model.LUMINANCE_WEIGHTS)
         for member in (model.ImageMember.RGB_COLOR, model.ImageMember.RGBA_COLOR):
             selected = model.select_image_member(doc, member)
@@ -257,7 +258,7 @@ class ImageChannelTests(unittest.TestCase):
     def test_color_crop_and_grayscale_replication(self) -> None:
         """Cropping preserves color-to-vertex alignment; grayscale expands equally."""
         source = np.arange(8 * 9, dtype=np.uint16).reshape(8, 9) * 500
-        doc = model.load_document(self._save("gray-color.png", source), model.ImageMember.MONO_COLOR)
+        doc = loader.load_document(self._save("gray-color.png", source), model.ImageMember.MONO_COLOR)
         frame = model.prepare_frame(doc, model.default_selection(doc), model.Limits(), 3, model.Crop(2, 7, 3, 6))
         mesh = frame.surface
         expected_gray = (source[mesh.rows, mesh.columns] / 65535 * 255).astype(np.uint8)
@@ -269,7 +270,7 @@ class ImageChannelTests(unittest.TestCase):
     def test_debug_output_reports_source_and_selected_matrix(self) -> None:
         """Console diagnostics include format, depth, layout, dtype and selected key."""
         source = np.array([[[5000, 6000, 7000, 32768]]], dtype=np.uint16)
-        model.load_document(self._save("debug.png", source), "A")
+        loader.load_document(self._save("debug.png", source), "A")
         text = self.console.getvalue()
         for expected in ("[Image] Opening:", "Format: PNG", "file depth: 16-bit per channel",
                          "Decoded: RGBA", "dtype: uint16", "Selected: A", "loaded in"):

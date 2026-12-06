@@ -23,7 +23,8 @@ assert spec is not None and spec.loader is not None
 package = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = package
 spec.loader.exec_module(package)
-model = importlib.import_module("personal_matrix_viewer.data_model")
+model = importlib.import_module("personal_matrix_viewer.core.data_model")
+loader = importlib.import_module("personal_matrix_viewer.formats.document_loader")
 
 
 class DataModelTests(unittest.TestCase):
@@ -167,23 +168,23 @@ class DataModelTests(unittest.TestCase):
         folder = fixture_directory("unit-files/numpy")
         source = np.array([[0, 1024, 65535], [9, 300, 2048]], dtype=np.uint16)
         np.save(folder / "a.npy", source)
-        loaded = model.load_document(folder / "a.npy")
+        loaded = loader.load_document(folder / "a.npy")
         np.testing.assert_array_equal(loaded.array, source)
         del loaded
         np.savez(folder / "arrays.npz", signal=np.arange(6), matrix=source)
-        archive = model.load_document(folder / "arrays.npz", "matrix")
+        archive = loader.load_document(folder / "arrays.npz", "matrix")
         self.assertEqual(archive.keys, ("signal", "matrix"))
         np.testing.assert_array_equal(archive.array, source)
         np.savez(folder / "mixed.npz", metadata=np.array({"label": "test"}, dtype=object),
                  empty=np.empty(0), matrix=source)
-        mixed = model.load_document(folder / "mixed.npz")
+        mixed = loader.load_document(folder / "mixed.npz")
         self.assertEqual(mixed.key, "matrix")
         self.assertEqual(mixed.keys, ("metadata", "empty", "matrix"))
         success, encoded = cv2.imencode(".png", source)
         self.assertTrue(success)
         path = folder / "matrix-\u6d4b\u8bd5.png"
         encoded.tofile(path)
-        image = model.load_document(path)
+        image = loader.load_document(path)
         self.assertEqual(image.array.dtype, np.uint16)
         np.testing.assert_array_equal(image.array, source)
 

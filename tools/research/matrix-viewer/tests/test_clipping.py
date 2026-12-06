@@ -20,9 +20,9 @@ if "personal_matrix_viewer" not in sys.modules:
     package = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = package
     spec.loader.exec_module(package)
-model = importlib.import_module("personal_matrix_viewer.data_model")
-clipping = importlib.import_module("personal_matrix_viewer.clipping")
-markers = importlib.import_module("personal_matrix_viewer.value_markers")
+model = importlib.import_module("personal_matrix_viewer.core.data_model")
+clipping = importlib.import_module("personal_matrix_viewer.core.clipping")
+markers = importlib.import_module("personal_matrix_viewer.core.value_markers")
 
 
 class ClippingTests(unittest.TestCase):
