@@ -19,7 +19,8 @@ from .engine import TextLayer, recognition_image
 from .model import Result, Settings, adjusted_result
 from . import models
 from .deskew import correction
-from .page_transform import apply_page, clear_hidden_text, has_hidden_text
+from .page_transform import (apply_page, clear_hidden_text, has_hidden_text, normalize_page_rotation,
+                             remap_rotation_destinations)
 
 
 class Worker:
@@ -196,7 +197,7 @@ class Worker:
             return {"kind": "recognized", "page": number, "result": result.to_data()}
         if operation == "export":
             action = request.get("action", "ocr")
-            if action not in ("ocr", "rotate", "clear"):
+            if action not in ("ocr", "rotate", "clear", "normalize"):
                 raise ValueError("Unknown PDF editing action.")
             if policy and action == "ocr":
                 raise ValueError("Clear the existing OCR layer before recognizing this PDF again.")
@@ -206,6 +207,10 @@ class Worker:
             if output.exists() and request.get("overwrite") is not True:
                 raise FileExistsError(f"Output already exists: {output}")
             pages = [index for index in range(source.page_count) if action == "clear" or index not in ignored]
+            if action == "normalize":
+                pages = [index for index in pages if source[index].rotation]
+                if not pages:
+                    return {"kind": "unchanged", "message": "Included pages already have zero page rotation."}
             for done, index in enumerate(pages if action == "ocr" else (), 1):
                 result = self.recognize(index)
                 self.progress({"kind": "progress", "page": index + 1, "result": result.to_data(),
@@ -217,6 +222,7 @@ class Worker:
             count = 0
             deskew = action == "rotate" or (action == "ocr" and settings.deskew)
             transforms: dict[str, Json] = {}
+            normalized: dict[int, pymupdf.Matrix] = {}
             with Pdf.open_document(path, password=self.password, interactive=False) as (document, _):
                 # A changed input must never receive stale recognition coordinates.
                 current = path.stat()
@@ -227,6 +233,10 @@ class Worker:
                     page = document[index]
                     if action == "clear":
                         clear_hidden_text(page)
+                    elif action == "normalize":
+                        matrix = normalize_page_rotation(page)
+                        if matrix is not None:
+                            normalized[page.xref] = matrix
                     elif layer is not None:
                         count += layer.write(page, adjusted_result(self.results[index], settings), self.control.checkpoint)
                     if deskew:
@@ -238,12 +248,13 @@ class Worker:
                     if action != "ocr" or deskew:
                         self.progress({"kind": "progress", "stage": f"Processed page {index+1} ({done}/{len(pages)})",
                                        "done": done, "total": len(pages)})
+                remap_rotation_destinations(document, normalized, self.control.checkpoint)
                 self.control.save(document, output, path, compact=bool(action == "clear" or
                     (deskew and settings.deskew_method == "raster")), overwrite=request.get("overwrite") is True)
             if "action" in request:
                 self.close()  # The GUI can now release the previous working copy on Windows.
             return {"kind": "exported", "path": str(output), "count": count, "pages": len(pages),
-                    "corrected": len(transforms), "transforms": transforms}
+                    "corrected": len(transforms), "transforms": transforms, "normalized": len(normalized)}
         raise ValueError(f"Unknown operation: {operation}")
 
 

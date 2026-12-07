@@ -1,6 +1,7 @@
 """Apply one displayed-page transform to PDF content, searchable text and annotations."""
 
 from io import BytesIO
+from collections.abc import Callable
 import math
 import re
 
@@ -119,7 +120,7 @@ def _scan_image(page: pymupdf.Page, transform: pymupdf.Matrix, binary: bool) -> 
                           (small[:, :, 0] if gray else small).tobytes())
 
 
-def _move_annotations(page: pymupdf.Page, matrix: pymupdf.Matrix) -> None:
+def _move_annotations(page: pymupdf.Page, matrix: pymupdf.Matrix, *, normalize_rotation: bool = False) -> None:
     doc = page.parent
     assert doc is not None
     for ref, _, _ in page.annot_xrefs():
@@ -131,21 +132,30 @@ def _move_annotations(page: pymupdf.Page, matrix: pymupdf.Matrix) -> None:
         if len(coords) != 4:
             continue
         old = pymupdf.Rect(coords).normalize()
-        new = old * matrix
-        if not old.is_empty and doc.xref_get_key(ref, "AP")[0] != "null":
+        placement = matrix
+        if normalize_rotation:
+            kind, flags = doc.xref_get_key(ref, "F")
+            if kind == "int" and int(flags) & mupdf.PDF_ANNOT_IS_NO_ROTATE:
+                # NoRotate keeps an annotation upright around its PDF upper-left corner.
+                anchor = pymupdf.Point(old.x0, old.y1)
+                delta = anchor * matrix - anchor
+                placement = pymupdf.Matrix(1, 0, 0, 1, delta.x, delta.y)
+        new = old * placement
+        rotates = (placement.a, placement.b, placement.c, placement.d) != (1, 0, 0, 1)
+        if rotates and not old.is_empty and doc.xref_get_key(ref, "AP")[0] != "null":
             ap = Pdf.new_object(doc, Pdf.read_dictionary(doc, ref, "AP"))
             for state in ("N", "R", "D"):
                 kind, value = doc.xref_get_key(ap, state)
                 if kind == "xref":
                     target = int(value.split()[0])
                     if doc.xref_is_stream(target):
-                        wrapped = _clipped_appearance(doc, target, old, new, matrix)
+                        wrapped = _clipped_appearance(doc, target, old, new, placement)
                         doc.xref_set_key(ap, state, f"{wrapped} 0 R")
                         continue
                     kind, value = "dict", doc.xref_object(target)
                 if kind == "dict":
                     wrapped_states = re.sub(r"(/[^\s<>\[\]()/]+)\s+(\d+)\s+\d+\s+R",
-                        lambda m: f"{m[1]} {_clipped_appearance(doc, int(m[2]), old, new, matrix)} 0 R", value)
+                        lambda m: f"{m[1]} {_clipped_appearance(doc, int(m[2]), old, new, placement)} 0 R", value)
                     doc.xref_set_key(ap, state, wrapped_states)
             doc.xref_set_key(ref, "AP", f"{ap} 0 R")
         doc.xref_set_key(ref, "Rect", _array(new))
@@ -154,9 +164,127 @@ def _move_annotations(page: pymupdf.Page, matrix: pymupdf.Matrix) -> None:
             if value.startswith("["):
                 def move(match: re.Match[str]) -> str:
                     numbers = _numbers(match[0])
-                    return "[" + " ".join(_operands(pymupdf.Point(x, y) * matrix)
+                    return "[" + " ".join(_operands(pymupdf.Point(x, y) * placement)
                                           for x, y in zip(numbers[::2], numbers[1::2])) + "]"
                 doc.xref_set_key(ref, key, re.sub(r"\[[^\[\]]*\]", move, value))
+
+
+def normalize_page_rotation(page: pymupdf.Page) -> pymupdf.Matrix | None:
+    """Move the effective page rotation into content and page boxes without re-encoding images."""
+    if page.rotation == 0:
+        return None
+    doc = page.parent
+    assert doc is not None
+    native = mupdf.pdf_page_from_fz_page(page.this)
+    obj = mupdf.pdf_lookup_page_obj(native.doc(), page.number)
+    matrix = pymupdf.Matrix(-page.rotation)
+    media = page.mediabox * matrix
+    matrix.e, matrix.f = -media.x0, -media.y0
+    for key in ("MediaBox", "CropBox", "BleedBox", "TrimBox", "ArtBox"):
+        box = (mupdf.pdf_dict_gets_inheritable(obj, key) if key in ("MediaBox", "CropBox")
+               else mupdf.pdf_dict_gets(obj, key))
+        if mupdf.pdf_array_len(box) == 4:
+            doc.xref_set_key(page.xref, key, _array(pymupdf.Rect(mupdf.pdf_to_rect(box)) * matrix))
+    if page.get_contents():
+        page.wrap_contents()
+        content = page.get_contents()
+        before = Pdf.new_object(doc, data=f"q {_operands(matrix)} cm\n".encode("ascii"))
+        after = Pdf.new_object(doc, data=b"\nQ")
+        doc.xref_set_key(page.xref, "Contents", "[" + " ".join(f"{r} 0 R" for r in (before, *content, after)) + "]")
+    _move_annotations(page, matrix, normalize_rotation=True)
+    doc.xref_set_key(page.xref, "Rotate", "0")
+    return matrix
+
+
+def remap_rotation_destinations(document: pymupdf.Document, matrices: dict[int, pymupdf.Matrix],
+                                checkpoint: Callable[[], None]) -> None:
+    """Keep local bookmarks and links pointed at the same content after moving page coordinates."""
+    if not matrices:
+        return
+    pdf = mupdf.pdf_document_from_fz_document(document.this)
+    catalog = mupdf.pdf_dict_gets(mupdf.pdf_trailer(pdf), "Root")
+    visited: set[int] = set()
+
+    def destination(obj: mupdf.PdfObj) -> None:
+        if mupdf.pdf_is_dict(obj):
+            obj = mupdf.pdf_dict_gets(obj, "D")
+        size = mupdf.pdf_array_len(obj)
+        if size < 2:
+            return
+        matrix = matrices.get(mupdf.pdf_to_num(mupdf.pdf_array_get(obj, 0)))
+        if matrix is None:
+            return
+        address = int(mupdf.pdf_resolve_indirect(obj).m_internal)
+        if address in visited:
+            return
+        visited.add(address)
+        mode = mupdf.pdf_to_name(mupdf.pdf_array_get(obj, 1))
+        if mode == "FitR" and size >= 6:
+            rect = pymupdf.Rect(*(mupdf.pdf_to_real(mupdf.pdf_array_get(obj, i)) for i in range(2, 6))) * matrix
+            for index, coordinate in enumerate(rect, 2):
+                mupdf.pdf_array_put_real(obj, index, coordinate)
+        elif mode == "XYZ" and size >= 4:
+            x, y = (mupdf.pdf_array_get(obj, index) for index in (2, 3))
+            for index, value, scale, shift in (
+                (2, y if matrix.c else x, matrix.c or matrix.a, matrix.e),
+                (3, x if matrix.b else y, matrix.b or matrix.d, matrix.f),
+            ):
+                if mupdf.pdf_is_number(value):
+                    mupdf.pdf_array_put_real(obj, index, mupdf.pdf_to_real(value) * scale + shift)
+                else:
+                    mupdf.pdf_array_put(obj, index, value)
+        elif mode in ("FitH", "FitBH", "FitV", "FitBV") and size >= 3:
+            horizontal = mode.endswith("H")
+            if matrix.b:
+                mode = mode[:-1] + ("V" if horizontal else "H")
+                mupdf.pdf_array_put(obj, 1, mupdf.pdf_new_name(mode))
+            value = mupdf.pdf_array_get(obj, 2)
+            if horizontal:
+                scale, shift = (matrix.c, matrix.e) if matrix.b else (matrix.d, matrix.f)
+            else:
+                scale, shift = (matrix.b, matrix.f) if matrix.b else (matrix.a, matrix.e)
+            if mupdf.pdf_is_number(value):
+                mupdf.pdf_array_put_real(obj, 2, mupdf.pdf_to_real(value) * scale + shift)
+
+    def action(obj: mupdf.PdfObj) -> None:
+        if mupdf.pdf_to_name(mupdf.pdf_dict_gets(obj, "S")) == "GoTo":
+            destination(obj)
+
+    open_action = mupdf.pdf_dict_gets(catalog, "OpenAction")
+    if mupdf.pdf_is_array(open_action):
+        destination(open_action)
+    else:
+        action(open_action)
+    for xref in document.get_outline_xrefs():
+        obj = mupdf.pdf_load_object(pdf, xref)
+        destination(mupdf.pdf_dict_gets(obj, "Dest"))
+        action(mupdf.pdf_dict_gets(obj, "A"))
+    for page in document:
+        checkpoint()
+        for xref, kind, _ in page.annot_xrefs():
+            if kind == pymupdf.PDF_ANNOT_LINK:
+                obj = mupdf.pdf_load_object(pdf, xref)
+                destination(mupdf.pdf_dict_gets(obj, "Dest"))
+                action(mupdf.pdf_dict_gets(obj, "A"))
+    legacy = mupdf.pdf_dict_gets(catalog, "Dests")
+    for index in range(mupdf.pdf_dict_len(legacy)):
+        destination(mupdf.pdf_dict_get_val(legacy, index))
+    pending = [mupdf.pdf_dict_gets(mupdf.pdf_dict_gets(catalog, "Names"), "Dests")]
+    seen: set[int] = set()
+    while pending:
+        checkpoint()
+        node = pending.pop()
+        if not mupdf.pdf_is_dict(node):
+            continue
+        address = int(mupdf.pdf_resolve_indirect(node).m_internal)
+        if address in seen:
+            continue
+        seen.add(address)
+        names = mupdf.pdf_dict_gets(node, "Names")
+        for index in range(1, mupdf.pdf_array_len(names), 2):
+            destination(mupdf.pdf_array_get(names, index))
+        kids = mupdf.pdf_dict_gets(node, "Kids")
+        pending.extend(mupdf.pdf_array_get(kids, index) for index in range(mupdf.pdf_array_len(kids)))
 
 
 def apply_page(page: pymupdf.Page, matrix: pymupdf.Matrix, settings: Settings) -> None:

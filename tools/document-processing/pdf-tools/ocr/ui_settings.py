@@ -346,6 +346,11 @@ class Ui_SettingsPanel(object):
 
         self.layout_layout.addWidget(self.deskew)
 
+        self.normalize_rotation = QPushButton(self.layout_page)
+        self.normalize_rotation.setObjectName(u"normalize_rotation")
+
+        self.layout_layout.addWidget(self.normalize_rotation)
+
         self.layout_stretch = QSpacerItem(0, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
 
         self.layout_layout.addItem(self.layout_stretch)
@@ -514,6 +519,10 @@ class Ui_SettingsPanel(object):
         self.deskew_method_label.setText(QCoreApplication.translate("SettingsPanel", u"Method", None))
         self.deskew_shift.setText(QCoreApplication.translate("SettingsPanel", u"Shift content to reduce clipping", None))
         self.deskew_binary.setText(QCoreApplication.translate("SettingsPanel", u"Binarize rebuilt image", None))
+        self.normalize_rotation.setText(QCoreApplication.translate("SettingsPanel", u"Set PDF page rotation to 0\u00b0", None))
+#if QT_CONFIG(tooltip)
+        self.normalize_rotation.setToolTip(QCoreApplication.translate("SettingsPanel", u"Keep the displayed orientation and OCR text while moving the page rotation into the content. Applies to included pages and can fix text selection in Readest.", None))
+#endif // QT_CONFIG(tooltip)
         SettingsPanel.setTabText(SettingsPanel.indexOf(self.layout_scroll), QCoreApplication.translate("SettingsPanel", u"Layout", None))
         self.color_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Color and contrast", None))
         self.grayscale.setText(QCoreApplication.translate("SettingsPanel", u"Convert input to grayscale", None))

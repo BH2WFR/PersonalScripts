@@ -18,6 +18,7 @@ HELP = f"""{FLYellow}PDF OCR{CRst}
 
 Add a compact text layer to scanned PDFs for searching and copying whole paragraphs or pages.
 Clear existing hidden OCR for recognition again, or deskew whole pages from text geometry.
+Normalize PDF page rotation to improve text selection in readers such as Readest.
 Exports remove encryption and PDF/A tags.
 
 {FLYellow}Requirements:{CRst}

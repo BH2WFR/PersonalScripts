@@ -6,6 +6,10 @@ original or colored OCR overlay and a read-only text tab, and the right column
 contains shared page/bookmark navigation. **Try OCR on this page** previews recognition.
 **Run OCR** adds text and applies page deskew when enabled in **Layout**.
 **Deskew** rotates included pages using their text geometry. **Clear OCR** removes the hidden text.
+In **Layout**, **Set PDF page rotation to 0°** moves the stored 90°, 180° or 270° rotation
+into the coordinates of the page contents. It keeps the scan and searchable text aligned
+and retains the original image streams. Ignored pages keep their rotation.
+This action can fix sideways selection in readers such as Readest.
 After an edit, the preview displays the working copy that **Save PDF** writes. Opening or closing a document with unsaved
 edits prompts before discarding them.
 

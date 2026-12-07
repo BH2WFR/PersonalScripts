@@ -418,6 +418,12 @@ Recognition and preprocessing changes clear results. PDF text layout and preview
       </widget>
      </item>
      <item>
+      <widget class="QPushButton" name="normalize_rotation">
+       <property name="text"><string>Set PDF page rotation to 0°</string></property>
+       <property name="toolTip"><string>Keep the displayed orientation and OCR text while moving the page rotation into the content. Applies to included pages and can fix text selection in Readest.</string></property>
+      </widget>
+     </item>
+     <item>
       <spacer name="layout_stretch">
        <property name="orientation">
         <enum>Qt::Vertical</enum>

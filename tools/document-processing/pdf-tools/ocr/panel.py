@@ -85,6 +85,7 @@ class OcrSettingsTabs(QtWidgets.QTabWidget, Ui_SettingsPanel):
             self.controls[name].setSuffix(" %")
         self.anchors_group.setVisible(not images)
         self.deskew.setVisible(not images)
+        self.normalize_rotation.setVisible(not images)
         self.deskew.setChecked(settings.deskew)
         self.deskew_method.addItem("Transform page objects", "matrix")
         self.deskew_method.addItem("Rebuild scan (2× sampling)", "raster")

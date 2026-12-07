@@ -93,6 +93,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self.scan_button.clicked.connect(self._scan)
         self.ocr_button.clicked.connect(lambda: self._edit("ocr"))
         self.rotate_button.clicked.connect(lambda: self._edit("rotate"))
+        self.panel.normalize_rotation.clicked.connect(lambda: self._edit("normalize"))
         self.clear_ocr_button.clicked.connect(lambda: self._edit("clear"))
         self.toolbar.bind_viewer(self.viewer, editable_zoom=False)
         self.viewer.bind_source_replacement(self.runner, self.open_path,
@@ -120,6 +121,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         set_button_style(self.export_button, "blue")
         set_button_style(self.ocr_button, "blue")
         set_button_style(self.rotate_button, "yellow", tone="light")
+        set_button_style(self.panel.normalize_rotation, "yellow", tone="light")
         set_button_style(self.clear_ocr_button, "red")
         self.splitter.setSizes([365, 1055])
         set_preview_tab_order(self.open_button, self.close_button, self.panel, self.scan_button,
@@ -146,6 +148,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         included = loaded and len(self.ignored) < self.page_count
         self.ocr_button.setEnabled(idle and included and recognize)
         self.rotate_button.setEnabled(idle and included and self.settings.deskew)
+        self.panel.normalize_rotation.setEnabled(idle and included)
         self.clear_ocr_button.setEnabled(idle and loaded and not recognize)
         self.export_button.setEnabled(idle and self.draft is not None)
         self.panel.add_pages.setEnabled(loaded)
@@ -512,11 +515,13 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             action = self._request["action"]
             previous = self.draft
             self.draft = Path(str(message["path"]))
-            self.applied_transforms = cast(dict[str, list[float]], message["transforms"])
+            if action != "normalize":
+                self.applied_transforms = cast(dict[str, list[float]], message["transforms"])
             if previous:
                 previous.unlink(missing_ok=True)
             self.dirty = True
-            self.suffix = {"ocr": "ocred", "rotate": "deskewed", "clear": "ocr_removed"}[str(action)]
+            self.suffix = {"ocr": "ocred", "rotate": "deskewed", "clear": "ocr_removed",
+                           "normalize": "rotation_normalized"}[str(action)]
             if action == "clear":
                 self.layer_policy = None
                 self._enabled()
@@ -524,7 +529,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             elif action == "ocr" and message["count"]:
                 self._normal_tab = self.panel.currentIndex()
                 self.layer_policy = "keep"
-            if action != "ocr":
+            if action in ("clear", "rotate"):
                 self.results.clear()
             self.setWindowTitle(f"* PDF OCR - {self.source.name}" if self.source else "PDF OCR")
             self.cache.clear()
@@ -532,6 +537,8 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             self.go_page(self.current_page)
             if action == "clear":
                 self.status.setText("OCR cleared. Save the PDF or run OCR again.")
+            elif action == "normalize":
+                self.status.setText(f"Set page rotation to 0° on {message['normalized']} pages. Ready to save.")
             else:
                 summary = f"Placed {message['count']} text anchors. " if action == "ocr" else ""
                 if action == "rotate" or self.settings.deskew:
@@ -546,6 +553,10 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             show_pdf_output(self, "PDF saved", str(message["path"]), Path(str(message["path"])))
             if message.get("source_replaced"):
                 self.open_path(Path(str(message["path"])))
+        elif kind == "unchanged":
+            if not self._show_cached():
+                self.timer.start()
+            self.status.setText(str(message["message"]))
         elif kind == "cancelled":
             self._show_cached()
             self.status.setText("Stopped. Completed OCR results remain available.")

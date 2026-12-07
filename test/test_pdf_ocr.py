@@ -36,6 +36,57 @@ RESULT = Result("测试 English 日本語 한국어", (
 class OcrEngineTests(unittest.TestCase):
     """Use deterministic anchors rather than relying on model accuracy in unit tests."""
 
+    def test_normalize_rotation_preserves_render_text_and_targets(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary, closing(Worker()) as worker:
+            folder = Path(temporary)
+            source, output = (folder / f"{stem}.pdf" for stem in ("source", "output"))
+            with pymupdf.open() as doc:
+                scan = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 12, 8), False)
+                scan.clear_with(235)
+                scan.set_rect(pymupdf.IRect(2, 3, 6, 7), (200, 30, 20))
+                for rotation in (90, 180, 270, 90):
+                    page = doc.new_page(width=420, height=290)
+                    page.set_cropbox(pymupdf.Rect(23, 37, 337, 268))
+                    page.insert_image(pymupdf.Rect(31, 52, 168, 127), pixmap=scan)
+                    page.insert_text((38, 61), "Selectable OCR", render_mode=3)
+                    page.add_text_annot((80, 150), "Keep upright")
+                    page.add_highlight_annot(pymupdf.Rect(20, 24, 62, 42))
+                    page.set_rotation(rotation)
+                # Exercise an inherited rotation and a destination from an ignored page.
+                first = doc[0]
+                parent = int(doc.xref_get_key(first.xref, "Parent")[1].split()[0])
+                doc.xref_set_key(parent, "Rotate", "90")
+                doc.xref_set_key(first.xref, "Rotate", "null")
+                doc.set_toc([[1, "Target", 1]])
+                ref = doc.get_outline_xrefs()[0]
+                doc.xref_set_key(ref, "A", f"<< /S /GoTo /D [{first.xref} 0 R /XYZ 150 210 1] >>")
+                last = doc[3]
+                last.insert_link({"kind": pymupdf.LINK_GOTO, "page": 0, "from": pymupdf.Rect(25, 40, 55, 70),
+                                  "to": pymupdf.Point(50, 60)})
+                Pdf.save_new(doc, source)
+            request = {"operation": "export", "action": "normalize", "existing_layer": "keep",
+                       "path": str(source), "output": str(output), "ignored": "4"}
+            with patch("personal_pdf_tools.ocr.worker.Recognizer") as backend:
+                self.assertEqual(worker.run(request)["normalized"], 3)
+                backend.assert_not_called()
+            with Pdf.open_document(source, interactive=False) as (before, _), Pdf.open_document(
+                    output, interactive=False) as (after, _):
+                self.assertEqual([p.rotation for p in after], [0, 0, 0, 90])
+                for old, new in zip(before, after):
+                    self.assertEqual(old.rect, new.rect)
+                    self.assertEqual(old.get_pixmap(annots=False).digest, new.get_pixmap(annots=False).digest)
+                    original_pixels = np.frombuffer(old.get_pixmap().samples, dtype=np.uint8)
+                    rotated_pixels = np.frombuffer(new.get_pixmap().samples, dtype=np.uint8)
+                    # Annotation appearance wrappers can round a few antialiased edge samples.
+                    self.assertLessEqual(np.count_nonzero(original_pixels != rotated_pixels), 12)
+                    self.assertEqual(old.get_text(), new.get_text())
+                    self.assertEqual(before.xref_stream_raw(old.get_images()[0][0]),
+                                     after.xref_stream_raw(new.get_images()[0][0]))
+                self.assertEqual(before.get_toc(False)[0][3]["to"], after.get_toc(False)[0][3]["to"])
+                self.assertEqual(before[3].get_links()[0]["to"], after[3].get_links()[0]["to"])
+            self.assertEqual(worker.run({**request, "path": str(output), "output": str(folder / "unused.pdf")})["kind"],
+                             "unchanged")
+
     def test_contents_column_deskews_on_ocr_and_existing_layer_save(self) -> None:
         from personal_pdf_tools.ocr.deskew import correction
         # Each four-character entry is too short for the prose estimator.
