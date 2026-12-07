@@ -18,7 +18,7 @@ from .file_actions import select_pdf_path
 from .file_drop import FileDropFilter
 from .jobs import JobRunner
 from .preferences import dialog_directory, remember_directory
-from .protocol import Json
+from .protocol import Json, Overwrite, REPLACE_SOURCE
 from .ui_batch_window import Ui_BatchWindow
 
 
@@ -48,7 +48,7 @@ class BatchWindow(QtWidgets.QWidget):
         self.queue: deque[Path] = deque()
         self.destinations: dict[Path, Path] = {}
         self.conflict_action: ConflictAction | None = None
-        self.overwrite = False
+        self.overwrite: Overwrite = False
         self._processed_output = False
         self.current: Path | None = None
         self.operation = ""
@@ -280,18 +280,24 @@ class BatchWindow(QtWidgets.QWidget):
         while os.path.lexists(output):
             action = self.conflict_action
             if action not in (ConflictAction.RENAME, ConflictAction.SKIP):
-                can_replace = output.is_file() and not any(source.exists() and source.samefile(output)
+                original = output.is_file() and path.samefile(output)
+                can_replace = output.is_file() and not any(source != path and source.exists() and source.samefile(output)
                                                            for source in self.rows)
-                if action is None or not can_replace:
-                    action, remember = ask_conflict(self, path, output, can_replace=can_replace, multiple=multiple)
+                if multiple and can_replace:
+                    can_replace = not any(other != path and dest.is_file() and dest.samefile(output)
+                                          for other, dest in self.destinations.items())
+                if action is None or not can_replace or original:
+                    action, remember = ask_conflict(self, path, output, can_replace=can_replace, multiple=multiple,
+                                                   original=original)
                     if remember:
                         self.conflict_action = action
             if action == ConflictAction.SKIP:
                 return False
             if action == ConflictAction.REPLACE:
-                self.overwrite = True
+                self.overwrite = REPLACE_SOURCE if path.samefile(output) else True
                 break
-            output = renamed_output(output, self.suffix)
+            reserved = tuple(dest for other, dest in self.destinations.items() if other != path)
+            output = renamed_output(output, self.suffix, reserved)
             if not multiple:
                 chosen = select_pdf_path(self, output)
                 if chosen is None:

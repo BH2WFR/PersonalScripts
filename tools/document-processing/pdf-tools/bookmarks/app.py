@@ -190,6 +190,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
 
         self.viewer.cropChanged.connect(self._crop_changed)
         self.toolbar.bind_viewer(self.viewer)
+        self.viewer.bind_source_replacement(self.runner, self._reload_source, ready=lambda: not self._api_busy and self._pending_recognition is None)
         self.toolbar.stepRequested.connect(self._step)
         self.toolbar.pageRequested.connect(self.go_page)
         self.page_number = self.toolbar.page_number
@@ -415,6 +416,11 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
                 self._after_export = after_export
             return False
         return answer == QtWidgets.QMessageBox.StandardButton.Discard
+
+    def _reload_source(self, path: Path) -> None:
+        """Adopt the file just written after the user confirmed replacing the open document."""
+        self.dirty = False
+        self.open_path(path)
 
     def open_path(self, path: Path) -> None:
         """Open a PDF after resolving unexported changes; JSON projects are unsupported."""
@@ -1361,6 +1367,8 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
             callback, self._after_export = self._after_export, None
             if callback:
                 QtCore.QTimer.singleShot(0, callback)
+            elif message.get("source_replaced"):
+                self.open_path(self.session.source)
         self._enabled()
         if self._close_when_idle and not self.runner.busy and not self._running and self.client.reply is None:
             QtCore.QTimer.singleShot(0, self.close)
@@ -1383,8 +1391,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
             self._error(str(exc))
             return False
         try:
-            choice = choose_pdf_output(self, self.session.source,
-                self.session.source.with_name(f"{self.session.source.stem}_bookmarked.pdf"))
+            choice = choose_pdf_output(self, self.session.source, "bookmarked")
         except OSError as exc:
             self._error(str(exc))
             return False

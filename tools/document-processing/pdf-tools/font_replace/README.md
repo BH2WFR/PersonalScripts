@@ -67,9 +67,8 @@ the implementation lives in this package, loaded as `personal_pdf_tools.font_rep
    cache entry matching the current draft. Invalid filters show a status message.
    Nothing is committed or exported by marking.
 6. **Replace fonts** applies all active rules to a fresh copy of the full document.
-   The default is `<source>_fonts.pdf`, numbered when occupied. Existing output
-   replacement requires confirmation and uses staged publication; sources cannot
-   be overwritten. No matches writes no output. Close discards session state
+   The default is `<source>_font_replaced.pdf`, numbered when occupied. Existing output
+   replacement uses staged publication. The open source requires a separate confirmation. No matches writes no output. Close discards session state
    after confirmation if committed rules have not been exported.
 
 Rules and editor drafts are session-only, with no project files. Draft filters

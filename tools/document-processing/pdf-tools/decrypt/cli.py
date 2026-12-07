@@ -1,11 +1,16 @@
 """Single-file console interface for existing PDF decryptor workflows."""
 
+from contextlib import ExitStack
+from pathlib import Path
 import os
 import sys
 
 import pymupdf
 from pymupdf.mupdf import FzErrorBase
 from utils import *
+from . import OUTPUT_SUFFIX
+from ..common.protocol import REPLACE_SOURCE
+from ..common.worker_io import Message, run_output
 
 
 def main(input_path: str | None, output: str | None) -> int:
@@ -26,7 +31,8 @@ def main(input_path: str | None, output: str | None) -> int:
             return 1
 
         try:
-            with Pdf.open_document(filepath) as (document, _):
+            with ExitStack() as inputs:
+                document, _ = inputs.enter_context(Pdf.open_document(filepath))
                 print(f"{FLGreen}PDF loaded successfully. Total pages: {document.page_count}{CRst}")
                 protected = Pdf.is_protected(document)
                 has_pdfa = Pdf.has_pdfa_identification(document)
@@ -47,13 +53,17 @@ def main(input_path: str | None, output: str | None) -> int:
                 elif has_pdfa:
                     print("PDF/A identification will also be removed.")
 
-                _stem, _ext = os.path.splitext(os.path.basename(filepath))
-                default_output = os.path.join(os.path.dirname(filepath) or ".", f"{_stem}_decrypted{_ext or '.pdf'}")
-                output_path = Input.resolve_output_path(
-                    output or default_output, prompt="Enter output PDF file path", path_type="file",
-                )
+                source = Path(filepath)
+                output_path, overwrite = Input.choose_document_output(
+                    source, OUTPUT_SUFFIX, extension=".pdf", selected=output, prompt="Enter output PDF file path")
+                replace_source = overwrite and source.samefile(output_path)
                 print("  -> writing an unprotected PDF without PDF/A identification...")
-                Pdf.save_new(document, output_path)
+                def save(request: Message) -> Message:
+                    Pdf.save_new(document, str(request["output"]), overwrite=request["overwrite"] is True)
+                    return {"kind": "exported", "output": request["output"]}
+
+                run_output({"path": filepath, "output": output_path,
+                            "overwrite": REPLACE_SOURCE if replace_source else overwrite}, save, inputs.close)
         except (OSError, ValueError, RuntimeError, pymupdf.FileDataError, FzErrorBase) as exc:
             print(f"{FLRed}PDF processing failed: {exc}{CRst}")
             return 1

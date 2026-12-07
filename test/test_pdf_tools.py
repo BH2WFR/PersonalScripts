@@ -108,7 +108,7 @@ class PdfToolsTests(unittest.TestCase):
         """Run the actual decrypt CLI with only interactive inputs substituted."""
         with (
             patch.object(sys, "argv", [str(decrypt.__file__), str(self.source), "-o", str(self.output)]),
-            patch.object(Input, "resolve_output_path", return_value=str(self.output)),
+            patch.object(Input, "choose_document_output", return_value=(str(self.output), False)),
             patch.object(Input, "input_password", side_effect=passwords),
             contextlib.redirect_stdout(io.StringIO()),
         ):
@@ -124,6 +124,17 @@ class PdfToolsTests(unittest.TestCase):
             self.assertEqual(result.get_toc()[0], [1, "Original", 1])
         self.assertEqual(self.source.read_bytes(), original)
 
+    def test_decrypt_cli_can_explicitly_replace_the_open_source(self) -> None:
+        self.make_source("secret")
+        messages = io.StringIO()
+        with patch.object(sys, "argv", [str(decrypt.__file__), str(self.source), "-o", str(self.source)]), \
+                patch.object(Input, "input_password", return_value="secret"), \
+                patch("builtins.input", side_effect=["", "o"]), contextlib.redirect_stdout(messages):
+            self.assertEqual(decrypt.main(), 0)
+        self.assertIn("This is the open source document", messages.getvalue())
+        with Pdf.open_document(self.source, interactive=False) as (doc, _):
+            self.assert_structure(doc)
+
     def test_decrypt_permission_only_needs_no_password_prompt(self) -> None:
         self.make_source("")
         self.assertEqual(self.run_decrypt([]), 0)
@@ -137,7 +148,7 @@ class PdfToolsTests(unittest.TestCase):
             with (
                 self.subTest(answer=answer),
                 patch.object(sys, "argv", [str(decrypt.__file__), str(self.source), "-o", str(self.output)]),
-                patch.object(Input, "resolve_output_path") as output,
+                patch.object(Input, "choose_document_output") as output,
                 patch.object(Input, "input_password") as password,
                 patch("builtins.input", return_value=answer),
                 contextlib.redirect_stdout(messages),
@@ -160,7 +171,7 @@ class PdfToolsTests(unittest.TestCase):
         with (
             patch.object(sys, "argv", [str(decrypt.__file__), "--cli", str(first)]),
             patch.object(Input, "resolve_input_path", return_value=str(self.source)) as input_path,
-            patch.object(Input, "resolve_output_path", return_value=str(self.output)) as output,
+            patch.object(Input, "choose_document_output", return_value=(str(self.output), False)) as output,
             patch.object(Input, "input_password", return_value="secret") as password,
             patch("builtins.input", return_value="r"),
             patch.object(Pdf, "open_document", wraps=Pdf.open_document) as open_document,
@@ -170,7 +181,7 @@ class PdfToolsTests(unittest.TestCase):
         input_path.assert_called_once()
         password.assert_called_once()
         output.assert_called_once()
-        self.assertEqual(Path(output.call_args.args[0]), self.source.with_name("protected_decrypted.pdf"))
+        self.assertEqual(output.call_args.args, (self.source, "decrypted"))
         self.assertEqual([call.args[0] for call in open_document.call_args_list], [str(first), str(self.source)])
         with pymupdf.open(self.output) as result:
             self.assert_structure(result)
@@ -183,7 +194,7 @@ class PdfToolsTests(unittest.TestCase):
         messages = io.StringIO()
         with (
             patch.object(sys, "argv", [str(decrypt.__file__), "--cli", str(self.source)]),
-            patch.object(Input, "resolve_output_path", return_value=str(self.output)) as output,
+            patch.object(Input, "choose_document_output", return_value=(str(self.output), False)) as output,
             patch.object(Input, "input_password") as password,
             patch.object(Menu, "select") as menu,
             contextlib.redirect_stdout(messages),
@@ -298,7 +309,7 @@ class PdfToolsTests(unittest.TestCase):
         self.make_source("secret")
         with patch.object(sys, "argv", [str(compress.__file__)]), \
                 patch.object(Input, "resolve_input_path", return_value=str(self.source)), \
-                patch.object(Input, "resolve_output_path") as output, \
+                patch.object(Input, "choose_document_output") as output, \
                 patch.object(Input, "input_password", return_value=""), \
                 patch.object(compress.subprocess, "run") as run, \
                 patch.object(Environment, "check_commands", return_value=True), \

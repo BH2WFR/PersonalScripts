@@ -168,11 +168,11 @@ class TaskControlTests(unittest.TestCase):
             document.save(second)
 
         for window_class, entry, suffix in (
-                (BinarizeWindow, "pdf-binarizer", "_binary"),
+                (BinarizeWindow, "pdf-binarizer", "_binarized"),
                 (BookmarksWindow, "pdf-bookmark-editor", "_bookmarked"),
-                (FontReplaceWindow, "pdf-font-replacer", "_fonts"),
-                (OcrWindow, "pdf-ocr", "_ocr"),
-                (SplitWindow, "pdf-page-splitter", "_split")):
+                (FontReplaceWindow, "pdf-font-replacer", "_font_replaced"),
+                (OcrWindow, "pdf-ocr", "_ocred"),
+                (SplitWindow, "pdf-page-splitter", "_splitted")):
             with self.subTest(tool=entry), patch.object(QtWidgets.QApplication, "alert") as alert:
                 window = window_class(TOOLS / f"{entry}.py")
                 self.addCleanup(self.close_window, window)
@@ -236,6 +236,40 @@ class TaskControlTests(unittest.TestCase):
                     reveal.assert_called_once_with(output)
                 else:
                     reveal.assert_not_called()
+
+    def test_confirmed_source_overwrite_reloads_the_processed_pdf(self) -> None:
+        for window_class, entry in ((BinarizeWindow, "pdf-binarizer"), (BookmarksWindow, "pdf-bookmark-editor"),
+                                    (FontReplaceWindow, "pdf-font-replacer"), (OcrWindow, "pdf-ocr"),
+                                    (SplitWindow, "pdf-page-splitter")):
+            with self.subTest(tool=entry):
+                source = self.folder / f"{entry}.pdf"
+                source.write_bytes(self.source.read_bytes())
+                window = window_class(TOOLS / f"{entry}.py")
+                self.addCleanup(self.close_window, window)
+                window.show()
+                window.open_path(source)
+                wait_for(lambda: self.idle(window) and window.viewer._pdf_page is not None)
+                if isinstance(window, FontReplaceWindow):
+                    window.rules = [ReplacementRule(color_only=True, color="#123456")]
+                    window._enabled()
+                elif isinstance(window, OcrWindow):
+                    window._set_ignored([0, 1, 2], True)
+                replies = []
+                window.runner.completed.connect(replies.append)
+                with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(source), "")), \
+                     patch.object(QtWidgets.QMessageBox, "exec", return_value=0), \
+                     patch.object(QtWidgets.QMessageBox, "clickedButton",
+                                  new=lambda box: next((b for b in box.buttons() if b.text() == "Overwrite source PDF"), None)), \
+                     patch.object(QtWidgets.QMessageBox, "critical") as critical, \
+                     patch.object(QtWidgets.QMessageBox, "warning") as warning:
+                    window.export_button.click()
+                    wait_for(lambda: self.idle(window) and any(reply["kind"] in ("preview", "error") for reply in replies))
+                    critical.assert_not_called()
+                    warning.assert_not_called()
+                self.assertTrue(any(reply.get("source_replaced") for reply in replies), replies)
+                self.assertIn("opened", [reply["kind"] for reply in replies])
+                with Pdf.open_document(source, interactive=False) as (doc, _):
+                    self.assertEqual(doc.page_count, 6 if isinstance(window, SplitWindow) else 3)
 
     def test_preview_context_menu_outputs_in_all_five_tools(self) -> None:
         """Drive real viewport menus and check the content of each output format."""
@@ -343,6 +377,31 @@ class TaskControlTests(unittest.TestCase):
         with Pdf.open_document(output, interactive=False) as (document, _):
             self.assertEqual(document[0].get_text().strip(), "Page 3")
 
+    def test_single_page_replaces_open_book_only_after_full_document_warning(self) -> None:
+        window = SplitWindow(TOOLS / "pdf-page-splitter.py")
+        self.addCleanup(self.close_window, window)
+        window.show()
+        window.open_path(self.source)
+        wait_for(lambda: self.idle(window) and window.viewer._pdf_page is not None)
+        window.go_page(2)
+        wait_for(lambda: self.idle(window) and window.viewer._pdf_page is not None and window.viewer._pdf_page.number == 2)
+        warnings: list[tuple[str, str]] = []
+
+        def confirm(box: QtWidgets.QMessageBox) -> QtWidgets.QAbstractButton:
+            warnings.append((box.informativeText(), box.defaultButton().text()))
+            return next(button for button in box.buttons() if button.text() == "Overwrite source PDF")
+
+        with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(self.source), "")), \
+                patch.object(QtWidgets.QMessageBox, "exec", return_value=0), \
+                patch.object(QtWidgets.QMessageBox, "clickedButton", new=confirm), \
+                patch("personal_pdf_tools.common.page_menu.show_pdf_output"):
+            select_preview_action(window.viewer, "Save this page as PDF (source)")
+        wait_for(lambda: self.idle(window) and window.page_count == 1)
+        self.assertIn("entire document with one page", warnings[0][0])
+        self.assertEqual(warnings[0][1], "Rename")
+        with Pdf.open_document(self.source, interactive=False) as (doc, _):
+            self.assertEqual(doc[0].get_text().strip(), "Page 2")
+
     def test_cancel_during_save_never_publishes_stage(self) -> None:
         cancel = self.folder / "stop"
         control = TaskControl(cancel)
@@ -363,6 +422,22 @@ class TaskControlTests(unittest.TestCase):
                         control.save(document, output, self.source, overwrite=overwrite)
                 self.assertEqual(output.read_bytes() if output.exists() else None, b"keep" if overwrite else None)
                 self.assertEqual(list(self.folder.glob(".pdf-tools-*")), [])
+
+    def test_cancelled_source_replacement_preserves_original_after_staging(self) -> None:
+        from personal_pdf_tools.common.worker_io import Message, run_output
+        marker = self.folder / "stop"
+        original = self.source.read_bytes()
+
+        def finish(request: Message) -> Message:
+            Path(str(request["output"])).write_bytes(b"replacement")
+            marker.touch()
+            return {"kind": "exported", "path": request["output"]}
+
+        with self.assertRaises(Cancelled):
+            run_output({"path": str(self.source), "output": str(self.source), "overwrite": "replace-open-source",
+                        "cancel": str(marker)}, finish)
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertEqual(list(self.folder.glob(".pdf-replace-*")), [])
 
     def test_font_scan_can_stop_and_restart(self) -> None:
         runner = JobRunner(TOOLS / "pdf-font-replacer.py")

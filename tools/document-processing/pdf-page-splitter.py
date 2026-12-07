@@ -23,7 +23,7 @@ HELP = f"""{FLYellow}PDF PAGE SPLITTER{CRst}
 
 Split PDF pages into equal-size cropped pages with per-page overrides and padding,
 without rasterizing text or resampling images. Remaps bookmarks and supported links.
-Exports remove page labels, encryption and PDF/A identification; sources are kept.
+Exports remove page labels, encryption and PDF/A identification.
 
 {FLYellow}Requirements:{CRst}
   PySide6, PyMuPDF, tqdm, PyYAML, cryptography.

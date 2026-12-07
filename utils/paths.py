@@ -9,6 +9,45 @@ from pathlib import Path
 
 class Paths:
     @staticmethod
+    def fit_filename(stem: str, tail: str, *, byte_limit: int | None = None,
+                     encoding: str | None = None) -> str:
+        """Shorten only the stem to fit a filesystem component, preserving the entire tail.
+
+        Defaults to 255 UTF-16 units on Windows or 255 filesystem bytes on POSIX.
+        An explicit encoding and byte budget support smaller destination limits.
+        """
+        codec = encoding or ("utf-16-le" if os.name == "nt" else sys.getfilesystemencoding())
+        budget = byte_limit if byte_limit is not None else (510 if codec == "utf-16-le" else 255)
+        if len((stem + tail).encode(codec)) <= budget:
+            return stem + tail
+        if len(tail.encode(codec)) > budget:
+            raise ValueError("The output suffix and extension exceed the filename limit.")
+        low, high = 0, len(stem)
+        while low < high:
+            middle = (low + high + 1) // 2
+            if len((stem[:middle] + tail).encode(codec)) <= budget:
+                low = middle
+            else:
+                high = middle - 1
+        return stem[:low] + tail
+
+    @staticmethod
+    def document_output(source: str | os.PathLike[str], suffix: str, *, extension: str | None = None,
+                        directory: Path | None = None, reserved: Iterable[Path] = (),
+                        check_existing: bool = True) -> Path:
+        """Suggest stem_suffix.ext, then stem_suffix_2.ext, preserving the complete numbered tail.
+
+        Reprocessing a previously named output reuses its suffix. Batch planning can
+        reserve other rows' paths and defer existing-file decisions to a conflict dialog.
+        """
+        source = Path(source)
+        ext = source.suffix if extension is None else extension
+        tag = f"_{suffix}" if suffix else ""
+        stem = re.sub(rf"{re.escape(tag)}(?:_[0-9]+)?$", "", source.stem, flags=re.IGNORECASE) if tag else source.stem
+        return Paths._available_name(directory or source.parent, stem, tag, ext, 2, 10_000,
+                                     set(reserved), check_existing)
+
+    @staticmethod
     def dependencies_directory() -> Path:
         """Return the project deps directory, beside the executable in standalone builds."""
         if getattr(sys, "frozen", False) or "__compiled__" in globals():
@@ -33,13 +72,17 @@ class Paths:
         if type(start) is not int or type(limit) is not int or not 1 <= start <= limit:
             raise ValueError("Require 1 <= start <= limit.")
         base = Path(path)
-        if not os.path.lexists(base):
-            return base
-        for number in range(start, limit + 1):
-            candidate = base.with_name(f"{base.stem}_{number}{base.suffix}")
-            if not os.path.lexists(candidate):
+        return Paths._available_name(base.parent, base.stem, "", base.suffix, start, limit, set(), True)
+
+    @staticmethod
+    def _available_name(directory: Path, stem: str, tag: str, ext: str, start: int, limit: int,
+                        reserved: set[Path], check_existing: bool) -> Path:
+        for number in range(start - 1, limit + 1):
+            count = "" if number == start - 1 else f"_{number}"
+            candidate = directory / Paths.fit_filename(stem, tag + count + ext)
+            if candidate not in reserved and (not check_existing or not os.path.lexists(candidate)):
                 return candidate
-        raise FileExistsError(f"No unused filename found for {base}.")
+        raise FileExistsError(f"No unused filename found for {stem}{tag}{ext}.")
 
     @staticmethod
     def resolve_path(

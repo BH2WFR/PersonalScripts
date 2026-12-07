@@ -10,7 +10,7 @@ from utils.qt_widgets import configure_qt_application, monospace_ui_font
 from ..common.file_actions import choose_pdf_output
 from ..common.file_drop import FileDropFilter
 from ..common.jobs import JobRunner
-from ..common.preferences import choose_open_file, dialog_directory, remember_directory
+from ..common.preferences import choose_open_file, remember_directory
 from ..common.protocol import Json
 from ..common.task_buttons import TaskButtons
 from .engine import Property
@@ -177,6 +177,10 @@ class MetadataWindow(QtWidgets.QWidget, Ui_MetadataWindow):
         elif kind == "exported":
             self.dirty = False
             self.status.setText(f"Saved to {reply['path']}")
+            if reply.get("source_replaced"):
+                self.pending = self.source
+                self.pending_password = str(self.options.options().get("user", ""))
+                self._inspect(True)
             return
         elif kind == "error":
             QtWidgets.QMessageBox.warning(self, "PDF metadata editor", str(reply["message"]))
@@ -195,9 +199,7 @@ class MetadataWindow(QtWidgets.QWidget, Ui_MetadataWindow):
                 raise ValueError("Each property needs a distinct, nonempty name.")
             if any(row["key"] in FIELDS and not (row["raw"] and row["key"] == row["original"]) for row in extras):
                 raise ValueError("Use the common field above the table for this property.")
-            directory = Path(dialog_directory(self, "save-pdf", self.source.parent))
-            default = directory / f"{self.source.stem}_metadata.pdf"
-            output = choose_pdf_output(self, self.source, default)
+            output = choose_pdf_output(self, self.source, "metadata_edited")
             if output is None:
                 return
             changes = {key: field.text() for key, field in self.properties.fields.items()

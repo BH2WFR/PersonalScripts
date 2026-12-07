@@ -1,6 +1,7 @@
 """Context actions for the complete page displayed by a PDF preview."""
 
 from contextlib import ExitStack
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,7 +11,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from utils.qt_images import copy_image_to_clipboard, save_png
 from .file_actions import choose_output, show_pdf_output
 from .jobs import JobRunner
-from .protocol import Json
+from .protocol import Json, Overwrite, REPLACE_SOURCE
 from .task_control import publish
 
 
@@ -50,7 +51,7 @@ class _PageSaveDialog(QtWidgets.QDialog):
         self.result_message = message
         self.accept()
 
-    def save(self, page: DisplayedPage, output: Path, overwrite: bool, pixels: QtGui.QPixmap | None) -> bool:
+    def save(self, page: DisplayedPage, output: Path, overwrite: Overwrite, pixels: QtGui.QPixmap | None) -> bool:
         """Run a cancellable single-page export and release the captured raster after completion."""
         request: dict[str, Json] = {"operation": "export-page", "path": str(page.source),
             "page": page.source_number, "password": page.password, "output": str(output), "overwrite": overwrite}
@@ -71,7 +72,8 @@ class _PageSaveDialog(QtWidgets.QDialog):
 
 
 def show_page_menu(parent: QtWidgets.QWidget, position: QtCore.QPoint, page: DisplayedPage,
-                   pixels: QtGui.QPixmap) -> QtGui.QAction | None:
+                   pixels: QtGui.QPixmap, *, can_replace_source: Callable[[], bool],
+                   release_source: Callable[[], None], reload_source: Callable[[Path], None]) -> QtGui.QAction | None:
     """Act on the captured frame, or return a selected tool-specific action to its owner."""
     menu = QtWidgets.QMenu(parent)
     source_pdf = menu.addAction("Save this page as PDF (source)")
@@ -96,8 +98,10 @@ def show_page_menu(parent: QtWidgets.QWidget, position: QtCore.QPoint, page: Dis
             copy_image_to_clipboard(pixels.toImage())
             return None
         extension = ".png" if chosen is png else ".pdf"
-        stem = f"{page.source.stem}_p{page.number}" + ("_image" if chosen is image_pdf else "")
-        destination = choose_output(parent, page.source, page.source.with_name(stem + extension), chosen.text())
+        suffix = f"p{page.number}" + ("_image" if chosen is image_pdf else "")
+        destination = choose_output(parent, page.source, suffix, extension, chosen.text(),
+                                    can_replace_source=lambda: chosen is not png and can_replace_source(),
+                                    single_page=True)
         if destination is None:
             return None
         output, overwrite = destination
@@ -110,9 +114,13 @@ def show_page_menu(parent: QtWidgets.QWidget, position: QtCore.QPoint, page: Dis
                     save_png(pixels.toImage(), staged)
                     publish(staged, output, None)
         else:
+            if overwrite == REPLACE_SOURCE:
+                release_source()
             dialog = _PageSaveDialog(parent, page.entry)
             if not dialog.save(page, output, overwrite, pixels if chosen is image_pdf else None):
                 return None
+            if overwrite == REPLACE_SOURCE and output.resolve() == page.source.resolve():
+                reload_source(page.source)
         show_pdf_output(parent.window(), "Page saved", f"Saved:\n{output}", output)
     except (OSError, ValueError) as exc:
         QtWidgets.QMessageBox.warning(parent, "Cannot save page", str(exc))

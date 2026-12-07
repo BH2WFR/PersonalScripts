@@ -204,8 +204,8 @@ English/numeric lines. Chinese character coordinates remain enabled. Horizontal
 and vertical anchor margins default to 0%; each value applies on both sides,
 relative to the original anchor width/height along its text axes. For example,
 10% vertical adds 10% of the original height at both top and bottom; -10% shrinks
-each side. Raw cached anchors are immutable. Preview and PDF export use the same
-adjustment, without rerunning inference.
+each side. Raw cached anchors are immutable. The preview displays the adjusted boxes and export uses
+them to place the connected lines, without rerunning inference.
 
 Preprocessing defaults to off and never changes source pixels in the output.
 Options are grayscale conversion, Auto levels (1st/99th luminance percentiles),
@@ -219,18 +219,46 @@ continues to show the original scan beneath the recognized text.
 
 ## PDF output and anchors
 
+Under **Layout → Text anchors**, **Connect text by** defaults to **Page body**.
+Each detected line is a continuous PDF string or positioned text array. Compatible
+lines share a text object in reading order, with their own baseline and position.
+Body grouping follows aligned, similarly sized lines within each column and can
+continue across paragraph indents. Runs of at least three horizontally aligned
+rows of short, separated cells are copied row by row to preserve their associations.
+Rotated figure and axis labels keep their detected reading direction. A label
+with a different baseline can occur between body lines or table cells without
+splitting the paragraph or breaking the row pairing.
+**Paragraph** breaks at larger gaps and indents.
+**Line** keeps one text object per OCR line. **Line height tolerance** sets how
+much detected height can differ from the first line of a block (default 20%).
+Line height estimates type size in scans. Tables, side notes and complex columns
+can require a different grouping. Readers determine the clipboard's line breaks.
+
+**PDF text spacing** defaults to **Maximum compression**, fitting each complete
+line between its detected endpoints. This keeps the fewest positioning commands;
+individual glyphs in an irregularly spaced line can drift. **Adaptive** corrects
+accumulated drift, and **Precise positions** adjusts toward each detected token
+start. Forward adjustments are limited to avoid synthetic spaces on copy.
+Changing any of these export settings reuses cached OCR. The colored preview
+shows the text at its detection anchors and outlines each connected group in
+blue. Each outline follows the text direction and the start and end of each
+line, leaving paragraph indents and short final lines visible. It updates when the grouping,
+height tolerance or anchor margins change. **Show original** hides both overlays.
+To rebuild a previously
+exported layer, open the original scan and export again.
+
 Export adds hidden text to a fresh opening of the source PDF. It does not replace
 images, rasterize vectors, recolor text or recompress scans. Original text, OCR,
 links, annotations, bookmarks and page labels remain; ignored pages receive no
 text. The shared save policy removes encryption and PDF/A identification, writes
-to a staged file and publishes only when complete. The source cannot be replaced.
+to a staged file and publishes only when complete. Replacing the open source requires separate confirmation.
 
 RapidOCR character/word quadrilaterals are normalized in rendered-page space,
-then mapped through the page's derotation matrix for insertion. New text uses a
-separate subset of MuPDF's CJK font. If any needed characters are missing, a
-compact Unicode anchor font is generated with a distinct glyph ID per character
-and zero advance for nonspacing marks; it has generic outlines and is used only
-in invisible rendering mode 3. This avoids full-font downloads and retains
+then mapped back to PDF user space using the page's crop, scale and rotation. New text shares a compact embedded font across the document.
+It contains only the Unicode characters needed by the transcription and anchors,
+with a distinct glyph ID per character, a Unicode map for copying, and zero
+advance for nonspacing marks. Its generic outlines are used in invisible text
+rendering mode 3. This avoids full-font downloads and retains
 Unicode mappings for Thai/Indic/Arabic text. Original fonts are not rewritten.
 The anchor font is not suitable for visible text. Complex shaping is not
 performed: RTL/mixed-direction copying and reading order can differ across PDF
@@ -252,7 +280,8 @@ Implementation: `model.py` validates settings/results and adjusts anchor margins
 `backend.py` owns inference, `tiling.py` owns overlap geometry and deduplication,
 and `preprocessing.py` owns input cleanup; `models.py` owns the trusted registry,
 download/checksum/storage logic, `model_dialog.py` owns model management, and
-`anchor_font.py` supplies Unicode fallback anchors;
+`anchor_font.py` supplies the invisible Unicode font. `text_layout.py` groups
+detected lines for selection and copying;
 `engine.py` owns masking/coordinate mapping/text insertion; `worker.py` owns source
 and result lifetimes; `panel.py` and `app.py` own GUI state. Check with
 `python -m unittest discover -s test -p "test_pdf_ocr*.py"`.

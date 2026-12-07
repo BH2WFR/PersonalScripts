@@ -18,7 +18,7 @@ from PIL import Image
 import pymupdf
 
 from utils import *
-from ..common.protocol import Json, MAX_PREVIEW_PIXELS
+from ..common.protocol import Json, MAX_PREVIEW_PIXELS, REPLACE_SOURCE, source_identity
 from ..common.task_control import Cancelled, TaskControl, publish as _publish
 from ..common.pdf_images import inspect_images
 from ..common.pixel_transfer import preview_reply
@@ -88,7 +88,7 @@ def _preview(project: Project, password: str, source: pymupdf.Document, raw: boo
 def export_project(project: Project, output: Path, password: str = "", *,
                    progress: Callable[[dict[str, Json]], None] | None = None,
                    cancel: Path | None = None, one_page: bool = False, overwrite: bool = False,
-                   pause: Path | None = None) -> None:
+                   pause: Path | None = None, replace_source: bool = False) -> None:
     """Export current profiles while preserving source objects and original order.
 
     Args:
@@ -101,6 +101,7 @@ def export_project(project: Project, output: Path, password: str = "", *,
             remains responsive. Current page encoding/PDF save finishes first.
         one_page: Export only the current page, including its chosen viewing mode.
         overwrite: Explicit GUI approval to atomically replace an existing output.
+        replace_source: Separate consent to replace the input itself after its readers close.
 
     Raises:
         ValueError: Source page count or parameters no longer match the project.
@@ -110,14 +111,18 @@ def export_project(project: Project, output: Path, password: str = "", *,
         OSError: Input/output access fails. A sidecar error reports an already
             published PDF explicitly, matching the terminal workflow.
 
-    Writes a new PDF and optional review files; never overwrites the source.
+    Writes a staged PDF and optional review files. Replacing the source requires separate confirmation.
     """
-    if (output.resolve() == project.source.resolve()
-            or output.exists() and (output.samefile(project.source) or not overwrite)):
+    if replace_source:
+        output = output.resolve()
+        if not output.samefile(project.source):
+            raise ValueError("The selected source changed. Choose the destination again.")
+    elif output.exists() and (output.samefile(project.source) or not overwrite):
         raise FileExistsError(f"Output must be a new PDF: {output}")
+    source_stamp = source_identity(project.source.stat())
     review = regions._Settings(enabled=True,
-        export=output.with_suffix(".regions.json") if project.output.export_regions else None,
-        preview_dir=output.with_name(f"{output.stem}_regions") if project.output.annotate_regions else None)
+        export=Paths.document_output(output, "", extension=".regions.json") if project.output.export_regions else None,
+        preview_dir=Paths.document_output(output, "regions", extension="") if project.output.annotate_regions else None)
     workflow._prepare_region_files(project.source, output, project.page_count, review)
     records: dict[int, tuple[regions._Region, ...]] = {}
     annotations: dict[int, bytes] = {}
@@ -178,7 +183,9 @@ def export_project(project: Project, output: Path, password: str = "", *,
                 send({"kind": "progress", "stage": "Writing PDF", "done": project.page_count, "total": project.page_count})
                 checkpoint()
                 Pdf.save_new(document, staged)
-        _publish(staged, output, cancel, overwrite, checkpoint)
+        if replace_source and source_identity(output.stat()) != source_stamp:
+            raise ValueError("The source changed during processing. Its replacement was cancelled.")
+        _publish(staged, output, cancel, overwrite or replace_source, checkpoint)
     if review.export or review.preview_dir:
         workflow._publish_region_files(project.source, output, project.page_count, review, records, annotations)
 
@@ -233,11 +240,16 @@ class Worker:
         output = Path(text_value(request.get("output"), "Output PDF"))
         marker = request.get("cancel")
         pause = request.get("pause")
-        export_project(project, output, password, progress=send,
+        replace_source = request.get("overwrite") == REPLACE_SOURCE
+        before = project.source.stat().st_size
+        if replace_source:
+            self.close()
+        export_project(project, output, password, progress=send, replace_source=replace_source,
                        cancel=Path(str(marker)) if marker else None, one_page=operation == "export-page",
                        overwrite=request.get("overwrite") is True, pause=Path(str(pause)) if pause else None)
         return {"kind": "exported", "path": str(output), "one_page": operation == "export-page",
-                "before_bytes": project.source.stat().st_size, "after_bytes": output.stat().st_size}
+                "source_replaced": replace_source and output.resolve() == project.source.resolve(),
+                "before_bytes": before, "after_bytes": output.stat().st_size}
 
 
 def main() -> int:

@@ -30,6 +30,11 @@ source page with its text and vector graphics. **Save this page as PDF (image)**
 the displayed pixels at the source page's paper size. **Save this page as PNG**
 and **Copy this page as image** use the same full preview resolution. Zoom, pan
 and editing guides do not affect these image actions.
+Whole-document outputs use the suffixes `_binarized`, `_bookmarked`, `_compressed`,
+`_font_replaced`, `_splitted`, `_metadata_edited`, `_decrypted` and `_ocred`.
+The first collision adds `_2`. Long names retain the complete suffix, number and
+extension. Choose Rename to edit a suggested alternative, or confirm Overwrite.
+Overwriting the open input has its own warning and reloads the completed PDF.
 These tools request a taskbar alert when processing finishes in the background.
 The compressor and decryptor alert once after the batch finishes.
 PDF open dialogs share their history across tools. Project, region and font
@@ -97,14 +102,14 @@ existing saved outputs are included when copying compressed paths.
 Removing rows only changes the list. The single-file save dialog starts
 in the source PDF's folder. Batch folder selection starts in the remembered
 output directory when available. Conflicts offer Rename,
-Replace and Skip, with Apply to all for the current batch. Rename uses
+Overwrite and Skip, with Apply to all for the current batch. Rename uses
 `name_compressed.pdf`, then `name_compressed_2.pdf` and higher available numbers.
 For a single file, Rename opens the save dialog with that suggestion so the
 name and folder can be edited. A batch uses the suggestion automatically.
 Rows retain their original input paths, selection and measured DPI across runs.
 Each new attempt reads the original PDF with the current settings. The size and
 ratio columns show the last successfully saved result.
-Only smaller results are published, and listed input files are protected.
+Only smaller results are published. Other batch inputs and destinations reserved by other rows are protected.
 **Compress non-image data** (on by default) enables lossless stream
 compression for eligible page content and object-level XML metadata, including
 in text-only files. The standard PDF output policy applies.
@@ -270,7 +275,7 @@ offers Choose PDF again, Exit (cancel this opening) or Open another project; the
 existing workspace is retained until validation succeeds. Equal page counts do
 not assert equal document contents. Relocating a PDF marks the project unsaved.
 
-**Binarize PDF** defaults to a new `<source>_binary.pdf` beside the input. The preview
+**Binarize PDF** defaults to a new `<source>_binarized.pdf` beside the input. The preview
 menu's **Save shown page with binarizer settings** runs the single-page export
 with the current profile and output options, optionally opening it externally. Output
 PDFs use numbered defaults and require explicit confirmation to replace. Saving an existing project JSON is allowed after the

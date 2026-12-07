@@ -42,6 +42,7 @@ Implementation: [console.py](../console.py), [input.py](../input.py), [menu.py](
 | Number + unit (e.g. `90deg`) | `Input.input_number_with_unit(prompt, ..., allowed_units=("deg","rad"))` |
 | Password / masked input | `Input.input_password(prompt)` |
 | Output path (auto collision avoidance) | `Input.resolve_output_path(default_path, prompt=..., path_type="file")` |
+| Edited document output | `Input.choose_document_output(source, suffix, *, extension=None, selected=None, prompt=...)` returns the path and explicit overwrite consent. A selected existing file offers Rename, Replace or Exit. The open source gets a separate warning in the collision prompt. |
 | Input path (existence validation) | `Input.resolve_input_path(default_path, ..., path_type="file")` |
 | Multiple input paths (glob expand) | `Input.resolve_input_paths_multi(..., glob=True)` |
 | Multi-line text from stdin | `Input.read_stdin_multiline(...)` |

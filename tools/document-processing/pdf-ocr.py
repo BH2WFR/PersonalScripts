@@ -16,7 +16,7 @@ from utils import *
 
 HELP = f"""{FLYellow}PDF OCR{CRst}
 
-Add invisible, selectable text to scanned PDFs using small local PaddleOCR models.
+Add a compact text layer to scanned PDFs for searching and copying whole paragraphs or pages.
 Supports CJK, English and downloadable language models; preserves page content.
 Exports remove encryption and PDF/A tags.
 

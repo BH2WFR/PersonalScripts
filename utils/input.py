@@ -4,6 +4,7 @@ import glob as glob_module
 from enum import StrEnum
 import math
 import os
+from pathlib import Path
 import re
 import sys
 import typing
@@ -910,11 +911,23 @@ class Input:
 
         Returns the final absolute path, or calls ``sys.exit(0)`` if the user chooses to quit.
         """
+        return Input._choose_output(default_path, prompt, path_type)[0]
+
+    @staticmethod
+    def choose_document_output(source: Path, suffix: str, *, extension: str | None = None,
+                               selected: str | None = None, prompt: str = "Enter output file path") -> tuple[str, bool]:
+        """Suggest a document output and return its path and explicit overwrite permission."""
+        default = selected or str(Paths.document_output(source, suffix, extension=extension))
+        return Input._choose_output(default, prompt, "file", source=source, suffix=suffix)
+
+    @staticmethod
+    def _choose_output(default_path: str, prompt: str, path_type: str, *, source: Path | None = None,
+                       suffix: str = "") -> tuple[str, bool]:
         current_default = os.path.expanduser(default_path)
         action_label = "Replace" if path_type == "file" else "Still use"
 
         while True:
-            suggested = Input._find_available_path(current_default)
+            suggested = Input._find_available_path(current_default) if source is None else current_default
             user_path = Input._prompt_and_normalize_path(
                 suggested,
                 prompt,
@@ -943,7 +956,7 @@ class Input:
                         os.makedirs(parent_dir, exist_ok=True)
                         print(f"{FLGreen}Created: {FGray}{parent_dir}{CRst}")
                         if path_type == "dir":
-                            return user_path
+                            return user_path, False
                     except Exception as e:
                         print(f"{FLRed}Failed to create: {e}{CRst}")
                         current_default = user_path
@@ -955,10 +968,12 @@ class Input:
             # ----- check what exists at this path -----
             exists, matches_type = Input._path_status(user_path, path_type)
             if not exists:
-                return user_path
+                return user_path, False
 
             # ----- collision menu (shown for any existing path, regardless of type) -----
             print(f"{FLYellow}Path already exists:{CRst} {FGray}{user_path}{CRst}")
+            if source is not None and os.path.isfile(user_path) and source.samefile(user_path):
+                print(f"{FLYellow}This is the open source document. Renaming is recommended:{CRst} {source}")
             while True:
                 action = Input._select_path_action(
                     [
@@ -981,7 +996,7 @@ class Input:
                 )
                 if action == "overwrite":
                     if matches_type:
-                        return user_path
+                        return user_path, True
                     actual = Input._describe_path_kind(user_path)
                     print(
                         f"{FLRed}Path is a {actual}, but a {path_type} "
@@ -991,7 +1006,7 @@ class Input:
                     print(f"{FLRed}Exiting.{CRst}")
                     sys.exit(0)
                 elif action == "rename":
-                    current_default = user_path
+                    current_default = user_path if source is None else str(Paths.document_output(user_path, suffix))
                     break
 
 

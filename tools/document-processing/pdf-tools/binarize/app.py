@@ -153,6 +153,8 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self.output_tab = self._build_output()
         self.settings.addTab(self.output_tab, "Output")
         self.view_toolbar.bind_viewer(self.viewer)
+        self.viewer.bind_source_replacement(self.runner, self._reload_source,
+                                            timer=self.preview_timer)
         self.view_toolbar.stepRequested.connect(self._step_page)
         self.view_toolbar.pageRequested.connect(lambda page: self.go_page(page - 1))
         self.previous_button = self.view_toolbar.previous
@@ -295,6 +297,11 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         path = choose_open_file(self, "Open project", "PDF projects (*.json)", kind="open-project")
         if path:
             self.open_path(Path(path))
+
+    def _reload_source(self, path: Path) -> None:
+        """Adopt the file just written after the user confirmed replacing the open document."""
+        self.dirty = False
+        self.open_path(path)
 
     def open_path(self, path: Path) -> None:
         """Open a dropped/chosen PDF or project asynchronously, preserving old state on failure."""
@@ -724,7 +731,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self._operation = Operation.PREVIEW
         self.status.setText(f"Rendering page {self.project.current_page + 1}...")
         try:
-            self.runner.start({"operation": self._operation.value, "project": self.project.to_data(),
+            self.runner.start({"operation": self._operation.value, "path": str(self.project.source), "project": self.project.to_data(),
                                "password": self.password, "revision": self._preview_revision,
                                "pixel_buffer": self.preview_buffer.name})
         except OSError as exc:
@@ -785,10 +792,9 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         if not self.settings.commit_pending():
             return
         self.preview_timer.stop()
-        suffix = f"_preview_p{self.project.current_page + 1}" if one_page else "_binary"
-        default = self.project.source.with_name(f"{self.project.source.stem}{suffix}.pdf")
+        suffix = f"preview_p{self.project.current_page + 1}" if one_page else "binarized"
         try:
-            choice = choose_pdf_output(self, self.project.source, default)
+            choice = choose_pdf_output(self, self.project.source, suffix, single_page=one_page)
         except OSError as exc:
             self._error(str(exc))
             return
@@ -800,7 +806,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self.progress_bar.setRange(0, self.project.page_count)
         self.progress_bar.setValue(0)
         self.status.setText("Starting PDF export...")
-        self.runner.start({"operation": self._operation.value, "project": self.project.to_data(),
+        self.runner.start({"operation": self._operation.value, "path": str(self.project.source), "project": self.project.to_data(),
                            "password": self.password, "output": str(output),
                            "overwrite": overwrite})
 
@@ -863,6 +869,9 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
             open_path = show_pdf_output(self, "PDF processing complete", f"Saved:\n{path}\n\n{sizes}", Path(path))
             if message.get("one_page") and self.open_saved_preview.isChecked() and not open_path:
                 QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(path))
+            if message.get("source_replaced"):
+                self.dirty = False
+                self.open_path(Path(path))
         elif kind == "cancelled":
             self.status.setText("Conversion cancelled.")
         elif kind == "error":

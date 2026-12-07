@@ -55,6 +55,13 @@ conda run -n base python run-script.py <name> [args...]
   If an existing helper is almost suitable, extend it compatibly or compose it;
   do not create a script-local fork. Consolidate duplicate callers within the
   affected scope. Keep genuinely application-specific models/workflows local.
+- Document editors and converters define their own operation suffix and use
+  `Paths.document_output(source, suffix)` to suggest a name beside the input. Preserve the complete operation suffix, collision number
+  (starting at 2) and extension when shortening names. For an explicitly occupied
+  name, offer overwrite or continued renaming, defaulting to rename. Identify the
+  open source by path and confirm its replacement separately. Stage the result
+  before replacing it and refresh the open document afterward. Batch jobs reserve
+  distinct destinations and require individual consent to overwrite an input.
 - Implement shared behavior in its owning module, not `utils/__init__.py`.
   Scripts use `from utils import *` after adding the repository root to
   `sys.path`; calculate the root from the file's actual depth. Keep the facade

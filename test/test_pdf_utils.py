@@ -21,6 +21,23 @@ from utils import *
 class PdfUtilityTests(unittest.TestCase):
     """Check pixel limits and retained PDF objects through the public Pdf API."""
 
+    def test_numbered_document_names_preserve_complete_suffix_and_unicode(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / ("长😀" * 130 + ".pdf")
+            reserved = set()
+            for number in range(1, 12):
+                output = Paths.document_output(source, "splitted", reserved=reserved)
+                self.assertTrue(output.name.endswith("_splitted" + (f"_{number}" if number > 1 else "") + ".pdf"))
+                self.assertLessEqual(len(output.name.encode("utf-16-le" if os.name == "nt" else "utf-8")),
+                                     510 if os.name == "nt" else 255)
+                reserved.add(output)
+            original = root / "book_splitted.pdf"
+            original.touch()
+            self.assertEqual(Paths.document_output(original, "splitted"),
+                             root / "book_splitted_2.pdf")
+            self.assertEqual(Paths.fit_filename("文😀字", "_2.pdf", byte_limit=10, encoding="utf-8"), "文_2.pdf")
+
     def test_rotation_keeps_canvas_center_scale_metadata_and_white_edges(self) -> None:
         with pymupdf.open() as document:
             page = document.new_page(width=201, height=301)

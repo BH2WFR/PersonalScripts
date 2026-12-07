@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 from PySide6 import QtCore, QtGui, QtWidgets
 from .page_menu import DisplayedPage, show_page_menu
+from .jobs import JobRunner
 
 MIN_SCALE = .025
 MAX_SCALE = 16.0
@@ -73,6 +74,9 @@ class PageViewer(QtWidgets.QGraphicsView):
         self.navigation_enabled = True
         self._token: object = None
         self._pdf_page: DisplayedPage | None = None
+        self._source_ready: Callable[[], bool] = lambda: True
+        self._release_source: Callable[[], None] = lambda: None
+        self._reload_source: Callable[[Path], None] = lambda path: self.clear()
         self.mode = ViewMode.PAGE
         self.setBackgroundBrush(QtGui.QColor("#45484d"))
         self.setDragMode(QtWidgets.QGraphicsView.DragMode.ScrollHandDrag)
@@ -122,13 +126,23 @@ class PageViewer(QtWidgets.QGraphicsView):
         self._pdf_page = DisplayedPage(source, number, number if source_number is None else source_number,
                                        entry, password)
 
+    def bind_source_replacement(self, runner: JobRunner, reload: Callable[[Path], None], *,
+                                timer: QtCore.QTimer | None = None,
+                                ready: Callable[[], bool] = lambda: True) -> None:
+        """Release the host's PDF reader before a confirmed single-page overwrite."""
+        self._source_ready = lambda: not runner.busy and ready() and (timer is None or not timer.isActive())
+        self._release_source = runner.shutdown
+        self._reload_source = reload
+
     def contextMenuEvent(self, event: QtGui.QContextMenuEvent) -> None:
         if self._pdf_page is None or self._original.isNull():
             super().contextMenuEvent(event)
             return
         event.accept()
         page = self._pdf_page
-        action = show_page_menu(self, event.globalPos(), page, self._original)
+        action = show_page_menu(self, event.globalPos(), page, self._original,
+                                can_replace_source=lambda: self._pdf_page is page and self._source_ready(),
+                                release_source=self._release_source, reload_source=self._reload_source)
         if action is not None and self._pdf_page is page and action.isEnabled():
             action.trigger()
 

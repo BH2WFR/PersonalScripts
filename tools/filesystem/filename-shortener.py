@@ -28,28 +28,13 @@ if __name__ == "__main__" and sys.argv[1:] in (["--help"], ["-h"]):
     Console.print_help_and_exit(HELP)
 
 
-def get_truncated_filename(name, limit, encoding, de_dupe_idx=0):
+def get_truncated_filename(name: str, limit: int, encoding: str, de_dupe_idx: int = 0) -> str:
+    """Fit an existing name to the requested byte budget, preserving its extension when possible."""
     stem, ext = os.path.splitext(name)
-
-    if(de_dupe_idx > 0):
-        ext = f"_{de_dupe_idx}{ext}" # 在扩展名前加后缀以防重名
-        name = f"{stem}{ext}" # 写回 name 以便后续长度检查
-
-    original_bytes = name.encode(encoding)
-    if len(original_bytes) <= limit: # 不需要截断
-        return name
-
-    stem_bytes = stem.encode(encoding)
-    ext_bytes = ext.encode(encoding)
-    ext_len = len(ext_bytes)
-
-    allowed_stem_len = (limit - ext_len) # 去除扩展名，剩余给主文件名的字节数
-    if allowed_stem_len <= 0: # 连扩展名都放不下，直接截前 limit 个字节再安全解码
-        return original_bytes[:limit].decode(encoding, errors="ignore")
-
-    truncated_stem_bytes = stem_bytes[:allowed_stem_len] # 截断主文件名部分
-    safe_stem = truncated_stem_bytes.decode(encoding, errors="ignore")
-    return f"{safe_stem}{ext}" # 组合
+    tail = f"_{de_dupe_idx}{ext}" if de_dupe_idx > 0 else ext
+    if len(tail.encode(encoding)) >= limit:
+        return Paths.fit_filename(stem + tail, "", byte_limit=limit, encoding=encoding)
+    return Paths.fit_filename(stem, tail, byte_limit=limit, encoding=encoding)
 
 
 def main() -> int:
@@ -87,12 +72,12 @@ def main() -> int:
     if _arg_limit is not None:
         LIMIT = _arg_limit
     else:
-        LIMIT = Input.input_number(
+        LIMIT = int(Input.input_number(
             "Enter byte length limit",
             default=LIMIT,
             min_value=33,
             allow_float=False,
-        )
+        ))
 
     if _arg_encoding is not None:
         ENCODING = _arg_encoding

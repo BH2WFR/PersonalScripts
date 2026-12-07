@@ -1,10 +1,12 @@
 """OCR controls that commit numeric edits on focus loss or completed keyboard entry."""
 
+import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 from utils.qt_styles import color_swatch_icon
 from utils.qt_widgets import NoWheelSpinBox, NoWheelDoubleSpinBox, with_cjk_fallbacks
 from .models import inventory
-from .model import LANGUAGES, LANGUAGE_LABELS, Settings
+from .model import LANGUAGES, LANGUAGE_LABELS, Result, Settings
+from .text_layout import TextLine, page_lines, text_blocks
 from .ui_settings import Ui_SettingsPanel
 
 
@@ -81,6 +83,22 @@ class OcrSettingsTabs(QtWidgets.QTabWidget, Ui_SettingsPanel):
                 "Percentage of the original anchor width/height on each side, along the text axes. Positive expands, negative shrinks. Updates preview/export without rerunning OCR.")
             self.controls[name].setSuffix(" %")
         self.anchors_group.setVisible(not images)
+        for label, value in (("Page body", "body"), ("Paragraph", "paragraph"), ("Line", "line")):
+            self.text_grouping.addItem(label, value)
+        self.text_grouping.setCurrentIndex(self.text_grouping.findData(settings.text_grouping))
+        self.text_grouping.setToolTip("Join compatible lines within a column. Paragraph mode also breaks at indents and larger gaps.")
+        for label, value in (("Maximum compression", "minimum"), ("Adaptive", "adaptive"),
+                             ("Precise positions", "precise")):
+            self.text_spacing.addItem(label, value)
+        self.text_spacing.setCurrentIndex(self.text_spacing.findData(settings.text_spacing))
+        self.text_spacing.setToolTip("Adaptive corrects drift. Precise follows detected word and character starts. "
+                                     "Maximum compression fits a single string to each detected line.")
+        self._configure_number(self.height_tolerance, settings, "height_tolerance", 0, 50, 1,
+                               "Maximum difference in detected line height when joining body text, as a percentage.")
+        self.height_tolerance.setSuffix(" %")
+        self.height_tolerance.setEnabled(settings.text_grouping != "line")
+        self.text_grouping.currentIndexChanged.connect(self._grouping_changed)
+        self.text_spacing.currentIndexChanged.connect(self.recognitionChanged)
         self.grayscale.setChecked(settings.grayscale)
         for label, key in (("Off", "off"), ("Auto levels", "auto"), ("Local contrast (CLAHE)", "local")):
             self.contrast.addItem(label, key)
@@ -126,6 +144,10 @@ class OcrSettingsTabs(QtWidgets.QTabWidget, Ui_SettingsPanel):
 
     def _contrast_changed(self) -> None:
         self.controls["contrast_clip"].setEnabled(self.contrast.currentData() == "local")
+        self.recognitionChanged.emit()
+
+    def _grouping_changed(self) -> None:
+        self.height_tolerance.setEnabled(self.text_grouping.currentData() != "line")
         self.recognitionChanged.emit()
 
     def refresh_languages(self) -> None:
@@ -175,7 +197,8 @@ class OcrSettingsTabs(QtWidgets.QTabWidget, Ui_SettingsPanel):
             english_characters=bool(self.english.currentData()), margin_x=float(self.controls["margin_x"].value()),
             margin_y=float(self.controls["margin_y"].value()), grayscale=self.grayscale.isChecked(),
             contrast=str(self.contrast.currentData()), contrast_clip=float(self.controls["contrast_clip"].value()),
-            denoise=str(self.denoise.currentData()))
+            denoise=str(self.denoise.currentData()), text_grouping=self.text_grouping.currentData(),
+            text_spacing=self.text_spacing.currentData(), height_tolerance=self.height_tolerance.value())
 
     def update_appearance(self) -> None:
         """Reflect current preview choices after loading preferences or editing."""
@@ -207,17 +230,55 @@ class SettingsPanel(OcrSettingsTabs):
         self.configure(settings, images=images)
 
 
-def overlay_text(pixmap: QtGui.QPixmap, result: object, font: QtGui.QFont,
-                 color: QtGui.QColor) -> QtGui.QPixmap:
-    """Draw recognized glyphs into a detached preview, fitted to normalized anchors."""
-    from .model import Result
+def _group_outline(group: list[TextLine], page: np.ndarray, scale: np.ndarray) -> QtGui.QPainterPath:
+    """Trace the union of the group's occupied line bands, including the space between lines."""
+    dx, dy = group[0].direction
+    axes = np.array([[dx, dy], [-dy, dx]])
+    rows: list[QtCore.QRectF] = []
+    for line in group:
+        corners = np.asarray([token.quad for token in line.tokens]).reshape(-1, 2)
+        projected = (corners * page) @ axes.T
+        left, top = projected.min(axis=0)
+        right, bottom = projected.max(axis=0)
+        rect = QtCore.QRectF(left, top, right - left, bottom - top)
+        if rows and left >= rows[-1].right():
+            # The layout groups separated cells of one table row from left to right.
+            rows[-1] = rows[-1].united(rect)
+        else:
+            rows.append(rect)
 
-    if not isinstance(result, Result) or not result.tokens:
+    path = QtGui.QPainterPath()
+    path.setFillRule(QtCore.Qt.FillRule.WindingFill)
+    for upper, lower in zip(rows, rows[1:]):
+        if upper.bottom() < lower.top():
+            mid = (upper.bottom() + lower.top()) / 2
+            upper.setBottom(mid)
+            lower.setTop(mid)
+    for row in rows:
+        path.addRect(row)
+    transform = QtGui.QTransform(dx * scale[0], dy * scale[1], -dy * scale[0], dx * scale[1], 0., 0.)
+    return transform.map(path.simplified())
+
+
+def overlay_text(pixmap: QtGui.QPixmap, result: Result, font: QtGui.QFont,
+                 color: QtGui.QColor, settings: Settings, page_size: QtCore.QSizeF) -> QtGui.QPixmap:
+    """Outline each export group in its reading direction and overlay the detected glyphs."""
+    if not result.tokens:
         return pixmap
     font = with_cjk_fallbacks(font)
     rendered = pixmap.copy()
     painter = QtGui.QPainter(rendered)
     try:
+        # Group in PDF page units, as for export, before scaling to the rounded preview size.
+        page = np.array([page_size.width(), page_size.height()])
+        scale = np.array([pixmap.width(), pixmap.height()]) / page
+        lines = page_lines(result, page_size.width(), page_size.height(), lambda: None)
+        pen = QtGui.QPen(QtGui.QColor("#1677ff"))
+        pen.setWidthF(max(1., min(pixmap.width(), pixmap.height()) / 800))
+        painter.setPen(pen)
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        for group in text_blocks(lines, settings):
+            painter.drawPath(_group_outline(group, page, scale))
         painter.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
         painter.setFont(font)
         painter.setPen(color)

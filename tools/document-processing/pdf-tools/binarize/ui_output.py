@@ -134,7 +134,7 @@ class Ui_OutputTab(object):
         self.clear_regions.setText(QCoreApplication.translate("OutputTab", u"Clear", None))
         self.output_note.setText(QCoreApplication.translate("OutputTab", u"These settings apply to the whole project.\n"
 "Export defaults to the source PDF folder.\n"
-"Existing outputs require overwrite confirmation; the source is protected.", None))
+"Existing outputs require confirmation. Renaming preserves the source PDF.", None))
         pass
     # retranslateUi
 

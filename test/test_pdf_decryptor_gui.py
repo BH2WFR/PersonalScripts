@@ -147,9 +147,25 @@ class DecryptorGuiTests(unittest.TestCase):
             w.ui.export_all.click()
             self.wait_idle()
         self.assertEqual([Path(c.args[2]) for c in save.call_args_list],
-                         [requested, self.folder / "report_decrypted_2.pdf"])
+                         [self.folder / "report_decrypted_2.pdf"] * 2)
         self.assertEqual(requested.read_bytes(), b"keep")
         self.assertEqual(w.rows[src].toolTip(FileColumn.OUTPUT), str(chosen))
+
+    def test_single_source_overwrite_requires_its_own_confirmation(self) -> None:
+        w = self.window
+        src = self.make_source("locked.pdf", "reader")
+        w.add_path(src)
+        self.wait_idle()
+        with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(src), "")), \
+                patch.object(QtWidgets.QInputDialog, "getText", return_value=("reader", True)), \
+                patch("personal_pdf_tools.common.batch_window.ask_conflict",
+                      return_value=(ConflictAction.REPLACE, False)) as conflict:
+            w.ui.export_all.click()
+            self.wait_idle()
+            self.assertTrue(conflict.call_args.kwargs["original"])
+        with Pdf.open_document(src, interactive=False) as (doc, _):
+            self.assertFalse(Pdf.is_protected(doc))
+        self.assertEqual(w.rows[src].text(Column.PROTECTED), "No")
 
     def test_replaced_source_is_checked_again_after_initial_scan(self) -> None:
         w = self.window

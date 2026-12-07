@@ -25,7 +25,7 @@ HELP = f"""{FLYellow}PDF BINARIZER{CRst}
 
 Reduce scanned PDF size with binary text images and separate illustration settings,
 while retaining native text, OCR, links and bookmarks. Supports per-page profiles.
-Output removes encryption and PDF/A identification; source PDFs are preserved.
+Output removes encryption and PDF/A identification.
 
 {FLYellow}Requirements:{CRst}
   PySide6, PyMuPDF>=1.28, pypdf>=6, Pillow with libtiff, numpy,

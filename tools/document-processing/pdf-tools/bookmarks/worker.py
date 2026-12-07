@@ -16,6 +16,7 @@ import pymupdf
 from utils import *
 from ..common.protocol import Json
 from ..common.pixel_transfer import preview_reply
+from ..common.worker_io import run_output
 from ..common.task_control import Cancelled, TaskControl
 from .model import Bookmark, BookSession
 
@@ -136,7 +137,7 @@ def main() -> int:
         for line in sys.stdin:
             try:
                 with redirect_stdout(sys.stderr):
-                    reply: dict[str, Json] = worker.run(json.loads(line))
+                    reply: dict[str, Json] = run_output(json.loads(line), worker.run, worker.close)
             except Cancelled as exc:
                 reply = {"kind": "cancelled", "message": str(exc)}
             except Exception as exc:

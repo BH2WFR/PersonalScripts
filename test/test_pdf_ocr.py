@@ -3,6 +3,7 @@
 from contextlib import closing
 import importlib.util
 import math
+from dataclasses import replace
 from pathlib import Path
 import sys
 import tempfile
@@ -161,6 +162,69 @@ class OcrEngineTests(unittest.TestCase):
                     self.assertTrue(quads)
                     actual.add_highlight_annot(quads)
                     self.assertNotEqual(actual.get_pixmap().samples, before)
+
+    def test_body_reading_order_columns_headings_and_paragraph_indents(self) -> None:
+        layout = entry.load_app("ocr.text_layout")
+        # OCR returns the two columns interleaved by y. The heading spans both.
+        rows = (("Heading", .1, .05, .9, .08), ("Left one", .1, .18, .45, .03),
+                ("Right one", .55, .18, .9, .03), ("Left two", .1, .22, .45, .03),
+                ("Right two", .55, .22, .9, .03), ("New paragraph", .16, .27, .45, .03),
+                ("Another heading", .1, .35, .9, .08))
+        tokens = tuple(Token(text, ((x, y), (end, y), (end, y + h), (x, y + h)), 1.)
+                       for text, x, y, end, h in rows)
+        result = Result("\n".join(t.text for t in tokens), tokens, (1,) * len(tokens))
+
+        def blocks(settings: Settings, page: Result = result) -> list[list[str]]:
+            lines = layout.page_lines(page, 1000, 1000, lambda: None)
+            return [[line.text for line in group] for group in layout.text_blocks(lines, settings)]
+
+        expected = [["Heading"], ["Left one", "Left two", "New paragraph"],
+                    ["Right one", "Right two"], ["Another heading"]]
+        self.assertEqual(blocks(Settings()), expected)
+        self.assertEqual(blocks(Settings(), replace(result, line_lengths=())), expected)
+        paragraphs = blocks(Settings(text_grouping="paragraph"))
+        self.assertEqual(paragraphs, [["Heading"], ["Left one", "Left two"], ["New paragraph"],
+                                      ["Right one", "Right two"], ["Another heading"]])
+        self.assertEqual(len(blocks(Settings(text_grouping="line"))), len(rows))
+
+        # Short table cells correspond across each row. OCR can detect the
+        # right cell first or include extra text in a right-aligned cell.
+        cells = (("A", .12, .41, .21), ("1", .66, .41, .72),
+                 ("extra 2", .55, .458, .72), ("B", .12, .46, .23),
+                 ("3", .67, .508, .72), ("C", .12, .51, .20))
+        tokens = tuple(Token(t, ((x, y), (end, y), (end, y + .03), (x, y + .03)), 1.)
+                       for t, x, y, end in cells)
+        table = Result("\n".join(t.text for t in tokens), tokens, (1,) * len(tokens))
+        self.assertEqual(blocks(Settings(), table), [["A", "1"], ["B", "extra 2"], ["C", "3"]])
+
+        # A bottom-to-top axis label can sort between two cells at detection time.
+        axis = Token("数量", ((.48, .46), (.48, .35), (.51, .35), (.51, .46)), 1.)
+        mixed = (*tokens[:3], axis, *tokens[3:])
+        result = Result("\n".join(t.text for t in mixed), mixed, (1,) * len(mixed))
+        self.assertEqual(blocks(Settings(), result), [["A", "1"], ["B", "extra 2"], ["数量"], ["C", "3"]])
+
+    def test_vertical_label_does_not_interrupt_horizontal_body(self) -> None:
+        layout = entry.load_app("ocr.text_layout")
+        one = Token("第一行", ((.1, .1), (.6, .1), (.6, .14), (.1, .14)), 1.)
+        two = Token("第二行", ((.1, .16), (.6, .16), (.6, .20), (.1, .20)), 1.)
+        for quad in (((.45, .15), (.45, .35), (.42, .35), (.42, .15)),
+                     ((.42, .35), (.42, .15), (.45, .15), (.45, .35))):
+            axis = Token("平均温度", quad, 1.)
+            result = Result("第一行\n平均温度\n第二行", (one, axis, two), (1, 1, 1))
+            for mode in ("body", "paragraph"):
+                settings = Settings.from_data({"text_grouping": mode})
+                lines = layout.page_lines(result, 1000, 1000, lambda: None)
+                groups = layout.text_blocks(lines, settings)
+                self.assertEqual([[l.text for l in b] for b in groups], [["第一行", "第二行"], ["平均温度"]])
+                with pymupdf.open() as doc:
+                    page = doc.new_page(width=1000, height=1000)
+                    TextLayer([result], settings).write(page, result)
+                    quads = page.search_for(axis.text, quads=True)
+                    self.assertEqual(len(quads), 1)
+                    hit = quads[0]
+                    self.assertAlmostEqual(hit.ur.y - hit.ul.y, 1000 * (quad[1][1] - quad[0][1]), delta=.1)
+                    self.assertAlmostEqual(hit.rect.x0, 420, delta=.1)
+                    self.assertAlmostEqual(hit.rect.x1, 450, delta=.1)
 
     def test_existing_text_masked_without_losing_image_text(self) -> None:
         with pymupdf.open() as doc:

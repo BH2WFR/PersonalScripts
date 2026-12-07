@@ -234,7 +234,7 @@
         <widget class="QLabel" name="ocr_note">
          <property name="text">
           <string>Existing text is retained. OCR adds invisible text only.
-Recognition and preprocessing changes clear results; anchor margins and preview appearance do not.</string>
+Recognition and preprocessing changes clear results. PDF text layout and preview settings reuse the current results.</string>
          </property>
          <property name="wordWrap">
           <bool>true</bool>
@@ -376,6 +376,27 @@ Recognition and preprocessing changes clear results; anchor margins and preview 
         <item row="2" column="1">
          <widget class="NoWheelDoubleSpinBox" name="margin_y" />
         </item>
+        <item row="3" column="0">
+         <widget class="QLabel" name="grouping_label">
+          <property name="text"><string>Connect text by</string></property>
+          <property name="buddy"><cstring>text_grouping</cstring></property>
+         </widget>
+        </item>
+        <item row="3" column="1"><widget class="NoWheelComboBox" name="text_grouping" /></item>
+        <item row="4" column="0">
+         <widget class="QLabel" name="spacing_label">
+          <property name="text"><string>PDF text spacing</string></property>
+          <property name="buddy"><cstring>text_spacing</cstring></property>
+         </widget>
+        </item>
+        <item row="4" column="1"><widget class="NoWheelComboBox" name="text_spacing" /></item>
+        <item row="5" column="0">
+         <widget class="QLabel" name="height_tolerance_label">
+          <property name="text"><string>Line height tolerance</string></property>
+          <property name="buddy"><cstring>height_tolerance</cstring></property>
+         </widget>
+        </item>
+        <item row="5" column="1"><widget class="NoWheelSpinBox" name="height_tolerance" /></item>
         <property name="rowWrapPolicy">
          <enum>QFormLayout::WrapLongRows</enum>
         </property>

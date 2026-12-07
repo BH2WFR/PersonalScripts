@@ -102,7 +102,7 @@
       <property name="text">
        <string>These settings apply to the whole project.
 Export defaults to the source PDF folder.
-Existing outputs require overwrite confirmation; the source is protected.</string>
+Existing outputs require confirmation. Renaming preserves the source PDF.</string>
       </property>
       <property name="wordWrap">
        <bool>true</bool>

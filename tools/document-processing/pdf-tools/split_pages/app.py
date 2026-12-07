@@ -80,6 +80,8 @@ class SplitWindow(QtWidgets.QMainWindow, Ui_SplitWindow):
         self.panel.selectionChanged.connect(self._draw_crops)
 
         self.toolbar.bind_viewer(self.viewer)
+        self.viewer.bind_source_replacement(self.runner, self._reload_source,
+                                            timer=self.timer)
         self.toolbar.stepRequested.connect(lambda step: self.go_page(self.current_page + step))
         self.toolbar.pageRequested.connect(self.go_page)
         self.toolbar.add_auto_fit()
@@ -147,6 +149,11 @@ class SplitWindow(QtWidgets.QMainWindow, Ui_SplitWindow):
             self.open_path(Path(path))
         else:
             self._schedule_preview()
+
+    def _reload_source(self, path: Path) -> None:
+        """Adopt the file just written after the user confirmed replacing the open document."""
+        self.dirty = False
+        self.open_path(path)
 
     def open_path(self, path: Path) -> None:
         """Inspect a dropped/chosen input; replace session state only on successful open."""
@@ -419,13 +426,15 @@ class SplitWindow(QtWidgets.QMainWindow, Ui_SplitWindow):
                 details += f"\nSkipped {message['skipped_links']} unsupported/unresolved links."
             self.status.setText(f"Saved: {message['path']}")
             show_pdf_output(self, "Export complete", details, Path(str(message["path"])))
+            if message.get("source_replaced"):
+                self.open_path(Path(str(message["path"])))
         self._enabled()
 
     def _export(self) -> None:
         if self.source is None or self.runner.busy:
             return
         self.timer.stop()
-        selected = choose_pdf_output(self, self.source, self.source.with_name(f"{self.source.stem}_split.pdf"))
+        selected = choose_pdf_output(self, self.source, "splitted")
         if selected:
             output, overwrite = selected
             self._start({"operation": "export", "output": str(output), "overwrite": overwrite,

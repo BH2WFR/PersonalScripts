@@ -26,9 +26,9 @@ The original document stays in memory. Only image invocations and optionally
 vector paint are rewritten. Text byte strings, fonts, OCR rendering modes, page
 geometry, clipping, paint order, links, annotations, widgets, metadata and exact
 bookmark destinations are retained. PDF/A identification and encryption are
-removed by the repository's ordinary PDF save policy. Input files are protected;
-existing output PDFs can be replaced after explicit confirmation and a successful
-staged export. Optional review sidecars still require unused destinations.
+removed by the repository's ordinary PDF save policy. Replacing the open input
+requires a separate confirmation and a successful staged export. Optional review
+sidecars use free numbered destinations when a previous export already exists.
 
 Images inside nested Form XObjects and inline images are supported. Their axis
 lengths on the page determine sampling at **Sampling target (DPI)**. By default

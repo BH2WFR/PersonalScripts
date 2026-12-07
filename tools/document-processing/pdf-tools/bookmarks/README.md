@@ -103,8 +103,8 @@ actions, available during recognition pauses and from empty tree space.
    graphics, links, annotations and attachments are retained. Existing outline
    actions, destinations, styles and collapse states survive if the entry is kept
    and its target is unchanged. Shared PDF policy removes encryption and PDF/A
-   identification; source files are protected and existing outputs require
-   explicit overwrite confirmation before staged replacement.
+   identification. Existing outputs require overwrite confirmation. Selecting the
+   open source displays a separate warning before staged replacement.
    During PDF export, the bottom row provides the shared **Pause / Resume** and
    **Stop** controls. They take effect at safe steps, including after an active
    MuPDF save returns; cancelling before publication retains an existing output.

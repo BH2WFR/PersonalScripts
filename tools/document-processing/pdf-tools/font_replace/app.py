@@ -100,6 +100,8 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
         self.panel.fileRequested.connect(lambda path: self._start({"operation": "font_file", "font_path": path}))
 
         self.toolbar.bind_viewer(self.viewer)
+        self.viewer.bind_source_replacement(self.runner, self._reload_source,
+                                            timer=self.timer)
         self.toolbar.stepRequested.connect(lambda step: self.go_page(self.current_page + step))
         self.toolbar.pageRequested.connect(self.go_page)
         self.toolbar.add_auto_fit()
@@ -216,6 +218,11 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
         return QtWidgets.QMessageBox.question(self, "Unexported rules", "Discard unexported rule changes?",
             QtWidgets.QMessageBox.StandardButton.Discard | QtWidgets.QMessageBox.StandardButton.Cancel,
             QtWidgets.QMessageBox.StandardButton.Cancel) == QtWidgets.QMessageBox.StandardButton.Discard
+
+    def _reload_source(self, path: Path) -> None:
+        """Adopt the file just written after the user confirmed replacing the open document."""
+        self.dirty = False
+        self.open_path(path)
 
     def open_path(self, path: Path) -> None:
         """Inspect a dropped/chosen PDF; adopt it only after successful authentication."""
@@ -507,6 +514,8 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
             self.status.setText(f"Saved: {message['path']}")
             summary = self._result_summary(int(cast(int, message["count"])), int(cast(int, message.get("recolored_runs", 0))))
             show_pdf_output(self, "Export complete", f"{summary}\n{message['path']}", Path(str(message["path"])))
+            if message.get("source_replaced"):
+                self.open_path(Path(str(message["path"])))
         elif kind == "no_matches":
             self.status.setText("No matching text; no PDF was written.")
             QtWidgets.QApplication.alert(self)
@@ -517,7 +526,7 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
         if self.source is None or self.runner.busy or not self.rules:
             return
         self.timer.stop()
-        selected = choose_pdf_output(self, self.source, self.source.with_name(f"{self.source.stem}_fonts.pdf"))
+        selected = choose_pdf_output(self, self.source, "font_replaced")
         if selected:
             output, overwrite = selected
             self._start({"operation": "export", "output": str(output), "overwrite": overwrite,

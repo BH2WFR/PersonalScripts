@@ -283,6 +283,36 @@ class Ui_SettingsPanel(object):
 
         self.anchors_form.setWidget(2, QFormLayout.FieldRole, self.margin_y)
 
+        self.grouping_label = QLabel(self.anchors_group)
+        self.grouping_label.setObjectName(u"grouping_label")
+
+        self.anchors_form.setWidget(3, QFormLayout.LabelRole, self.grouping_label)
+
+        self.text_grouping = NoWheelComboBox(self.anchors_group)
+        self.text_grouping.setObjectName(u"text_grouping")
+
+        self.anchors_form.setWidget(3, QFormLayout.FieldRole, self.text_grouping)
+
+        self.spacing_label = QLabel(self.anchors_group)
+        self.spacing_label.setObjectName(u"spacing_label")
+
+        self.anchors_form.setWidget(4, QFormLayout.LabelRole, self.spacing_label)
+
+        self.text_spacing = NoWheelComboBox(self.anchors_group)
+        self.text_spacing.setObjectName(u"text_spacing")
+
+        self.anchors_form.setWidget(4, QFormLayout.FieldRole, self.text_spacing)
+
+        self.height_tolerance_label = QLabel(self.anchors_group)
+        self.height_tolerance_label.setObjectName(u"height_tolerance_label")
+
+        self.anchors_form.setWidget(5, QFormLayout.LabelRole, self.height_tolerance_label)
+
+        self.height_tolerance = NoWheelSpinBox(self.anchors_group)
+        self.height_tolerance.setObjectName(u"height_tolerance")
+
+        self.anchors_form.setWidget(5, QFormLayout.FieldRole, self.height_tolerance)
+
 
         self.layout_layout.addWidget(self.anchors_group)
 
@@ -402,6 +432,9 @@ class Ui_SettingsPanel(object):
         self.english_label.setBuddy(self.english)
         self.margin_x_label.setBuddy(self.margin_x)
         self.margin_y_label.setBuddy(self.margin_y)
+        self.grouping_label.setBuddy(self.text_grouping)
+        self.spacing_label.setBuddy(self.text_spacing)
+        self.height_tolerance_label.setBuddy(self.height_tolerance)
         self.contrast_label.setBuddy(self.contrast)
         self.contrast_clip_label.setBuddy(self.contrast_clip)
         self.denoise_label.setBuddy(self.denoise)
@@ -433,7 +466,7 @@ class Ui_SettingsPanel(object):
         self.score_label.setText(QCoreApplication.translate("SettingsPanel", u"Minimum text score", None))
         self.angle_label.setText(QCoreApplication.translate("SettingsPanel", u"Text orientation", None))
         self.ocr_note.setText(QCoreApplication.translate("SettingsPanel", u"Existing text is retained. OCR adds invisible text only.\n"
-"Recognition and preprocessing changes clear results; anchor margins and preview appearance do not.", None))
+"Recognition and preprocessing changes clear results. PDF text layout and preview settings reuse the current results.", None))
         SettingsPanel.setTabText(SettingsPanel.indexOf(self.ocr_scroll), QCoreApplication.translate("SettingsPanel", u"OCR", None))
         self.tiling_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Tiled recognition", None))
         self.tile_size_label.setText(QCoreApplication.translate("SettingsPanel", u"Tile side (px)", None))
@@ -443,6 +476,9 @@ class Ui_SettingsPanel(object):
         self.english_label.setText(QCoreApplication.translate("SettingsPanel", u"English positions", None))
         self.margin_x_label.setText(QCoreApplication.translate("SettingsPanel", u"Horizontal margin", None))
         self.margin_y_label.setText(QCoreApplication.translate("SettingsPanel", u"Vertical margin", None))
+        self.grouping_label.setText(QCoreApplication.translate("SettingsPanel", u"Connect text by", None))
+        self.spacing_label.setText(QCoreApplication.translate("SettingsPanel", u"PDF text spacing", None))
+        self.height_tolerance_label.setText(QCoreApplication.translate("SettingsPanel", u"Line height tolerance", None))
         SettingsPanel.setTabText(SettingsPanel.indexOf(self.layout_scroll), QCoreApplication.translate("SettingsPanel", u"Layout", None))
         self.color_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Color and contrast", None))
         self.grayscale.setText(QCoreApplication.translate("SettingsPanel", u"Convert input to grayscale", None))

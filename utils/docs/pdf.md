@@ -6,6 +6,11 @@ Implementation: [pdf.py](../pdf.py).
 
 ## API reference
 
+Each PDF tool supplies its own operation suffix to `Paths.document_output` for filename
+shortening and collision numbering.
+The desktop tools stage confirmed source replacements separately and release readers before
+publication. The low-level `Pdf.save_new` guard still protects its open input.
+
 | Need | Use |
 | --- | --- |
 | Open a PDF for processing | `with Pdf.open_document(path, password=None, interactive=True) as (document, password): ...`; all PDF tools use this authenticated context manager for input files; closes on success, failure, or cancellation; reuse the returned password with `interactive=False` for secondary/background readers |

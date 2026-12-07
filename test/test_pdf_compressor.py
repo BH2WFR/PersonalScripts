@@ -189,6 +189,25 @@ class CompressorTests(unittest.TestCase):
         self.assertEqual(run({**request, "path": str(empty)}, lambda _: None)["kind"], "unchanged")
         self.assertIsNone(run({"operation": "scan", "path": str(empty)}, lambda _: None)["dpi"])
 
+    def test_batch_names_and_explicit_compression_over_the_source(self) -> None:
+        from personal_pdf_tools.common.batch_destinations import choose_destinations
+        from personal_pdf_tools.common.worker_io import run_output
+        application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        parent = QtWidgets.QWidget()
+        duplicate = self.folder / "other" / self.source.name
+        with patch.object(QtWidgets.QFileDialog, "getExistingDirectory", return_value=str(self.folder)), \
+                patch("personal_pdf_tools.common.batch_destinations.remember_directory"):
+            plan = choose_destinations(parent, [self.source, duplicate], "compressed")
+        self.assertEqual([p.name for p in plan.values()], ["input_compressed.pdf", "input_compressed_2.pdf"])
+        initial = self.source.stat().st_size
+        reply = run_output({"operation": "export", "path": str(self.source), "output": str(self.source),
+                            "overwrite": "replace-open-source", "dpi": 72, "quality": 80, "deduplicate": True},
+                           lambda request: run(request, lambda _: None))
+        self.assertTrue(reply["source_replaced"])
+        self.assertLess(self.source.stat().st_size, initial)
+        with Pdf.open_document(self.source, interactive=False) as (doc, _):
+            self.assertEqual(doc.page_count, 2)
+
     def test_independent_compression_options(self) -> None:
         source = self.folder / "options.pdf"
         packet = b"<metadata>" + b"<tag>sample</tag>" * 300 + b"</metadata>"
@@ -255,7 +274,7 @@ class CompressorTests(unittest.TestCase):
             box = application.activeModalWidget()
             assert isinstance(box, QtWidgets.QMessageBox)
             buttons = {button.text(): button for button in box.buttons()}
-            replace_enabled.append(buttons["Replace"].isEnabled())
+            replace_enabled.append(buttons["Overwrite"].isEnabled())
             box.checkBox().setChecked(True)
             buttons["Skip"].click()
 
@@ -439,9 +458,9 @@ class CompressorTests(unittest.TestCase):
         self.assertEqual(seen_actions, ["Compress this", "Remove", "Remove all", "", "Open original", "Open compressed",
                                         "", "Copy original path", "Copy compressed path"])
         self.assertEqual(save.call_count, 3)
-        self.assertEqual(Path(save.call_args_list[0].args[2]), self.source.with_name("input_compressed.pdf"))
+        self.assertEqual(Path(save.call_args_list[0].args[2]), self.source.with_name("input_compressed_3.pdf"))
         self.assertEqual(Path(save.call_args_list[1].args[2]), self.folder / "custom_compressed.pdf")
-        self.assertFalse(ask.call_args_list[1].kwargs["can_replace"])
+        self.assertTrue(ask.call_args_list[1].kwargs["original"])
         self.assertEqual(custom.read_bytes(), b"keep")
         self.assertEqual(Path(first_row.toolTip(Column.OUTPUT)), manual)
         self.assertEqual(window._selected(), [])

@@ -6,6 +6,7 @@ temporary directory, and publish validated Ghostscript output via Pdf.save_new.
 Clean up staging files on success, failure and cancellation.
 """
 
+from contextlib import ExitStack
 import os
 import sys
 import subprocess
@@ -20,7 +21,7 @@ HELP = f"""{FLYellow}GHOSTSCRIPT PDF COMPRESSOR{CRst}
 
 Compress PDFs with Ghostscript using a preset or custom image-quality settings.
 Protected inputs require their opening password. Writes a new, unrestricted PDF
-without PDF/A identification; existing files are not overwritten.
+without PDF/A identification.
 
 {FLYellow}Requirements:{CRst}
   Ghostscript, PyMuPDF.
@@ -116,7 +117,8 @@ def _build_custom_cmd(gs_binary: str, input_path: Path, output_path: Path) -> li
 
 def _compress_document(
     document: "pymupdf.Document", input_path: Path, output_path: Path, gs_binary: str,
-    build_command: Callable[[str, Path, Path], list[str]],
+    build_command: Callable[[str, Path, Path], list[str]], *, overwrite: bool = False,
+    release_source: Callable[[], None] | None = None,
 ) -> None:
     """Stage authenticated input/output; publish only a valid unprotected PDF.
 
@@ -125,8 +127,9 @@ def _compress_document(
     The caller owns the input document; this function changes it only as save_new
     normally does. Raises on Ghostscript, validation, or output failure.
     """
-    if input_path.resolve() == output_path.resolve() or output_path.exists():
+    if output_path.exists() and not overwrite:
         raise FileExistsError(f"Output must be a new file: {output_path}")
+    in_size = input_path.stat().st_size
     with TemporaryDirectory(prefix=".pdf-compress-", dir=output_path.parent) as folder:
         prepared = Path(folder) / "input.pdf"
         compressed = Path(folder) / "compressed.pdf"
@@ -135,8 +138,12 @@ def _compress_document(
         print(f"\n{FGray}Running:{CRst} {' '.join(cmd)}\n")
         subprocess.run(cmd, check=True)
         with Pdf.open_document(compressed, interactive=False) as (result, _):
-            Pdf.save_new(result, output_path)
-    in_size = input_path.stat().st_size
+            if output_path.exists() and output_path.samefile(input_path):
+                if not overwrite or release_source is None:
+                    raise FileExistsError(f"Source overwrite requires confirmation: {input_path}")
+                release_source()
+                output_path = output_path.resolve()
+            Pdf.save_new(result, output_path, overwrite=overwrite)
     out_size = output_path.stat().st_size
     ratio = (1 - out_size / in_size) * 100 if in_size > 0 else 0
     print(f"\n{FLGreen}Compressed successfully.{CRst}")
@@ -191,12 +198,14 @@ def main() -> int:
         print(f"{FGray}Input:{CRst}  {FLGreen}{input_path}{CRst}")
 
         try:
-            with Pdf.open_document(input_path) as (document, _):
+            with ExitStack() as inputs:
+                document, _ = inputs.enter_context(Pdf.open_document(input_path))
                 if not document.page_count:
                     raise ValueError("The PDF contains no pages.")
                 source = Path(input_path)
-                default_output = str(source.with_name(f"{source.stem}_compressed.pdf"))
-                output_path = Input.resolve_output_path(default_output, prompt="Output path", path_type="file")
+                output_path, overwrite = Input.choose_document_output(source, "compressed",
+                                                                      extension=".pdf", prompt="Output path")
+                replace_source = overwrite and Path(output_path).samefile(source)
                 print(f"{FGray}Output:{CRst} {FLGreen}{output_path}{CRst}\n")
                 print(f"{FLYellow}Compression mode:{CRst}")
                 choice = Menu.select(
@@ -210,7 +219,8 @@ def main() -> int:
                     Console.print_exit_message("Bye.")
                     return 0
                 builder = _build_ebook_cmd if choice == "E" else _build_custom_cmd
-                _compress_document(document, source, Path(output_path), gs.path, builder)
+                _compress_document(document, source, Path(output_path), gs.path, builder, overwrite=overwrite,
+                                   release_source=inputs.close if replace_source else None)
         except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, pymupdf.FileDataError, FzErrorBase) as exc:
             print(f"{FLRed}PDF compression failed: {exc}{CRst}")
             return 1

@@ -394,22 +394,30 @@ class GuiTests(unittest.TestCase):
 
     def test_output_dialog_numbers_defaults_and_requires_explicit_overwrite(self) -> None:
         from personal_pdf_tools.common.file_actions import choose_pdf_output
-        target = self.folder / "output.pdf"
+        target = self.source.with_stem(self.source.stem + "_binarized")
         target.write_bytes(b"Existing")
         with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=("", "")) as dialog:
-            self.assertIsNone(choose_pdf_output(self.window, self.source, target))
-        self.assertEqual(Path(dialog.call_args.args[2]).name, "output_1.pdf")
+            self.assertIsNone(choose_pdf_output(self.window, self.source, "binarized"))
+        self.assertEqual(Path(dialog.call_args.args[2]).name, f"{self.source.stem}_binarized_2.pdf")
         with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(target), "PDF")), \
                 patch.object(QtWidgets.QMessageBox, "exec", return_value=0):
-            self.assertIsNone(choose_pdf_output(self.window, self.source, target))
+            self.assertIsNone(choose_pdf_output(self.window, self.source, "binarized"))
             with patch.object(QtWidgets.QMessageBox, "clickedButton",
                               new=lambda message: next(button for button in message.buttons() if button.text() == "Overwrite")):
-                self.assertEqual(choose_pdf_output(self.window, self.source, target), (target, True))
+                self.assertEqual(choose_pdf_output(self.window, self.source, "binarized"), (target, True))
         self.assertEqual(target.read_bytes(), b"Existing")
+        alternate = self.folder / "另存.pdf"
+        with patch.object(QtWidgets.QFileDialog, "getSaveFileName",
+                          side_effect=[(str(target), "PDF"), (str(alternate), "PDF")]) as save, \
+                patch.object(QtWidgets.QMessageBox, "exec", return_value=0), \
+                patch.object(QtWidgets.QMessageBox, "clickedButton", new=lambda box: box.defaultButton()):
+            self.assertEqual(choose_pdf_output(self.window, self.source, "binarized"), (alternate, False))
+            self.assertEqual(Path(save.call_args.args[2]).name, f"{self.source.stem}_binarized_2.pdf")
         with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(self.source), "PDF")), \
-                patch.object(QtWidgets.QMessageBox, "warning") as warning:
-            self.assertIsNone(choose_pdf_output(self.window, self.source, target))
-        warning.assert_called_once()
+                patch.object(QtWidgets.QMessageBox, "exec", return_value=0), \
+                patch.object(QtWidgets.QMessageBox, "clickedButton",
+                             new=lambda box: next(b for b in box.buttons() if b.text() == "Overwrite source PDF")):
+            self.assertEqual(choose_pdf_output(self.window, self.source, "binarized"), (self.source, "replace-open-source"))
 
     def test_navigation_coalesces_and_busy_blocks_all_submissions(self) -> None:
         with patch.object(self.window.runner, "start", return_value=True) as start:

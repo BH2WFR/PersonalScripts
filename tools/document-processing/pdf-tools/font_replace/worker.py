@@ -13,6 +13,7 @@ import pymupdf.mupdf as mupdf
 from utils import *
 from ..common.pixel_transfer import preview_reply
 from ..common.protocol import Json
+from ..common.worker_io import run_output
 from ..common.task_control import Cancelled, TaskControl
 from .engine import _Engine, _font_name, _page_font_aliases, _pdf_fonts, _rgb_key, _source_names, SUBSET_PREFIX
 from .model import DEFAULT_MATCH_COLOR, ReplacementRule, face_data
@@ -250,7 +251,7 @@ def main() -> int:
         for line in sys.stdin:
             try:
                 with redirect_stdout(sys.stderr):
-                    reply: dict[str, Json] = worker.run(json.loads(line))
+                    reply: dict[str, Json] = run_output(json.loads(line), worker.run, worker.close)
             except Cancelled as exc:
                 reply = {"kind": "cancelled", "message": str(exc)}
             except Exception as exc:

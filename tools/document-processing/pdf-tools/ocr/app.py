@@ -45,7 +45,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self.runner.controlChanged.connect(self._enabled)
         self.runner.controlStatus.connect(lambda text: self.status.setText(text))
         self.preview_buffer = PreviewBuffer()
-        self.cache = PageCache[QtGui.QPixmap](pixmap_bytes)
+        self.cache = PageCache[tuple[QtGui.QPixmap, QtCore.QSizeF]](lambda frame: pixmap_bytes(frame[0]))
         self.timer = QtCore.QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(300)
@@ -83,10 +83,12 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self.panel.ignored_list.itemSelectionChanged.connect(self._enabled)
         self.scan_button.clicked.connect(self._scan)
         self.toolbar.bind_viewer(self.viewer, editable_zoom=False)
+        self.viewer.bind_source_replacement(self.runner, self.open_path,
+                                            timer=self.timer)
         self.toolbar.stepRequested.connect(lambda step: self.go_page(self.current_page + step))
         self.toolbar.pageRequested.connect(self.go_page)
         self.original = QtWidgets.QCheckBox("Show original")
-        self.original.setToolTip("Unchecked: overlay recognized text in the preview color. No OCR runs automatically.")
+        self.original.setToolTip("Show the scan alone, or preview recognized text with blue outlines around connected text groups.")
         self.original.toggled.connect(self._show_cached)
         self.tool_toolbar.addWidget(self.original)
         self.text_scope.addItems(["Current page", "All recognized pages"])
@@ -307,14 +309,16 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self._enabled()
 
     def _show_cached(self, *_args: object) -> bool:
-        raw = self.cache.get(self.current_page)
-        if raw is None:
+        frame = self.cache.get(self.current_page)
+        if frame is None:
             return False
+        raw, page_size = frame
         result = self.results.get(self.current_page)
         if self.original.isChecked() or result is None:
             shown = raw
         else:
-            shown = overlay_text(raw, adjusted_result(result, self.settings), self.panel.preview_font, self.panel.color)
+            shown = overlay_text(raw, adjusted_result(result, self.settings), self.panel.preview_font,
+                                 self.panel.color, self.settings, page_size)
         assert self.source is not None
         self.viewer.set_pdf_page(shown, self.source, self.current_page, self.runner.entry, self.password)
         state = "Ignored" if self.current_page - 1 in self.ignored else "Not recognized" if result is None else f"{len(result.tokens)} text anchors"
@@ -339,7 +343,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         if self.source is None or self.runner.busy:
             return
         self.timer.stop()
-        selected = choose_pdf_output(self, self.source, self.source.with_name(f"{self.source.stem}_ocr.pdf"))
+        selected = choose_pdf_output(self, self.source, "ocred")
         if selected:
             output, overwrite = selected
             self._start({"operation": "export", "output": str(output), "overwrite": overwrite})
@@ -389,7 +393,8 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         elif kind == "preview":
             number = int(cast(int, message["page"]))
             pixmap = self.preview_buffer.read(int(cast(int, message["width"])), int(cast(int, message["height"])))
-            self.cache.put(number, pixmap)
+            page_size = QtCore.QSizeF(float(cast(float, message["page_width"])), float(cast(float, message["page_height"])))
+            self.cache.put(number, (pixmap, page_size))
             if not self._show_cached():
                 self.timer.start(0)
         elif kind == "recognized":
@@ -401,8 +406,10 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         elif kind == "exported":
             self._show_cached()
             self.status.setText(f"Saved: {message['path']}")
-            details = f"Added {message['count']} invisible text anchors.\n{message['path']}"
+            details = f"Placed OCR text from {message['count']} detected anchors.\n{message['path']}"
             show_pdf_output(self, "OCR complete", details, Path(str(message["path"])))
+            if message.get("source_replaced"):
+                self.open_path(Path(str(message["path"])))
         elif kind == "cancelled":
             self._show_cached()
             self.status.setText("Stopped. Completed OCR results remain available.")

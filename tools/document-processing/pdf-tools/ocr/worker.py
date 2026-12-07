@@ -11,6 +11,7 @@ import pymupdf
 from utils import Pdf, Input
 from ..common.pixel_transfer import preview_reply
 from ..common.protocol import Json
+from ..common.worker_io import run_output
 from ..common.task_control import Cancelled, TaskControl
 from .backend import Recognizer
 from .engine import TextLayer, recognition_image
@@ -126,8 +127,10 @@ class Worker:
         if not 1 <= number <= source.page_count:
             raise ValueError("Page number is outside this PDF.")
         if operation == "preview":
-            pixmap = Pdf.render_page(source[number - 1])
+            page = source[number - 1]
+            pixmap = Pdf.render_page(page)
             return preview_reply({"kind": "preview", "page": number,
+                "page_width": page.rect.width, "page_height": page.rect.height,
                 "width": pixmap.width, "height": pixmap.height},
                 pixmap.samples if request.get("pixel_buffer") else pixmap.tobytes("png"), request)
         ignored = set(Input.parse_index_ranges(str(request.get("ignored", "none")) or "none", item_count=source.page_count))
@@ -150,7 +153,7 @@ class Worker:
             self.control.checkpoint()
             self.progress({"kind": "progress", "stage": "Building the invisible text layer..."})
             results = [self.results[index] for index in pages]
-            layer = TextLayer(results) if any(result.tokens for result in results) else None
+            layer = TextLayer(results, settings) if any(result.tokens for result in results) else None
             self.control.checkpoint()
             count = 0
             with Pdf.open_document(path, password=self.password, interactive=False) as (document, _):
@@ -178,7 +181,7 @@ def main() -> int:
         for line in sys.stdin:
             try:
                 with redirect_stdout(sys.stderr):
-                    reply: dict[str, Json] = worker.run(json.loads(line))
+                    reply: dict[str, Json] = run_output(json.loads(line), worker.run, worker.close)
             except Cancelled as exc:
                 reply = {"kind": "cancelled", "message": str(exc)}
             except Exception as exc:

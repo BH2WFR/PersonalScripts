@@ -35,6 +35,9 @@ class Settings:
     contrast: str = "off"
     contrast_clip: float = 2.
     denoise: str = "off"
+    text_grouping: Literal["body", "paragraph", "line"] = "body"
+    text_spacing: Literal["adaptive", "precise", "minimum"] = "minimum"
+    height_tolerance: int = 20
 
     def __post_init__(self) -> None:
         if (not isinstance(self.languages, tuple) or not self.languages
@@ -60,10 +63,17 @@ class Settings:
                 raise ValueError(f"{name} must be a boolean.")
         if self.contrast not in ("off", "auto", "local") or self.denoise not in ("off", "median", "bilateral"):
             raise ValueError("Unknown preprocessing mode.")
+        if self.text_grouping not in ("body", "paragraph", "line") or self.text_spacing not in (
+            "adaptive", "precise", "minimum"
+        ):
+            raise ValueError("Unknown PDF text layout mode.")
+        if type(self.height_tolerance) is not int or not 0 <= self.height_tolerance <= 50:
+            raise ValueError("Text height tolerance must be an integer from 0 to 50.")
 
     def for_recognition(self) -> "Settings":
-        """Exclude output-only margins from inference/cache comparisons."""
-        return replace(self, margin_x=0., margin_y=0.)
+        """Exclude PDF text layout and margins from inference/cache comparisons."""
+        return replace(self, margin_x=0., margin_y=0., text_grouping="body",
+                       text_spacing="minimum", height_tolerance=20)
 
     def to_data(self) -> dict[str, Any]:
         """Return settings suitable for preferences and the worker protocol."""

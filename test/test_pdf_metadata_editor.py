@@ -104,6 +104,7 @@ class MetadataTests(unittest.TestCase):
         application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         application.setStyle("Fusion")
         self.enterContext(patch.object(app, "remember_directory"))
+        self.enterContext(patch("personal_pdf_tools.common.file_actions.remember_directory"))
         warnings = self.enterContext(patch.object(QtWidgets.QMessageBox, "warning"))
         window = app.MetadataWindow(TOOLS / "pdf-metadata-editor.py")
         def settle() -> None:
@@ -124,9 +125,11 @@ class MetadataTests(unittest.TestCase):
             QtTest.QTest.keyClicks(field, "Updated")
             self.assertTrue(window.dirty)
             window.options.marker.setCurrentIndex(window.options.marker.findData("2b"))
-            with patch.object(app, "choose_pdf_output", return_value=(self.output, False)):
+            with patch.object(QtWidgets.QFileDialog, "getSaveFileName",
+                              return_value=(str(self.output), "")) as save:
                 window._save()
                 settle()
+                self.assertEqual(Path(save.call_args.args[2]), self.source.with_name("source_metadata_edited.pdf"))
             self.assertFalse(window.dirty)
             with Pdf.open_document(self.output) as (doc, _):
                 self.assertEqual(doc.metadata["title"], "Updated")
@@ -140,6 +143,13 @@ class MetadataTests(unittest.TestCase):
                 self.assertEqual(doc.metadata["title"], "Updated")
                 self.assertFalse(Pdf.has_pdfa_identification(doc))
                 self.assertTrue(doc.permissions & pymupdf.PDF_PERM_MODIFY)
+            with patch.object(app, "choose_pdf_output", return_value=(self.source, "replace-open-source")):
+                window._save()
+                settle()
+            self.assertEqual(window.password, "reader")
+            self.assertEqual(window.initial["Title"], "Updated")
+            with Pdf.open_document(self.source, password="reader", interactive=False) as (doc, _):
+                self.assertEqual(doc.metadata["title"], "Updated")
         finally:
             window.dirty = False
             window.close()

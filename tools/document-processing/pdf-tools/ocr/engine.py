@@ -1,7 +1,7 @@
 """Image-only recognition input and additive, invisible PDF text anchors."""
 
 from collections.abc import Callable, Iterable
-import io
+from typing import cast
 import uuid
 
 import numpy as np
@@ -9,7 +9,8 @@ import pymupdf
 from utils import Pdf
 from .model import Result, Settings, Token
 from .preprocessing import preprocess
-from .anchor_font import build_anchor_font
+from .anchor_font import build_anchor_font, supplementary_unicode_map
+from .text_layout import TextLine, page_lines, text_blocks
 
 
 def recognition_image(page: pymupdf.Page, settings: Settings) -> np.ndarray:
@@ -18,7 +19,8 @@ def recognition_image(page: pymupdf.Page, settings: Settings) -> np.ndarray:
     pixels = np.frombuffer(pixmap.samples, dtype=np.uint8).reshape(pixmap.height, pixmap.width, 3).copy()
     pixels = preprocess(pixels, settings)
     scale = pymupdf.Matrix(pixmap.width / page.rect.width, pixmap.height / page.rect.height)
-    for block in page.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)["blocks"]:
+    content = cast(dict, page.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES))
+    for block in content["blocks"]:
         if block["type"] != 0:
             continue
         for line in block["lines"]:
@@ -38,54 +40,131 @@ def token_points(page: pymupdf.Page, token: Token) -> list[pymupdf.Point]:
             for x, y in token.quad]
 
 
+def _number(value: float) -> str:
+    """Format a PDF real without an exponent or redundant decimal places."""
+    return f"{value:.5f}".rstrip("0").rstrip(".") or "0"
+
+
 class TextLayer:
-    """Embed one subset font for new OCR text, leaving all original fonts untouched."""
+    """Write continuous OCR lines in reading order using a shared invisible font."""
 
-    def __init__(self, results: Iterable[Result]) -> None:
-        from fontTools import subset
-        from fontTools.ttLib import TTFont
-
-        characters = {ord(char) for result in results for token in result.tokens for char in token.text}
-        buffer = io.BytesIO()
-        base_font = pymupdf.Font("cjk")
-        if any(not base_font.has_glyph(code) for code in characters if not chr(code).isspace()):
-            self.buffer = build_anchor_font(characters)
-        else:
-            with TTFont(io.BytesIO(base_font.buffer)) as font:
-                options = subset.Options()
-                subsetter = subset.Subsetter(options)
-                subsetter.populate(unicodes=characters)
-                subsetter.subset(font)
-                font.save(buffer)
-            self.buffer = buffer.getvalue()
+    def __init__(self, results: Iterable[Result], settings: Settings = Settings()) -> None:
+        self.settings = settings
+        characters = {ord(" ")}
+        for result in results:
+            characters.update(map(ord, result.text))
+            for token in result.tokens:
+                characters.update(map(ord, token.text))
+        self.buffer = build_anchor_font(characters)
         self.font = pymupdf.Font(fontbuffer=self.buffer)
         self.name = f"OCR{uuid.uuid4().hex[:12]}"
+        glyphs = {char: self.font.has_glyph(char) for char in characters}
+        self.unicode_map = supplementary_unicode_map(glyphs)
+        # Two-byte Identity-H codes in PDF literal strings. Escape delimiters and
+        # carriage returns (unescaped CR is normalized to LF by the PDF parser).
+        escapes = str.maketrans({"\\": "\\\\", "(": "\\(", ")": "\\)", "\r": "\\r"})
+        self.codes = {char: gid.to_bytes(2, "big").decode("latin-1").translate(escapes)
+                      for char, gid in glyphs.items()}
+
+    def _literal(self, text: str) -> str:
+        return "(" + "".join(self.codes[ord(char)] for char in text) + ")"
+
+    def _show_line(self, line: TextLine, advance: float) -> str:
+        """Coalesce adjacent glyphs, correcting measured drift in thousandths of an em."""
+        text = line.text
+        plain = self._literal(text) + "Tj"
+        if self.settings.text_spacing == "minimum" or len(line.tokens) == 1:
+            return plain
+        tolerance = .15 if self.settings.text_spacing == "adaptive" else .001
+        parts: list[str] = []
+        start = cursor = 0
+        pen = 0.
+        for token, offset in zip(line.tokens, line.offsets):
+            index = text.find(token.text, cursor)
+            if index < 0:
+                return plain  # Keep the full transcription if the word boxes omit or normalize characters.
+            pen += self.font.text_length(text[cursor:index], fontsize=1)
+            # Large forward TJ jumps cause PDFium to fabricate spaces on copy.
+            # Approach a distant anchor over several glyphs while keeping the OCR string intact.
+            shift = round((pen - offset * advance) * 1000)
+            if abs(shift) > tolerance * 1000:
+                shift = max(-50, shift)
+                if start < index:
+                    parts.append(self._literal(text[start:index]))
+                parts.append(str(shift))
+                start = index
+                pen -= shift / 1000
+            pen += self.font.text_length(token.text, fontsize=1)
+            cursor = index + len(token.text)
+        if not parts:
+            return plain
+        parts.append(self._literal(text[start:]))
+        return "[" + " ".join(parts) + "]TJ"
 
     def write(self, page: pymupdf.Page, result: Result,
               checkpoint: Callable[[], None] = lambda: None) -> int:
-        """Append hidden text at the detected anchors; existing page contents remain intact."""
-        if not result.tokens:
+        """Append one compressed stream per page and return the number of placed anchors."""
+        lines = page_lines(result, page.rect.width, page.rect.height, checkpoint)
+        blocks = text_blocks(lines, self.settings)
+        if not blocks:
             return 0
-        page.wrap_contents()
-        page.insert_font(fontname=self.name, fontbuffer=self.buffer)
-        shape = page.new_shape()
+
+        # MuPDF's native page transform includes CropBox, UserUnit and intrinsic rotation.
+        # Its inverse maps the actual rendered OCR coordinates directly into PDF user space.
+        from pymupdf import mupdf
+        ctm = mupdf.FzMatrix()
+        mupdf.pdf_page_transform(mupdf.pdf_page_from_fz_page(page.this), mupdf.FzRect(0), ctm)
+        to_pdf = ~pymupdf.Matrix(ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f)
+        unit = abs(pymupdf.Point(to_pdf.a, to_pdf.b))
         height = self.font.ascender - self.font.descender
+        commands = ["q"]
         count = 0
-        for token in result.tokens:
-            checkpoint()
-            text = token.text.replace("\n", " ").replace("\r", " ")
-            width = self.font.text_length(text, fontsize=1)
-            if not text.strip() or width <= 0 or len(token.quad) != 4:
-                continue
-            p0, p1, _, p3 = token_points(page, token)
-            across, down = (p1 - p0) / width, (p3 - p0) / height
-            if abs(across.x * down.y - across.y * down.x) < 1e-8:
-                continue
-            baseline = p0 + down * self.font.ascender
-            # PDF morph coordinates are y-up; Page points are y-down.
-            matrix = pymupdf.Matrix(across.x, -across.y, -down.x, down.y, 0, 0)
-            shape.insert_text(baseline, text, fontname=self.name, fontsize=1,
-                              morph=(baseline, matrix), render_mode=3)
-            count += 1
-        shape.commit(overlay=True)
+        for block in blocks:
+            size = block[0].height * unit / height
+            commands.append(f"BT /{self.name} {_number(size)} Tf 3 Tr")
+            previous_axes = ""
+            previous_origin = pymupdf.Point()
+            leading = ""
+            for line in block:
+                checkpoint()
+                advance = self.font.text_length(line.text, fontsize=1)
+                if advance <= 0:
+                    continue
+                baseline = line.start + line.down * (self.font.ascender / height)
+                origin = pymupdf.Point(*baseline) * to_pdf
+                # Transform vectors without applying the crop translation.
+                x, y = line.across / (advance * size)
+                u, v = -line.down / (height * size)
+                a, b = x * to_pdf.a + y * to_pdf.c, x * to_pdf.b + y * to_pdf.d
+                c, d = u * to_pdf.a + v * to_pdf.c, u * to_pdf.b + v * to_pdf.d
+                axes = " ".join(_number(n) for n in (a, b, c, d))
+                if axes == previous_axes:
+                    dx, dy = origin - previous_origin
+                    det = a * d - b * c
+                    tx = _number((d * dx - c * dy) / det)
+                    ty = _number((a * dy - b * dx) / det)
+                    if tx in ("0", "-0") and ty == leading:
+                        move = "T*"
+                    else:
+                        move = f"{tx} {ty} TD"
+                        leading = ty
+                else:
+                    move = f"{axes} {_number(origin.x)} {_number(origin.y)} Tm"
+                commands.append(move + " " + self._show_line(line, advance))
+                previous_axes, previous_origin = axes, origin
+                count += len(line.tokens)
+            commands.append("ET")
+        if count:
+            commands.append("Q")
+            page.wrap_contents()
+            document = page.parent
+            assert document is not None
+            font_ref = page.insert_font(fontname=self.name, fontbuffer=self.buffer)
+            if self.unicode_map is not None:
+                cmap_ref = int(document.xref_get_key(font_ref, "ToUnicode")[1].split()[0])
+                if document.xref_stream(cmap_ref) != self.unicode_map:
+                    document.update_stream(cmap_ref, self.unicode_map)
+            ref = Pdf.new_object(document, data="\n".join(commands).encode("latin-1"))
+            contents = " ".join(f"{xref} 0 R" for xref in [*page.get_contents(), ref])
+            document.xref_set_key(page.xref, "Contents", f"[{contents}]")
         return count

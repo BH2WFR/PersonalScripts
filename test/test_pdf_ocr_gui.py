@@ -9,9 +9,9 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtCore, QtGui, QtTest, QtWidgets
+from PySide6 import QtCore, QtGui, QtPdf, QtTest, QtWidgets
 import pymupdf
-from test_pdf_ocr import ROOT, RESULT
+from test_pdf_ocr import ROOT, RESULT, Result, Settings, TextLayer, Token
 from personal_pdf_tools.ocr.app import OcrWindow
 from personal_pdf_tools.common.navigation import PAGE_ROLE
 from personal_pdf_tools.common.page_toolbar import PageToolbar
@@ -153,6 +153,47 @@ class OcrGuiTests(unittest.TestCase):
         self.assertFalse(window.results)
         self.assertEqual(window.text.toPlainText(), "")
 
+    def test_preview_outlines_follow_export_groups_and_text_direction(self) -> None:
+        window = self.window
+        tokens = (
+            Token("First", ((.16, .1), (.4, .1), (.4, .16), (.16, .16)), 1.),
+            Token("Next", ((.1, .22), (.4, .22), (.4, .28), (.1, .28)), 1.),
+            Token("Last", ((.1, .34), (.28, .34), (.28, .4), (.1, .4)), 1.),
+            Token("Axis", ((.6, .6), (.7, .4), (.72, .44), (.62, .64)), 1.),
+        )
+        window.results[1] = Result("\n".join(t.text for t in tokens), tokens, (1,) * len(tokens))
+        window._show_cached()
+
+        def blue_at(x: float, y: float) -> bool:
+            image = window.viewer._original.toImage()
+            cx, cy = round(x * image.width()), round(y * image.height())
+            for px in range(cx - 2, cx + 3):
+                for py in range(cy - 2, cy + 3):
+                    color = image.pixelColor(px, py)
+                    if color.blue() - color.red() > 80:
+                        return True
+            return False
+
+        self.assertTrue(blue_at(.16, .13))  # Follow the first line's indent.
+        self.assertFalse(blue_at(.1, .13))
+        self.assertTrue(blue_at(.13, .19))  # Step out to the full-width middle line.
+        self.assertTrue(blue_at(.34, .31))  # Step back in to the short last line.
+        self.assertTrue(blue_at(.28, .37))
+        self.assertFalse(blue_at(.4, .37))
+        self.assertFalse(blue_at(.25, .19))  # No seam across the paragraph.
+        self.assertFalse(blue_at(.25, .16))
+        self.assertTrue(blue_at(.65, .5))  # Midpoint of the slanted label's upper edge.
+        self.assertFalse(blue_at(.6, .4))  # Corner of an axis-aligned bounding box.
+        for mode in ("paragraph", "line"):
+            combo = window.panel.text_grouping
+            combo.setCurrentIndex(combo.findData(mode))
+            self.assertFalse(blue_at(.13, .19))
+            self.assertTrue(blue_at(.25, .16))
+        window.original.setChecked(True)
+        self.assertFalse(blue_at(.25, .16))
+        window.original.setChecked(False)
+        self.assertTrue(blue_at(.25, .16))
+
     def test_selected_page_and_bookmark_exclusions(self) -> None:
         window = self.window
         tree = window.navigation.pages
@@ -218,6 +259,11 @@ class OcrGuiTests(unittest.TestCase):
         window._settings_changed()
         self.assertEqual(window.results[1], RESULT)
         self.assertEqual(window.settings.margin_y, 10)
+        for control, value in ((panel.text_grouping, "paragraph"), (panel.text_spacing, "precise")):
+            control.setCurrentIndex(control.findData(value))
+        self.assertEqual(window.settings.text_grouping, "paragraph")
+        self.assertEqual(window.settings.text_spacing, "precise")
+        self.assertEqual(window.results[1], RESULT)
         panel.grayscale.setChecked(True)
         self.assertFalse(window.results)
         panel.tiling_group.setChecked(True)
@@ -226,6 +272,36 @@ class OcrGuiTests(unittest.TestCase):
         self.assertTrue(window.settings.tiled)
         self.assertTrue(window.settings.grayscale)
         self.assertEqual(window.settings.contrast, "local")
+
+    def test_copy_paragraph_and_page_from_rotated_scan(self) -> None:
+        lines = ("春夏秋冬", "甲乙丙丁", "English text", "𠀀文")
+        tokens = []
+        lengths = []
+        for i, text in enumerate(lines):
+            y = .1 + .06 * i
+            words = text.split() if " " in text else list(text)
+            lengths.append(len(words))
+            for j, word in enumerate(words):
+                x = .1 + j * .1
+                tokens.append(Token(word, ((x, y), (x + .1, y), (x + .1, y + .04), (x, y + .04)), 1.))
+        result = Result("\n".join(lines), tuple(tokens), tuple(lengths))
+        for mode in ("minimum", "adaptive", "precise"):
+            with self.subTest(mode=mode), pymupdf.open() as doc:
+                page = doc.new_page(width=600, height=400)
+                page.set_rotation(270)
+                layer = TextLayer([result], Settings(text_spacing=mode))
+                self.assertEqual(layer.write(page, result), len(tokens))
+                path = self.folder / f"{mode}.pdf"
+                Pdf.save_new(doc, path)
+                reader = QtPdf.QPdfDocument()
+                reader.load(str(path))
+                try:
+                    self.assertEqual(reader.getAllText(0).text().splitlines(), list(lines))
+                    selection = reader.getSelection(0, QtCore.QPointF(44, 72), QtCore.QPointF(196, 108))
+                    self.assertEqual(selection.text().splitlines(), list(lines[:2]))
+                    self.assertEqual(len(selection.bounds()), 2)
+                finally:
+                    reader.close()
 
     def test_real_process_recognition_and_blocked_navigation(self) -> None:
         window = self.window

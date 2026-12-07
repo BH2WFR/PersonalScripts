@@ -42,9 +42,8 @@ PyMuPDF and tqdm, already included in the project dependencies.
   movement buttons apply immediately. Geometry edits redraw only overlays.
 - Hover over parameter labels or controls for purpose, scope and adjustment hints.
   They use the same window-scoped 250-pixel wrapping tooltip display as Binarize.
-- Export defaults to `<source>_split.pdf` beside the input, with collision avoidance.
-  Replacing an existing output requires confirmation; the source is protected even
-  through another path to the same file. Unexported settings remain in memory only;
+- Export defaults to `<source>_splitted.pdf` beside the input, with collision avoidance.
+  Replacing the open source requires a separate confirmation. Unexported settings remain in memory only;
   closing/reopening prompts before discarding them. Active jobs finish before close.
 
 ## Export and preview ownership
