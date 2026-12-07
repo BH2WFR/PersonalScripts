@@ -36,6 +36,51 @@ RESULT = Result("测试 English 日本語 한국어", (
 class OcrEngineTests(unittest.TestCase):
     """Use deterministic anchors rather than relying on model accuracy in unit tests."""
 
+    def test_contents_column_deskews_on_ocr_and_existing_layer_save(self) -> None:
+        from personal_pdf_tools.ocr.deskew import correction
+        # Each four-character entry is too short for the prose estimator.
+        tokens = tuple(Token("目录条目", ((.2, y), (.34, y-.004), (.34, y+.026), (.2, y+.03)), 1.)
+                       for y in np.linspace(.2, .72, 12))
+        result = Result("\n".join(t.text for t in tokens), tokens, (1,) * len(tokens))
+        with tempfile.TemporaryDirectory() as temporary, closing(Worker()) as worker:
+            folder = Path(temporary)
+            source = folder / "scan.pdf"
+            with pymupdf.open() as doc:
+                for _ in range(2):
+                    page = doc.new_page(width=400, height=400)
+                    page.draw_line((40, 40), (340, 31), color=(0, 0, 0))
+                Pdf.save_new(doc, source)
+                # Two columns of short chart labels still supply only eleven distinct rows.
+                labels = tuple(Token("节点标签", tuple((x + dx, y) for x, y in token.quad), 1.)
+                               for token in tokens[:11] for dx in (0., .4))
+                chart = Result("\n".join(t.text for t in labels), labels, (1,) * len(labels))
+                self.assertEqual(correction(doc[0], chart, False, lambda: None)[2], 0)
+            normal = folder / "recognized.pdf"
+            req = {"path": str(source), "operation": "export", "action": "ocr", "ignored": "2"}
+            with patch("personal_pdf_tools.ocr.worker.Recognizer") as backend:
+                backend.return_value.recognize.return_value = result
+                self.assertEqual(worker.run({**req, "output": str(normal)})["corrected"], 0)
+                for action, origin in (("ocr", source), ("rotate", normal)):
+                    with self.subTest(action=action):
+                        draft = folder / f"{action}-draft.pdf"
+                        saved = folder / f"{action}-saved.pdf"
+                        calls = backend.return_value.recognize.call_count
+                        reply = worker.run({**req, "path": str(origin), "action": action, "output": str(draft),
+                            "existing_layer": "keep" if action == "rotate" else None,
+                            "settings": Settings(deskew=True).to_data()})
+                        self.assertEqual(set(reply["transforms"]), {"1"})
+                        self.assertEqual(backend.return_value.recognize.call_count, calls + (action == "ocr"))
+                        worker.run({"operation": "save", "path": str(origin), "draft": str(draft), "output": str(saved)})
+                        self.assertEqual(saved.read_bytes(), draft.read_bytes())
+                        with Pdf.open_document(saved, interactive=False) as (doc, _), Pdf.open_document(
+                                origin, interactive=False) as (previous, _):
+                            self.assertNotEqual(doc[0].get_pixmap().digest, previous[0].get_pixmap().digest)
+                            self.assertEqual(doc[1].get_pixmap().digest, previous[1].get_pixmap().digest)
+                            angle, _, lines = correction(doc[0], None, False, lambda: None)
+                            self.assertEqual(lines, 12)
+                            self.assertEqual(angle, 0)
+                            self.assertEqual(doc[0].get_text().split(), result.text.split())
+
     def test_settings_validation(self) -> None:
         self.assertEqual(Settings.from_data(Settings().to_data()), Settings())
         self.assertEqual(Settings().angle, "limited")
@@ -295,6 +340,62 @@ class OcrEngineTests(unittest.TestCase):
                     worker.run({"operation": "export", "path": str(source), "output": str(output), "cancel": str(cancel)})
                 self.assertEqual(set(worker.results), {0})
                 self.assertFalse(output.exists())
+
+    def test_clear_preserves_visible_glyph_advances_in_nested_form(self) -> None:
+        from personal_pdf_tools.ocr.page_transform import clear_hidden_text, has_hidden_text
+        with pymupdf.open() as form, pymupdf.open() as doc:
+            page = form.new_page(width=300, height=160)
+            page.insert_font(fontname="helv")
+            page.set_contents(Pdf.new_object(form, data=(
+                b"BT /helv 18 Tf 1 0 0 1 10 100 Tm (before) Tj 3 Tr (OCR) Tj "
+                b"0 Tr (after) Tj ET")))
+            page.insert_text((10, 100), "transparent", fill_opacity=0)
+            for _ in range(2):
+                target = doc.new_page(width=300, height=160)
+                target.show_pdf_page(target.rect, form, 0)
+            target = doc[0]
+            self.assertTrue(has_hidden_text(target))
+            digest = target.get_pixmap().digest
+            before = target.search_for("after")[0]
+            clear_hidden_text(target)
+            self.assertFalse(has_hidden_text(target))
+            self.assertTrue(has_hidden_text(doc[1]))
+            self.assertNotIn("OCR", target.get_text())
+            self.assertNotIn("transparent", target.get_text())
+            self.assertIn("before", target.get_text())
+            np.testing.assert_allclose(list(target.search_for("after")[0]), list(before), atol=.001)
+            self.assertEqual(digest, target.get_pixmap().digest)
+
+    def test_deskew_rotates_text_and_color_scan_together(self) -> None:
+        from personal_pdf_tools.ocr.deskew import correction
+        from personal_pdf_tools.ocr.page_transform import apply_page
+        for method, binary in (("matrix", False), ("raster", False), ("raster", True)):
+            with self.subTest(method=method, binary=binary), pymupdf.open() as doc:
+                page = doc.new_page(width=300, height=200)
+                bg = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 300, 200), False)
+                bg.clear_with(255)
+                bg.set_rect(pymupdf.IRect(15, 10, 40, 25), (220, 30, 40))
+                page.insert_image(page.rect, pixmap=bg)
+                for index in range(5):
+                    point = pymupdf.Point(30, 55 + index * 20)
+                    page.insert_text(point, f"Body line {index} with aligned text", render_mode=3,
+                                     morph=(point, pymupdf.Matrix(-2)))
+                original_image = page.get_images()[0][0]
+                original_text = page.get_text()
+                angle, matrix, lines = correction(page, None, True, lambda: None)
+                self.assertAlmostEqual(angle, 2, places=2)
+                self.assertEqual(lines, 5)
+                apply_page(page, matrix, Settings(deskew=True, deskew_method=method, deskew_binary=binary))
+                self.assertEqual(page.get_text(), original_text)
+                residual, _, _ = correction(page, None, False, lambda: None)
+                self.assertEqual(residual, 0)
+                image = page.get_images()[0]
+                if method == "matrix":
+                    self.assertEqual(image[0], original_image)
+                else:
+                    self.assertEqual(image[4], 1 if binary else 8)
+                pixel = page.get_pixmap().pixel(26, 21)
+                self.assertTrue(pixel[0] > pixel[1] if not binary else len(set(pixel)) == 1)
 
 
 if __name__ == "__main__":

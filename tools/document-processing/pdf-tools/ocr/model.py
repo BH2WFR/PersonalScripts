@@ -38,6 +38,10 @@ class Settings:
     text_grouping: Literal["body", "paragraph", "line"] = "body"
     text_spacing: Literal["adaptive", "precise", "minimum"] = "minimum"
     height_tolerance: int = 20
+    deskew: bool = False
+    deskew_shift: bool = False
+    deskew_method: Literal["matrix", "raster"] = "matrix"
+    deskew_binary: bool = False
 
     def __post_init__(self) -> None:
         if (not isinstance(self.languages, tuple) or not self.languages
@@ -58,7 +62,7 @@ class Settings:
                 raise ValueError(f"{name} must be from {low} to {high}.")
         if self.angle not in ("off", "limited", "full"):
             raise ValueError("Unknown text orientation mode.")
-        for name in ("tiled", "english_characters", "grayscale"):
+        for name in ("tiled", "english_characters", "grayscale", "deskew", "deskew_shift", "deskew_binary"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be a boolean.")
         if self.contrast not in ("off", "auto", "local") or self.denoise not in ("off", "median", "bilateral"):
@@ -69,11 +73,14 @@ class Settings:
             raise ValueError("Unknown PDF text layout mode.")
         if type(self.height_tolerance) is not int or not 0 <= self.height_tolerance <= 50:
             raise ValueError("Text height tolerance must be an integer from 0 to 50.")
+        if self.deskew_method not in ("matrix", "raster"):
+            raise ValueError("Unknown page deskew method.")
 
     def for_recognition(self) -> "Settings":
         """Exclude PDF text layout and margins from inference/cache comparisons."""
         return replace(self, margin_x=0., margin_y=0., text_grouping="body",
-                       text_spacing="minimum", height_tolerance=20)
+                       text_spacing="minimum", height_tolerance=20, deskew=False,
+                       deskew_shift=False, deskew_method="matrix", deskew_binary=False)
 
     def to_data(self) -> dict[str, Any]:
         """Return settings suitable for preferences and the worker protocol."""

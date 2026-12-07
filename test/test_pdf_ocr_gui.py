@@ -119,7 +119,7 @@ class OcrGuiTests(unittest.TestCase):
         self.assertEqual(window.current_page, 2)
         self.assertEqual(toolbar.page_number.value(), 2)
         self.assertTrue(toolbar.previous.isEnabled())
-        self.assertEqual(window.export_button.styleSheet(), button_stylesheet("blue", window.export_button))
+        self.assertFalse(window.export_button.isEnabled())
 
     def test_debounce_original_text_tab_and_cache_invalidation(self) -> None:
         window = self.window
@@ -319,14 +319,75 @@ class OcrGuiTests(unittest.TestCase):
         self.settled()
         self.assertGreater(len(window.results[1].tokens), word_count)
         output = self.folder / "ocr.pdf"
-        with patch("personal_pdf_tools.ocr.app.show_pdf_output"):
+        with patch("personal_pdf_tools.ocr.app.show_pdf_output"), patch(
+                "personal_pdf_tools.ocr.app.choose_pdf_output", return_value=(output, False)):
             window._set_ignored([1, 2], True)
-            window._start({"operation": "export", "output": str(output)})
+            window.ocr_button.click()
+            self.settled()
+            self.assertFalse(output.exists())
+            self.assertTrue(window.dirty)
+            self.assertEqual(window.export_button.styleSheet(), button_stylesheet("blue", window.export_button))
+            # Changing Layout after an edit keeps the preview on the PDF that Save will publish.
+            window.panel.deskew.setChecked(True)
+            self.settled()
+            self.assertEqual(window._preview_key(), ())
+            self.assertNotIn("matrix", window.cache.get(1)[3])
+            window.export_button.click()
             self.settled()
         with Pdf.open_document(output, interactive=False) as (doc, _):
             self.assertIn("Highlight", doc[0].get_text())
             self.assertEqual(doc[1].get_text(), "")
         self.assertIsNone(QtWidgets.QApplication.overrideCursor())
+
+    def test_import_keep_clear_save_and_reopen(self) -> None:
+        window = self.window
+        imported = self.folder / "existing.pdf"
+        saved = self.folder / "clean.pdf"
+        with Pdf.open_document(self.source, interactive=False) as (doc, _):
+            for page in doc:
+                page.insert_text((20, 30), "Hidden OCR", render_mode=3)
+                page.insert_text((20, 50), "Native caption")
+            Pdf.save_new(doc, imported)
+        with patch.object(window, "_choose_layer", return_value="keep"):
+            window.open_path(imported)
+            self.settled()
+        self.assertFalse(window.ocr_button.isEnabled())
+        self.assertTrue(window.panel.add_pages.isEnabled())
+        self.assertFalse(window.export_button.isEnabled())
+        window._set_ignored([1], True)
+        window.clear_ocr_button.click()
+        self.settled()
+        self.assertTrue(window.ocr_button.isEnabled())
+        self.assertTrue(window.export_button.isEnabled())
+        with patch("personal_pdf_tools.ocr.app.show_pdf_output"), patch(
+                "personal_pdf_tools.ocr.app.choose_pdf_output", return_value=(saved, False)):
+            window.export_button.click()
+            self.settled()
+        with Pdf.open_document(saved, interactive=False) as (clean, _), Pdf.open_document(imported, interactive=False) as (old, _):
+            for index, page in enumerate(clean):
+                self.assertEqual(page.get_text().strip(), "Native caption")
+                self.assertIn("Hidden OCR", old[index].get_text())
+                self.assertEqual(page.get_pixmap().digest, old[index].get_pixmap().digest)
+        with patch.object(window, "_choose_layer", return_value="clear"):
+            window.open_path(imported)
+            self.settled()
+        self.assertTrue(window.dirty)
+        self.assertTrue(window.scan_button.isEnabled())
+        window._set_ignored([1, 2], True)
+        window.ocr_button.click()
+        self.settled()
+        self.assertTrue(window.clear_ocr_button.isEnabled())
+        self.assertIsNotNone(window.draft)
+        with Pdf.open_document(window.draft, interactive=False) as (recognized, _):
+            self.assertIn("Highlight", recognized[0].get_text())
+            self.assertNotIn("Hidden OCR", recognized[0].get_text())
+            self.assertEqual(recognized[1].get_text().strip(), "Native caption")
+        with patch.object(window, "_can_discard", return_value=True):
+            window._close_pdf()
+        window.open_path(self.source)
+        self.settled()
+        self.assertTrue(window.ocr_button.isEnabled())
+        self.assertFalse(window.export_button.isEnabled())
 
 
 if __name__ == "__main__":

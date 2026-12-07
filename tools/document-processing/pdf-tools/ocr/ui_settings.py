@@ -316,6 +316,36 @@ class Ui_SettingsPanel(object):
 
         self.layout_layout.addWidget(self.anchors_group)
 
+        self.deskew = QGroupBox(self.layout_page)
+        self.deskew.setObjectName(u"deskew")
+        self.deskew.setCheckable(True)
+        self.deskew.setChecked(False)
+        self.deskew_form = QFormLayout(self.deskew)
+        self.deskew_form.setObjectName(u"deskew_form")
+        self.deskew_form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        self.deskew_method_label = QLabel(self.deskew)
+        self.deskew_method_label.setObjectName(u"deskew_method_label")
+
+        self.deskew_form.setWidget(0, QFormLayout.LabelRole, self.deskew_method_label)
+
+        self.deskew_method = NoWheelComboBox(self.deskew)
+        self.deskew_method.setObjectName(u"deskew_method")
+
+        self.deskew_form.setWidget(0, QFormLayout.FieldRole, self.deskew_method)
+
+        self.deskew_shift = QCheckBox(self.deskew)
+        self.deskew_shift.setObjectName(u"deskew_shift")
+
+        self.deskew_form.setWidget(1, QFormLayout.SpanningRole, self.deskew_shift)
+
+        self.deskew_binary = QCheckBox(self.deskew)
+        self.deskew_binary.setObjectName(u"deskew_binary")
+
+        self.deskew_form.setWidget(2, QFormLayout.SpanningRole, self.deskew_binary)
+
+
+        self.layout_layout.addWidget(self.deskew)
+
         self.layout_stretch = QSpacerItem(0, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
 
         self.layout_layout.addItem(self.layout_stretch)
@@ -435,6 +465,7 @@ class Ui_SettingsPanel(object):
         self.grouping_label.setBuddy(self.text_grouping)
         self.spacing_label.setBuddy(self.text_spacing)
         self.height_tolerance_label.setBuddy(self.height_tolerance)
+        self.deskew_method_label.setBuddy(self.deskew_method)
         self.contrast_label.setBuddy(self.contrast)
         self.contrast_clip_label.setBuddy(self.contrast_clip)
         self.denoise_label.setBuddy(self.denoise)
@@ -479,6 +510,10 @@ class Ui_SettingsPanel(object):
         self.grouping_label.setText(QCoreApplication.translate("SettingsPanel", u"Connect text by", None))
         self.spacing_label.setText(QCoreApplication.translate("SettingsPanel", u"PDF text spacing", None))
         self.height_tolerance_label.setText(QCoreApplication.translate("SettingsPanel", u"Line height tolerance", None))
+        self.deskew.setTitle(QCoreApplication.translate("SettingsPanel", u"Deskew pages from text lines", None))
+        self.deskew_method_label.setText(QCoreApplication.translate("SettingsPanel", u"Method", None))
+        self.deskew_shift.setText(QCoreApplication.translate("SettingsPanel", u"Shift content to reduce clipping", None))
+        self.deskew_binary.setText(QCoreApplication.translate("SettingsPanel", u"Binarize rebuilt image", None))
         SettingsPanel.setTabText(SettingsPanel.indexOf(self.layout_scroll), QCoreApplication.translate("SettingsPanel", u"Layout", None))
         self.color_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Color and contrast", None))
         self.grayscale.setText(QCoreApplication.translate("SettingsPanel", u"Convert input to grayscale", None))

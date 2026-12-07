@@ -3,12 +3,14 @@
 [`../../pdf-ocr.py`](../../pdf-ocr.py) starts the PySide6 desktop tool. The
 left column contains recognition and preview settings, the center shows the
 original or colored OCR overlay and a read-only text tab, and the right column
-contains shared page/bookmark navigation. OCR runs explicitly on the current
-page or during export, never on page turns. Preview rendering is debounced by
-300 ms; the shared worker accepts one task at a time without a queue.
+contains shared page/bookmark navigation. **Try OCR on this page** previews recognition.
+**Run OCR** adds text and applies page deskew when enabled in **Layout**.
+**Deskew** rotates included pages using their text geometry. **Clear OCR** removes the hidden text.
+After an edit, the preview displays the working copy that **Save PDF** writes. Opening or closing a document with unsaved
+edits prompts before discarding them.
 
 Settings are grouped into **OCR** (ignored pages, languages and recognition),
-**Layout** (tiles and text anchors), **Preprocess** (input-only image cleanup),
+**Layout** (tiles, text anchors and page deskew), **Preprocess** (input-only image cleanup),
 and **Preview** (overlay appearance).
 
 The companion [Image to Text and Formula](../../image-to-text-and-formula.py) accepts local files, batch drops and
@@ -158,9 +160,25 @@ its other declared dependencies. The project retains its existing OpenCV choice.
 
 Recognition parameters and preview font/color are saved in the `ocr` section of
 `config-pdf-tools.yaml`. Ignore ranges, PDF passwords, results and page pixels are
-not persisted. Existing text spans (including invisible OCR) are masked in the
-recognition input to avoid duplicate anchors. Annotations are excluded from OCR.
-This is additive OCR, not replacement of an existing inaccurate text layer.
+not persisted. Opening a PDF with invisible OCR offers **Keep OCR layer** or **Clear OCR**.
+Keeping the layer enables deskew from the existing text geometry and disables recognition.
+Clearing removes invisible or fully transparent text from every page, including ignored pages.
+Visible text, images and annotations retain their positions. Save the cleaned copy directly
+or run new OCR on the included pages. Visible native text is masked during recognition.
+
+**Deskew pages from text lines** is off by default. The estimated angle uses neighboring
+body lines of similar size and orientation. When there are too few long lines, an aligned
+column of at least 12 distinct short rows spanning a fifth of the page can supply the angle,
+as on a contents page. Both estimates use text positions on the page and work without PDF bookmarks.
+Isolated labels and detected grid or illustration regions are excluded.
+Pages with insufficient agreement are left in place.
+The estimate depends on the tilt encoded in the OCR geometry. Existing layers with perfectly
+horizontal baselines cannot describe the actual tilt of a scan.
+**Transform page objects** applies one matrix to the scan, text, drawings and annotations.
+**Rebuild scan** rotates a supersampled render and downsamples it, retaining color or grayscale.
+The intermediate render is limited to 32 megapixels. Binarization is optional.
+**Shift content to reduce clipping** translates significant ink toward the fixed page bounds,
+discounting isolated specks. Ignored pages are skipped by deskew and OCR.
 
 Results are cached per page for the active recognition settings. Changing OCR,
 tiling or preprocessing parameters clears them; changing anchor margins, overlay
@@ -244,14 +262,11 @@ shows the text at its detection anchors and outlines each connected group in
 blue. Each outline follows the text direction and the start and end of each
 line, leaving paragraph indents and short final lines visible. It updates when the grouping,
 height tolerance or anchor margins change. **Show original** hides both overlays.
-To rebuild a previously
-exported layer, open the original scan and export again.
+To rebuild a previously exported layer, clear it and run OCR again.
 
-Export adds hidden text to a fresh opening of the source PDF. It does not replace
-images, rasterize vectors, recolor text or recompress scans. Original text, OCR,
-links, annotations, bookmarks and page labels remain; ignored pages receive no
-text. The shared save policy removes encryption and PDF/A identification, writes
-to a staged file and publishes only when complete. Replacing the open source requires separate confirmation.
+Run OCR adds hidden text while preserving scan images, native text, links, annotations,
+bookmarks and page labels. The shared save policy removes encryption and PDF/A identification.
+Replacing the open source requires separate confirmation.
 
 RapidOCR character/word quadrilaterals are normalized in rendered-page space,
 then mapped back to PDF user space using the page's crop, scale and rotation. New text shares a compact embedded font across the document.

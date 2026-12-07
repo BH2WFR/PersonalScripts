@@ -180,7 +180,7 @@ def _numbers(value: str) -> list[float]:
 
 
 def _clipped_appearance(document: pymupdf.Document, xref: int, original: pymupdf.Rect,
-                        clipped: pymupdf.Rect) -> int:
+                        clipped: pymupdf.Rect, transform: pymupdf.Matrix = pymupdf.Identity) -> int:
     """Wrap an annotation appearance without scaling its ink when its hit rectangle shrinks."""
     bbox = _numbers(document.xref_get_key(xref, "BBox")[1])
     matrix = _numbers(document.xref_get_key(xref, "Matrix")[1])
@@ -191,7 +191,8 @@ def _clipped_appearance(document: pymupdf.Document, xref: int, original: pymupdf
         raise ValueError("Cannot clip an annotation with an empty appearance.")
     sx, sy = original.width / bounds.width, original.height / bounds.height
     tx, ty = original.x0 - bounds.x0 * sx, original.y0 - bounds.y0 * sy
-    content = f"q {sx:.8f} 0 0 {sy:.8f} {tx:.8f} {ty:.8f} cm /Original Do Q".encode("ascii")
+    matrix_out = pymupdf.Matrix(sx, 0, 0, sy, tx, ty) * transform
+    content = ("q " + " ".join(f"{v:.8f}" for v in matrix_out) + " cm /Original Do Q").encode("ascii")
     return Pdf.new_object(document, f"<< /Type /XObject /Subtype /Form /BBox {_array(clipped)} "
         f"/Resources << /XObject << /Original {xref} 0 R >> >> >>", content)
 

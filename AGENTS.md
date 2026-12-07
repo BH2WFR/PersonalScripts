@@ -188,6 +188,9 @@ can print `HELP` directly. Private implementation modules do not need a CLI.
   setup or call it unconditionally in every entry.
 - For PDF tools follow the [shared PDF policy](utils/docs/pdf.md): use
   `Pdf.open_document()` for existing inputs and `Pdf.save_new()` for output.
+- For tools that open one file at a time, title the main window `Tool Name - File Name`
+  using the open file's basename with extension, or `Tool Name` when no file is open.
+  Tools that support editing and saving may prefix the title with `* ` while edits are unsaved.
 - Show GUI errors in tooltips or dialogs by default. If an error message appears
   inline, hide it or clear its text as soon as the error condition is resolved.
 - On macOS, include windows and dialogs that open pinned by default in App Exposé

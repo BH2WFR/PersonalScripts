@@ -64,6 +64,26 @@ class Ui_OcrWindow(object):
 
         self.left_layout.addWidget(self.scan_button)
 
+        self.edit_actions = QHBoxLayout()
+        self.edit_actions.setObjectName(u"edit_actions")
+        self.ocr_button = QPushButton(self.left)
+        self.ocr_button.setObjectName(u"ocr_button")
+
+        self.edit_actions.addWidget(self.ocr_button)
+
+        self.rotate_button = QPushButton(self.left)
+        self.rotate_button.setObjectName(u"rotate_button")
+
+        self.edit_actions.addWidget(self.rotate_button)
+
+        self.clear_ocr_button = QPushButton(self.left)
+        self.clear_ocr_button.setObjectName(u"clear_ocr_button")
+
+        self.edit_actions.addWidget(self.clear_ocr_button)
+
+
+        self.left_layout.addLayout(self.edit_actions)
+
         self.left_layout.setStretch(1, 1)
         self.splitter.addWidget(self.left)
         self.right_column = QWidget(self.splitter)
@@ -160,10 +180,19 @@ class Ui_OcrWindow(object):
         self.open_button.setText(QCoreApplication.translate("OcrWindow", u"Open PDF", None))
         self.close_button.setText(QCoreApplication.translate("OcrWindow", u"Close", None))
         self.scan_button.setText(QCoreApplication.translate("OcrWindow", u"Try OCR on this page", None))
+        self.ocr_button.setText(QCoreApplication.translate("OcrWindow", u"Run OCR", None))
+        self.rotate_button.setText(QCoreApplication.translate("OcrWindow", u"Deskew", None))
+#if QT_CONFIG(tooltip)
+        self.rotate_button.setToolTip(QCoreApplication.translate("OcrWindow", u"Enable page deskew on the Layout tab, then rotate included pages.", None))
+#endif // QT_CONFIG(tooltip)
+        self.clear_ocr_button.setText(QCoreApplication.translate("OcrWindow", u"Clear OCR", None))
+#if QT_CONFIG(tooltip)
+        self.clear_ocr_button.setToolTip(QCoreApplication.translate("OcrWindow", u"Remove hidden text from every page of the working copy, including ignored pages.", None))
+#endif // QT_CONFIG(tooltip)
         self.tabs.setTabText(self.tabs.indexOf(self.viewer), QCoreApplication.translate("OcrWindow", u"Page preview", None))
         self.tabs.setTabText(self.tabs.indexOf(self.text_tab), QCoreApplication.translate("OcrWindow", u"Recognized text", None))
         self.status.setText(QCoreApplication.translate("OcrWindow", u"Open or drop a PDF. OCR runs only when requested.", None))
-        self.export_button.setText(QCoreApplication.translate("OcrWindow", u"Run OCR on PDF", None))
+        self.export_button.setText(QCoreApplication.translate("OcrWindow", u"Save PDF\u2026", None))
         self.toolbar.setWindowTitle("")
         self.tool_toolbar.setWindowTitle(QCoreApplication.translate("OcrWindow", u"Preview options", None))
     # retranslateUi

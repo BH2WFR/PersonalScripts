@@ -1,6 +1,7 @@
 """OCR controls that commit numeric edits on focus loss or completed keyboard entry."""
 
 import numpy as np
+from collections.abc import Sequence
 from PySide6 import QtCore, QtGui, QtWidgets
 from utils.qt_styles import color_swatch_icon
 from utils.qt_widgets import NoWheelSpinBox, NoWheelDoubleSpinBox, with_cjk_fallbacks
@@ -83,6 +84,19 @@ class OcrSettingsTabs(QtWidgets.QTabWidget, Ui_SettingsPanel):
                 "Percentage of the original anchor width/height on each side, along the text axes. Positive expands, negative shrinks. Updates preview/export without rerunning OCR.")
             self.controls[name].setSuffix(" %")
         self.anchors_group.setVisible(not images)
+        self.deskew.setVisible(not images)
+        self.deskew.setChecked(settings.deskew)
+        self.deskew_method.addItem("Transform page objects", "matrix")
+        self.deskew_method.addItem("Rebuild scan (2× sampling)", "raster")
+        self.deskew_method.setCurrentIndex(self.deskew_method.findData(settings.deskew_method))
+        self.deskew_shift.setChecked(settings.deskew_shift)
+        self.deskew_binary.setChecked(settings.deskew_binary)
+        self.deskew_binary.setEnabled(settings.deskew_method == "raster")
+        self.deskew_method.currentIndexChanged.connect(
+            lambda: self.deskew_binary.setEnabled(self.deskew_method.currentData() == "raster"))
+        self.deskew_method.currentIndexChanged.connect(self.recognitionChanged)
+        for control in (self.deskew, self.deskew_shift, self.deskew_binary):
+            control.toggled.connect(self.recognitionChanged)
         for label, value in (("Page body", "body"), ("Paragraph", "paragraph"), ("Line", "line")):
             self.text_grouping.addItem(label, value)
         self.text_grouping.setCurrentIndex(self.text_grouping.findData(settings.text_grouping))
@@ -198,7 +212,9 @@ class OcrSettingsTabs(QtWidgets.QTabWidget, Ui_SettingsPanel):
             margin_y=float(self.controls["margin_y"].value()), grayscale=self.grayscale.isChecked(),
             contrast=str(self.contrast.currentData()), contrast_clip=float(self.controls["contrast_clip"].value()),
             denoise=str(self.denoise.currentData()), text_grouping=self.text_grouping.currentData(),
-            text_spacing=self.text_spacing.currentData(), height_tolerance=self.height_tolerance.value())
+            text_spacing=self.text_spacing.currentData(), height_tolerance=self.height_tolerance.value(),
+            deskew=self.deskew.isChecked(), deskew_shift=self.deskew_shift.isChecked(),
+            deskew_method=self.deskew_method.currentData(), deskew_binary=self.deskew_binary.isChecked())
 
     def update_appearance(self) -> None:
         """Reflect current preview choices after loading preferences or editing."""
@@ -261,7 +277,8 @@ def _group_outline(group: list[TextLine], page: np.ndarray, scale: np.ndarray) -
 
 
 def overlay_text(pixmap: QtGui.QPixmap, result: Result, font: QtGui.QFont,
-                 color: QtGui.QColor, settings: Settings, page_size: QtCore.QSizeF) -> QtGui.QPixmap:
+                 color: QtGui.QColor, settings: Settings, page_size: QtCore.QSizeF,
+                 matrix: Sequence[float] | None = None) -> QtGui.QPixmap:
     """Outline each export group in its reading direction and overlay the detected glyphs."""
     if not result.tokens:
         return pixmap
@@ -272,6 +289,12 @@ def overlay_text(pixmap: QtGui.QPixmap, result: Result, font: QtGui.QFont,
         # Group in PDF page units, as for export, before scaling to the rounded preview size.
         page = np.array([page_size.width(), page_size.height()])
         scale = np.array([pixmap.width(), pixmap.height()]) / page
+        correction = QtGui.QTransform()
+        if matrix is not None:
+            a, b, c, d, e, f = matrix
+            correction = QtGui.QTransform(a, b * scale[1]/scale[0], c * scale[0]/scale[1], d,
+                                          e * scale[0], f * scale[1])
+        painter.setTransform(correction)
         lines = page_lines(result, page_size.width(), page_size.height(), lambda: None)
         pen = QtGui.QPen(QtGui.QColor("#1677ff"))
         pen.setWidthF(max(1., min(pixmap.width(), pixmap.height()) / 800))
@@ -294,7 +317,7 @@ def overlay_text(pixmap: QtGui.QPixmap, result: Result, font: QtGui.QFont,
             across, down = points[1] - points[0], points[3] - points[0]
             painter.setTransform(QtGui.QTransform(across.x() / width, across.y() / width,
                                                   down.x() / height, down.y() / height,
-                                                  points[0].x(), points[0].y()))
+                                                  points[0].x(), points[0].y()) * correction)
             painter.drawText(QtCore.QPointF(0, metrics.ascent()), token.text)
     finally:
         painter.end()

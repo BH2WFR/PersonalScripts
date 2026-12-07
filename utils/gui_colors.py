@@ -3,7 +3,7 @@
 from typing import Literal
 
 type TextColor = Literal["red", "brown", "blue", "cyan", "green", "magenta", "orange", "gray"]
-type ButtonColor = Literal["blue", "red", "green", "orange", "magenta"]
+type ButtonColor = Literal["blue", "red", "green", "orange", "yellow", "magenta"]
 type ButtonTone = Literal["dark", "light"]
 type _ThemeFills = tuple[tuple[str, str, str], tuple[str, str, str]]
 
@@ -20,6 +20,7 @@ _DARK_BUTTON: dict[ButtonColor, _ThemeFills] = {
     "red": (("#c52f45", "#e24958", "#7d172a"), ("#ce3b50", "#ec5263", "#811f32")),
     "green": (("#137c48", "#169357", "#104d2e"), ("#208353", "#299962", "#145435")),
     "orange": (("#bd5307", "#d96c0f", "#793406"), ("#bf550b", "#dd6a10", "#803909")),
+    "yellow": (("#806800", "#917500", "#544400"), ("#846a00", "#937700", "#584700")),
     "magenta": (("#b52e96", "#d547b2", "#72195e"), ("#be39a0", "#de50be", "#7c2068")),
 }
 
@@ -28,6 +29,7 @@ _LIGHT_BUTTON: dict[ButtonColor, _ThemeFills] = {
     "red": (("#ffb3bd", "#ffccd2", "#ef8c9c"), ("#eaa1ad", "#f8b9c3", "#d58090")),
     "green": (("#a1e3bc", "#bff0d2", "#76c99a"), ("#90cda9", "#a9e0be", "#71b68d")),
     "orange": (("#ffc392", "#ffd7b3", "#eda365"), ("#e9b083", "#f6c79e", "#d29464")),
+    "yellow": (("#f7d653", "#ffe78a", "#dfb937"), ("#e6c64d", "#f7dc75", "#c9a737")),
     "magenta": (("#efb3e5", "#f7cef0", "#db8bce"), ("#d6a0cc", "#e9b9df", "#c283b7")),
 }
 

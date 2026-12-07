@@ -116,8 +116,10 @@ class MetadataTests(unittest.TestCase):
             self.assertFalse(warnings.called, warnings.call_args)
         try:
             window.show()
+            self.assertEqual(window.windowTitle(), "PDF Metadata Editor")
             window.open_path(self.source)
             settle()
+            self.assertEqual(window.windowTitle(), f"PDF Metadata Editor - {self.source.name}")
             self.assertEqual(window.properties.fields["Author"].text(), "Ada")
             self.assertIn("Pages: 1", window.info.text())
             field = window.properties.fields["Title"]
@@ -150,6 +152,12 @@ class MetadataTests(unittest.TestCase):
             self.assertEqual(window.initial["Title"], "Updated")
             with Pdf.open_document(self.source, password="reader", interactive=False) as (doc, _):
                 self.assertEqual(doc.metadata["title"], "Updated")
+                second = self.source.with_name("第二份.pdf")
+                Pdf.save_new(doc, second)
+            self.assertEqual(window.windowTitle(), f"PDF Metadata Editor - {self.source.name}")
+            window.open_path(second)
+            settle()
+            self.assertEqual(window.windowTitle(), "PDF Metadata Editor - 第二份.pdf")
         finally:
             window.dirty = False
             window.close()

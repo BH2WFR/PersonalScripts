@@ -1,10 +1,11 @@
-"""Serial OCR worker with reusable page results and additive PDF export."""
+"""Serial PDF worker for OCR, whole-page deskew, hidden text removal and saving."""
 
 from collections.abc import Callable
 from contextlib import ExitStack, closing, redirect_stdout
 import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from typing import cast
 
 import pymupdf
@@ -12,11 +13,13 @@ from utils import Pdf, Input
 from ..common.pixel_transfer import preview_reply
 from ..common.protocol import Json
 from ..common.worker_io import run_output
-from ..common.task_control import Cancelled, TaskControl
+from ..common.task_control import Cancelled, TaskControl, publish
 from .backend import Recognizer
 from .engine import TextLayer, recognition_image
 from .model import Result, Settings, adjusted_result
 from . import models
+from .deskew import correction
+from .page_transform import apply_page, clear_hidden_text, has_hidden_text
 
 
 class Worker:
@@ -31,6 +34,7 @@ class Worker:
         self.settings: Settings | None = None
         self.recognizer: Recognizer | None = None
         self.results: dict[int, Result] = {}
+        self.has_text: bool | None = None
         self.control = TaskControl()
 
     def close(self) -> None:
@@ -39,6 +43,7 @@ class Worker:
         self.source = None
         self.identity = None
         self.results.clear()
+        self.has_text = None
         self.recognizer = None
         self.settings = None
 
@@ -55,8 +60,19 @@ class Worker:
             self.results[index] = result
         return self.results[index]
 
+    def _rotation(self, index: int, *, existing_only: bool, allow_ocr: bool) -> tuple[float, pymupdf.Matrix, int]:
+        """Prefer existing body lines. Preview may reuse recognition but never starts it."""
+        assert self.source is not None and self.settings is not None
+        page = self.source[index]
+        native = correction(page, None, self.settings.deskew_shift, self.control.checkpoint)
+        if existing_only or native[2]:
+            return native
+        result = self.recognize(index) if allow_ocr else self.results.get(index)
+        return (correction(page, result, self.settings.deskew_shift, self.control.checkpoint)
+                if result is not None else native)
+
     def run(self, request: dict[str, Json]) -> dict[str, Json]:
-        """Handle inspect/preview/scan/export requests; only export writes a PDF."""
+        """Inspect, preview or edit the current input, or publish a completed working copy."""
         self.control = TaskControl.from_request(request, self.progress)
         self.control.checkpoint()
         operation = request["operation"]
@@ -103,6 +119,20 @@ class Worker:
                 self.settings = settings
             return scan_images(cast(list[str], request["images"]), settings, self.recognizer, self.control)
         path = Path(str(request["path"]))
+        if operation == "save":
+            # Edits already produced a complete PDF using the shared save policy.
+            draft = Path(str(request["draft"]))
+            output = Path(str(request["output"]))
+            if output.exists() and (output.samefile(path) or output.samefile(draft)):
+                raise FileExistsError("Choose a separate output or confirm source replacement.")
+            if request.get("overwrite") is True:
+                with TemporaryDirectory(prefix=".pdf-ocr-", dir=output.parent) as folder:
+                    staged = Path(folder) / "result.pdf"
+                    publish(draft, staged, self.control.cancel, checkpoint=self.control.checkpoint)
+                    publish(staged, output, self.control.cancel, overwrite=True, checkpoint=self.control.checkpoint)
+            else:
+                publish(draft, output, self.control.cancel, checkpoint=self.control.checkpoint)
+            return {"kind": "exported", "path": request["output"]}
         password = str(request.get("password", ""))
         stat = path.stat()
         identity = (str(path.resolve()), stat.st_mtime_ns, stat.st_size, password)
@@ -116,8 +146,18 @@ class Worker:
         if not source.page_count:
             raise ValueError("The PDF has no pages.")
         if operation == "inspect":
+            self.has_text = False
+            for page in source:
+                self.control.checkpoint()
+                if has_hidden_text(page):
+                    self.has_text = True
+                    break
             return cast(dict[str, Json], {"kind": "opened", "page_count": source.page_count,
-                "labels": Pdf.read_page_labels(source), "bookmarks": source.get_toc(), "password": self.password})
+                "has_text": self.has_text, "labels": Pdf.read_page_labels(source),
+                "bookmarks": source.get_toc(), "password": self.password})
+        policy = request.get("existing_layer")
+        if policy not in (None, "keep") or (self.has_text and policy is None):
+            raise ValueError("Choose how to handle the existing text layer before processing this PDF.")
         settings = Settings.from_data(cast(dict, request.get("settings", {})))
         if self.settings is None or settings.for_recognition() != self.settings.for_recognition():
             self.results.clear()
@@ -126,46 +166,84 @@ class Worker:
         number = int(cast(int, request.get("page", 1)))
         if not 1 <= number <= source.page_count:
             raise ValueError("Page number is outside this PDF.")
+        ignored = set(Input.parse_index_ranges(str(request.get("ignored", "none")) or "none", item_count=source.page_count))
         if operation == "preview":
             page = source[number - 1]
-            pixmap = Pdf.render_page(page)
+            geometrical: dict[str, Json] = {}
+            matrix = pymupdf.Matrix(pymupdf.Identity)
+            if settings.deskew and not request.get("original") and number - 1 not in ignored:
+                angle, matrix, lines = self._rotation(number - 1, existing_only=bool(policy), allow_ocr=False)
+                geometrical = {"angle": angle, "lines": lines, "matrix": list(matrix)}
+            if matrix != pymupdf.Identity:
+                with pymupdf.open() as preview:
+                    preview.insert_pdf(source, from_page=number-1, to_page=number-1)
+                    output_page = preview[0]
+                    apply_page(output_page, matrix, settings)
+                    pixmap = Pdf.render_page(output_page)
+            else:
+                pixmap = Pdf.render_page(page)
             return preview_reply({"kind": "preview", "page": number,
+                **geometrical,
                 "page_width": page.rect.width, "page_height": page.rect.height,
                 "width": pixmap.width, "height": pixmap.height},
                 pixmap.samples if request.get("pixel_buffer") else pixmap.tobytes("png"), request)
-        ignored = set(Input.parse_index_ranges(str(request.get("ignored", "none")) or "none", item_count=source.page_count))
         if operation == "scan":
+            if policy:
+                raise ValueError("This document uses its existing text layer. Recognition is disabled.")
             if number - 1 in ignored:
                 raise ValueError("This page is ignored. Include it before running OCR.")
             result = self.recognize(number - 1)
             return {"kind": "recognized", "page": number, "result": result.to_data()}
         if operation == "export":
+            action = request.get("action", "ocr")
+            if action not in ("ocr", "rotate", "clear"):
+                raise ValueError("Unknown PDF editing action.")
+            if policy and action == "ocr":
+                raise ValueError("Clear the existing OCR layer before recognizing this PDF again.")
             output = Path(str(request["output"]))
             if output.resolve() == path.resolve() or (output.exists() and output.samefile(path)):
                 raise FileExistsError("The source PDF cannot be overwritten.")
             if output.exists() and request.get("overwrite") is not True:
                 raise FileExistsError(f"Output already exists: {output}")
-            pages = [index for index in range(source.page_count) if index not in ignored]
-            for done, index in enumerate(pages, 1):
+            pages = [index for index in range(source.page_count) if action == "clear" or index not in ignored]
+            for done, index in enumerate(pages if action == "ocr" else (), 1):
                 result = self.recognize(index)
                 self.progress({"kind": "progress", "page": index + 1, "result": result.to_data(),
                                "done": done, "total": len(pages)})
             self.control.checkpoint()
-            self.progress({"kind": "progress", "stage": "Building the invisible text layer..."})
-            results = [self.results[index] for index in pages]
+            results = [self.results[index] for index in pages] if action == "ocr" else []
             layer = TextLayer(results, settings) if any(result.tokens for result in results) else None
             self.control.checkpoint()
             count = 0
+            deskew = action == "rotate" or (action == "ocr" and settings.deskew)
+            transforms: dict[str, Json] = {}
             with Pdf.open_document(path, password=self.password, interactive=False) as (document, _):
                 # A changed input must never receive stale recognition coordinates.
                 current = path.stat()
                 if (current.st_mtime_ns, current.st_size) != (stat.st_mtime_ns, stat.st_size):
                     raise ValueError("The source PDF changed during recognition. Reopen it and retry.")
-                if layer is not None:
-                    for index in pages:
-                        count += layer.write(document[index], adjusted_result(self.results[index], settings), self.control.checkpoint)
-                self.control.save(document, output, path, compact=False, overwrite=request.get("overwrite") is True)
-            return {"kind": "exported", "path": str(output), "count": count, "pages": len(pages)}
+                for done, index in enumerate(pages, 1):
+                    self.control.checkpoint()
+                    page = document[index]
+                    if action == "clear":
+                        clear_hidden_text(page)
+                    elif layer is not None:
+                        count += layer.write(page, adjusted_result(self.results[index], settings), self.control.checkpoint)
+                    if deskew:
+                        # Estimate on the untouched input, then move scan and newly written text together.
+                        angle, matrix, _ = self._rotation(index, existing_only=bool(policy), allow_ocr=True)
+                        if angle:
+                            apply_page(page, matrix, settings)
+                            transforms[str(index + 1)] = list(matrix)
+                    if action != "ocr" or deskew:
+                        self.progress({"kind": "progress", "stage": f"Processed page {index+1} ({done}/{len(pages)})",
+                                       "done": done, "total": len(pages)})
+                self.control.save(document, output, path, compact=bool(action == "clear" or
+                    (deskew and settings.deskew_method == "raster")), overwrite=request.get("overwrite") is True)
+            if "action" in request:
+                self.close()  # The GUI can now release the previous working copy on Windows.
+            return {"kind": "exported", "path": str(output), "count": count, "pages": len(pages),
+                    "corrected": len(transforms), "transforms": transforms}
         raise ValueError(f"Unknown operation: {operation}")
 
 

@@ -17,12 +17,12 @@ from utils import *
 HELP = f"""{FLYellow}PDF OCR{CRst}
 
 Add a compact text layer to scanned PDFs for searching and copying whole paragraphs or pages.
-Supports CJK, English and downloadable language models; preserves page content.
+Clear existing hidden OCR for recognition again, or deskew whole pages from text geometry.
 Exports remove encryption and PDF/A tags.
 
 {FLYellow}Requirements:{CRst}
   PySide6, PyMuPDF>=1.28, fonttools, rapidocr>=3.10,<4, onnxruntime,
-  OpenCV, NumPy, PyYAML, httpx, cryptography.
+  OpenCV, NumPy, Pillow, pypdf, PyYAML, httpx, cryptography.
 
 {FLYellow}Usage:{CRst}
   python pdf-ocr.py

@@ -407,7 +407,7 @@ class SplitWindow(QtWidgets.QMainWindow, Ui_SplitWindow):
             self.navigation.load(cast(list[str], message["labels"]), cast(list[tuple[int, str, int]], message["bookmarks"]))
             self.panel.load_settings(self.settings, self.page_count)
             self._refresh_markers()
-            self.setWindowTitle(f"PDF Page Splitter — {path.name}")
+            self.setWindowTitle(f"PDF Page Splitter - {path.name}")
             self.go_page(1)
         elif kind == "preview":
             if message.get("page") != self.current_page:

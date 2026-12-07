@@ -24,7 +24,7 @@
       <height>0</height>
      </size>
     </property>
-    <layout class="QVBoxLayout" name="left_layout" stretch="0,1,0">
+    <layout class="QVBoxLayout" name="left_layout" stretch="0,1,0,0">
      <item>
       <layout class="QHBoxLayout" name="file_actions">
        <item>
@@ -52,6 +52,13 @@
         <string>Try OCR on this page</string>
        </property>
       </widget>
+     </item>
+     <item>
+      <layout class="QHBoxLayout" name="edit_actions">
+       <item><widget class="QPushButton" name="ocr_button"><property name="text"><string>Run OCR</string></property></widget></item>
+       <item><widget class="QPushButton" name="rotate_button"><property name="text"><string>Deskew</string></property><property name="toolTip"><string>Enable page deskew on the Layout tab, then rotate included pages.</string></property></widget></item>
+       <item><widget class="QPushButton" name="clear_ocr_button"><property name="text"><string>Clear OCR</string></property><property name="toolTip"><string>Remove hidden text from every page of the working copy, including ignored pages.</string></property></widget></item>
+      </layout>
      </item>
     </layout>
    </widget>
@@ -134,7 +141,7 @@
            <item>
             <widget class="QPushButton" name="export_button">
              <property name="text">
-              <string>Run OCR on PDF</string>
+              <string>Save PDF…</string>
              </property>
             </widget>
            </item>

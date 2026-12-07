@@ -64,6 +64,7 @@ ignore-list:
         - "dist/"
         - "BUILD/"
         - "INSTALL/"
+        - "document-processing/pdf-tools/"
         - "research/matrix-viewer/"
         - "network/rclone-sync/"
         - "input-and-text/text_processor/"
@@ -76,7 +77,6 @@ ignore-list:
         - "others/window_inspector/"
         - "windows/keyboard-remapper/"
         - "windows/locale_launcher/"
-        - "document-processing/pdf-tools/"
     platform-specific:
         # 规范：windows, linux, macos
         windows:

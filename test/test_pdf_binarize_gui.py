@@ -379,11 +379,16 @@ class GuiTests(unittest.TestCase):
         window = self.window
         window.open_path(self.source)
         wait_for(lambda: not window.runner.busy and window._displayed_page is not None)
-        window.dirty = False
+        self.assertEqual(window.windowTitle(), f"PDF Binarizer - {self.source.name}")
+        window._mark_dirty()
+        self.assertEqual(window.windowTitle(), f"* PDF Binarizer - {self.source.name}")
+        window._set_dirty(False)
+        self.assertEqual(window.windowTitle(), f"PDF Binarizer - {self.source.name}")
         window._close_pdf()
         self.application.processEvents()
         self.assertTrue(window.isVisible())
         self.assertIsNone(window.project)
+        self.assertEqual(window.windowTitle(), "PDF Binarizer")
         self.assertEqual(window.profile_list.topLevelItemCount(), 0)
         self.assertFalse(window.close_pdf_button.isEnabled())
         moved = self.folder / "moved.pdf"
@@ -849,15 +854,15 @@ class GuiTests(unittest.TestCase):
             buffer.close()
 
     def test_unloaded_file_actions_remain_enabled_and_elevation_is_explained(self) -> None:
-        self.window.project = None
-        self.window._refresh_enabled()
+        self.window._elevated = True
+        self.window._close_pdf()
         self.assertTrue(self.window.open_pdf_button.isEnabled())
         self.assertTrue(self.window.open_project_button.isEnabled())
         self.assertFalse(self.window.save_project_button.isEnabled())
         self.assertFalse(self.window.profile_list.isEnabled())
-        self.window._elevated = True
-        self.window._title()
-        self.assertIn("[Administrator]", self.window.windowTitle())
+        self.assertEqual(self.window.windowTitle(), "PDF Binarizer")
+        self.assertIn("Administrator", self.window.status.text())
+        self.assertEqual(self.window.open_pdf_button.toolTip(), ADMIN_DROP_HINT)
         self.assertIn("Open PDF", ADMIN_DROP_HINT)
 
     def test_cache_page_turn_is_synchronous_and_new_settings_replace_previous_result(self) -> None:

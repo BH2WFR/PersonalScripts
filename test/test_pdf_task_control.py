@@ -167,28 +167,44 @@ class TaskControlTests(unittest.TestCase):
             document.new_page().insert_text((20, 30), "Second document")
             document.save(second)
 
-        for window_class, entry, suffix in (
-                (BinarizeWindow, "pdf-binarizer", "_binarized"),
-                (BookmarksWindow, "pdf-bookmark-editor", "_bookmarked"),
-                (FontReplaceWindow, "pdf-font-replacer", "_font_replaced"),
-                (OcrWindow, "pdf-ocr", "_ocred"),
-                (SplitWindow, "pdf-page-splitter", "_splitted")):
-            with self.subTest(tool=entry), patch.object(QtWidgets.QApplication, "alert") as alert:
+        for window_class, entry, suffix, title in (
+                (BinarizeWindow, "pdf-binarizer", "_binarized", "PDF Binarizer"),
+                (BookmarksWindow, "pdf-bookmark-editor", "_bookmarked", None),
+                (FontReplaceWindow, "pdf-font-replacer", "_font_replaced", "PDF Font Replacer"),
+                (OcrWindow, "pdf-ocr", "_ocred", "PDF OCR"),
+                (SplitWindow, "pdf-page-splitter", "_splitted", "PDF Page Splitter")):
+            with self.subTest(tool=entry), patch.object(QtWidgets.QApplication, "alert") as alert, \
+                    patch.object(QtWidgets.QMessageBox, "warning") as warning:
                 window = window_class(TOOLS / f"{entry}.py")
                 self.addCleanup(self.close_window, window)
                 window.show()
-                for source in (self.source, second):
+                if title is not None:
+                    self.assertEqual(window.windowTitle(), title)
+                first, replacement = self.source, second
+                if isinstance(window, OcrWindow):
+                    # Use inputs without selectable text to skip the existing text prompt.
+                    first, replacement = first.with_stem("first scan"), second.with_stem("第二份扫描件")
+                    for scan in (first, replacement):
+                        with pymupdf.open() as document:
+                            document.new_page(width=300, height=300)
+                            document.save(scan)
+                for source in (first, replacement):
                     with patch.object(QtWidgets.QFileDialog, "getOpenFileName", return_value=(str(source), "")):
                         opener = window.open_pdf_button if isinstance(window, BinarizeWindow) else window.open_button
                         opener.click()
-                    wait_for(lambda: self.idle(window) and window.viewer._token is not None
-                             and window.viewer._token[0] == str(source))
-                    if source == self.source:
+                    wait_for(lambda: warning.called or (self.idle(window) and window.viewer._token is not None
+                             and window.viewer._token[0] == str(source)))
+                    self.assertFalse(warning.called, warning.call_args)
+                    if title is not None:
+                        self.assertEqual(window.windowTitle(), f"{title} - {source.name}")
+                    if source == first:
                         closer = (window.close_pdf_button if isinstance(window, (BookmarksWindow, BinarizeWindow))
                                   else window.close_button)
                         closer.click()
                         self.assertTrue(window.isVisible())
                         self.assertIsNone(window.viewer._token)
+                        if title is not None:
+                            self.assertEqual(window.windowTitle(), title)
                         self.assertFalse(window.export_button.isEnabled())
                         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
 
@@ -196,17 +212,21 @@ class TaskControlTests(unittest.TestCase):
                     window.rules = [ReplacementRule(color_only=True, color="#123456")]
                     window._enabled()
                 elif isinstance(window, OcrWindow):
-                    window._set_ignored([0], True)  # Exercise PDF output without installing OCR models.
-                remember_directory(window, "save-pdf", self.source)
-                output = second.with_name(f"{second.stem}{suffix}.pdf")
+                    window.ocr_button.click()
+                    wait_for(lambda: self.idle(window) and window.draft is not None)
+                remember_directory(window, "save-pdf", first)
+                output = replacement.with_stem(f"{replacement.stem}{suffix}")
                 alert.assert_not_called()
                 with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(output), "")) as save, \
                         patch.object(QtWidgets.QMessageBox, "exec", return_value=0) as completed:
                     window.export_button.click()
                     self.assertEqual(Path(save.call_args.args[2]), output)
-                    wait_for(lambda: output.is_file() and self.idle(window))
+                    wait_for(lambda: warning.called or (output.is_file() and self.idle(window)))
+                self.assertFalse(warning.called, warning.call_args)
                 completed.assert_called_once()
                 alert.assert_called_once_with(window)
+                if title is not None:
+                    self.assertEqual(window.windowTitle(), f"{title} - {replacement.name}")
                 with Pdf.open_document(output, interactive=False) as (result, _):
                     self.assertEqual(result.page_count, 2 if isinstance(window, SplitWindow) else 1)
 
@@ -253,7 +273,9 @@ class TaskControlTests(unittest.TestCase):
                     window.rules = [ReplacementRule(color_only=True, color="#123456")]
                     window._enabled()
                 elif isinstance(window, OcrWindow):
-                    window._set_ignored([0, 1, 2], True)
+                    window._set_ignored([1, 2], True)
+                    window.ocr_button.click()
+                    wait_for(lambda: self.idle(window) and window.draft is not None)
                 replies = []
                 window.runner.completed.connect(replies.append)
                 with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(source), "")), \

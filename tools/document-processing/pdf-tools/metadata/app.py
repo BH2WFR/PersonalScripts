@@ -151,6 +151,7 @@ class MetadataWindow(QtWidgets.QWidget, Ui_MetadataWindow):
         elif kind == "opened":
             assert self.pending is not None
             self.source = self.pending
+            self.setWindowTitle(f"PDF Metadata Editor - {self.source.name}")
             self.password = self.pending_password
             self.identity = reply["identity"]
             self.initial = cast(dict[str, str], reply["common"])

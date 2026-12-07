@@ -13,6 +13,14 @@ from .anchor_font import build_anchor_font, supplementary_unicode_map
 from .text_layout import TextLine, page_lines, text_blocks
 
 
+def pdf_to_display(page: pymupdf.Page) -> pymupdf.Matrix:
+    """Include the inherited CropBox, UserUnit and rotation in the native page transform."""
+    from pymupdf import mupdf
+    ctm = mupdf.FzMatrix()
+    mupdf.pdf_page_transform(mupdf.pdf_page_from_fz_page(page.this), mupdf.FzRect(0), ctm)
+    return pymupdf.Matrix(ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f)
+
+
 def recognition_image(page: pymupdf.Page, settings: Settings) -> np.ndarray:
     """Render RGB without annotations, masking existing native/OCR text to avoid duplicates."""
     pixmap = Pdf.render_page(page, dpi=settings.dpi, max_pixels=24_000_000, annotations=False)
@@ -111,10 +119,7 @@ class TextLayer:
 
         # MuPDF's native page transform includes CropBox, UserUnit and intrinsic rotation.
         # Its inverse maps the actual rendered OCR coordinates directly into PDF user space.
-        from pymupdf import mupdf
-        ctm = mupdf.FzMatrix()
-        mupdf.pdf_page_transform(mupdf.pdf_page_from_fz_page(page.this), mupdf.FzRect(0), ctm)
-        to_pdf = ~pymupdf.Matrix(ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f)
+        to_pdf = ~pdf_to_display(page)
         unit = abs(pymupdf.Point(to_pdf.a, to_pdf.b))
         height = self.font.ascender - self.font.descender
         commands = ["q"]

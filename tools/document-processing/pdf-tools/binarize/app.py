@@ -176,7 +176,6 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self.content.setStretchFactor(0, 1)
         self.content.setSizes([720, 240])
         if self._elevated:
-            self.setWindowTitle("PDF Binarizer [Administrator]")
             self.status.setText("Administrator: Explorer drops blocked. Use Open PDF.")
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
@@ -266,13 +265,13 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self._refresh_enabled()
 
     def _mark_dirty(self) -> None:
-        self.dirty = True
-        self._title()
+        self._set_dirty(True)
 
-    def _title(self) -> None:
-        name = self.project.source.name if self.project else "No document"
-        elevation = " [Administrator]" if self._elevated else ""
-        self.setWindowTitle(f"{'* ' if self.dirty else ''}{name} - PDF Binarizer{elevation}")
+    def _set_dirty(self, dirty: bool) -> None:
+        self.dirty = dirty
+        if self.project is not None:
+            prefix = "* " if dirty else ""
+            self.setWindowTitle(f"{prefix}PDF Binarizer - {self.project.source.name}")
 
     def _confirm_discard(self) -> bool:
         if not self.dirty:
@@ -300,7 +299,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
 
     def _reload_source(self, path: Path) -> None:
         """Adopt the file just written after the user confirmed replacing the open document."""
-        self.dirty = False
+        self._set_dirty(False)
         self.open_path(path)
 
     def open_path(self, path: Path) -> None:
@@ -381,8 +380,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self._original_warning = False
         self._load_profiles()
         self._load_current_page()
-        self.dirty = self._pending_relocated
-        self._title()
+        self._set_dirty(self._pending_relocated)
         self._schedule_preview()
 
     def _load_profiles(self) -> None:
@@ -588,7 +586,6 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         if old:
             old.deleteLater()
         self._build(preserve_size=True)
-        self.setWindowTitle("PDF Binarizer [Administrator]" if self._elevated else "PDF Binarizer")
         self._refresh_enabled()
 
     def _settings_changed(self, config: Config) -> None:
@@ -778,8 +775,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         try:
             self.project.save(path)
             self.project_path = path
-            self.dirty = False
-            self._title()
+            self._set_dirty(False)
             self.status.setText(f"Project saved: {path}")
             return True
         except (ValueError, OSError) as exc:
@@ -870,8 +866,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
             if message.get("one_page") and self.open_saved_preview.isChecked() and not open_path:
                 QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(path))
             if message.get("source_replaced"):
-                self.dirty = False
-                self.open_path(Path(path))
+                self._reload_source(Path(path))
         elif kind == "cancelled":
             self.status.setText("Conversion cancelled.")
         elif kind == "error":

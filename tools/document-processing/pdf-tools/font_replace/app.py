@@ -458,7 +458,7 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
             self.page_count = int(cast(int, message["page_count"]))
             self.toolbar.set_page_count(self.page_count)
             self.navigation.load(cast(list[str], message["labels"]), cast(list[tuple[int, str, int]], message["bookmarks"]))
-            self.setWindowTitle(f"PDF Font Replacer — {self.source.name}")
+            self.setWindowTitle(f"PDF Font Replacer - {self.source.name}")
             self.go_page(1)
         elif kind == "scan":
             names = cast(list[str], message["names"])
