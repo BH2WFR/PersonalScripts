@@ -6,16 +6,16 @@ from utils import *
 
 HELP = f"""{FLYellow}IMAGE CROPPER{CRst}
 
-Apply a selected crop region to all images in one or more directories.
+Apply the same pixel crop rectangle to all images in a directory.
 
 {FLYellow}Requirements:{CRst}
-  opencv-python, numpy; a desktop session for crop selection.
+  opencv-python, numpy.
 
 {FLYellow}Usage:{CRst}
-  python image-cropper.py [DIRECTORY ...]
+  python image-cropper.py [DIRECTORY]
 """
 
-if __name__ == "__main__" and sys.argv[1:] in (["--help"], ["-h"]):
+if __name__ == "__main__" and any(arg in ("--help", "-h") for arg in sys.argv[1:]):
     Console.print_help_and_exit(HELP)
 
 
@@ -121,24 +121,15 @@ def main() -> int:
     Console.initialize_ansi_output()
     Console.print_banner("IMAGE CROPPER")
 
-    if "--help" in sys.argv or "-h" in sys.argv:
-
-        print(HELP)
-        return 0
-
-    input_directory = "E:/!重建问题测试/HDR_金属件/HDR"
-    output_directory = "E:/!重建问题测试/HDR_金属件/HDR_cropped"
-    crop_rectangle: Region = Region(564, 960, 1533, 1743)
-
     if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
         input_directory = sys.argv[1]
     else:
-        input_directory = input(f"Enter input directory path (default: {input_directory}): ") or input_directory
-    if not input_directory or not os.path.exists(input_directory):
+        input_directory = Input.resolve_input_path("", prompt="Enter input directory", path_type="dir")
+    if not os.path.isdir(input_directory):
         print(f"{FLRed}Invalid input directory path. EXIT...{CRst}\n")
         return 1
 
-    output_directory = input(f"Enter output directory path (default: {output_directory}): ") or output_directory
+    output_directory = Input.prompt(f"{FLYellow}Enter output directory: {CRst}")
     if not output_directory:
         print(f"{FLRed}Invalid output directory path. EXIT...{CRst}\n")
         return 1
@@ -156,26 +147,10 @@ def main() -> int:
                 print(f"{FLRed}Failed to create output directory: {e}. EXIT...{CRst}\n")
                 return 1
 
-    crop_x1 = Input.input_number(
-        f"Enter crop rectangle {FLYellow}x1{CRst}",
-        default=crop_rectangle.x1,
-        allow_float=False,
-    )
-    crop_y1 = Input.input_number(
-        f"Enter crop rectangle {FLYellow}y1{CRst}",
-        default=crop_rectangle.y1,
-        allow_float=False,
-    )
-    crop_x2 = Input.input_number(
-        f"Enter crop rectangle {FLYellow}x2{CRst}",
-        default=crop_rectangle.x2,
-        allow_float=False,
-    )
-    crop_y2 = Input.input_number(
-        f"Enter crop rectangle {FLYellow}y2{CRst}",
-        default=crop_rectangle.y2,
-        allow_float=False,
-    )
+    crop_x1 = Input.input_number("Enter crop rectangle x1", allow_float=False)
+    crop_y1 = Input.input_number("Enter crop rectangle y1", allow_float=False)
+    crop_x2 = Input.input_number("Enter crop rectangle x2", allow_float=False)
+    crop_y2 = Input.input_number("Enter crop rectangle y2", allow_float=False)
     crop_rectangle = Region(int(crop_x1), int(crop_y1), int(crop_x2), int(crop_y2))
 
     # main execution
