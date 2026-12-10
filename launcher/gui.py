@@ -225,6 +225,9 @@ class Launcher:
         self.search_button.clicked.connect(self.apply_search)
         self.arguments = required(QtWidgets.QLineEdit, "arguments")
         self.arguments.setFont(monospace_ui_font())
+        exit_button = required(QtWidgets.QPushButton, "exitButton")
+        set_button_style(exit_button, "red")
+        exit_button.clicked.connect(self.window.close)
         self.run = required(QtWidgets.QPushButton, "run")
         self.unelevated = required(QtWidgets.QPushButton, "unelevated")
         self.entries: list[tuple[Path, Tool]] = []

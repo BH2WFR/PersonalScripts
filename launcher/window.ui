@@ -101,6 +101,13 @@
     <item>
      <layout class="QHBoxLayout" name="actionsLayout">
       <item>
+       <widget class="QPushButton" name="exitButton">
+        <property name="text">
+         <string>Exit</string>
+        </property>
+       </widget>
+      </item>
+      <item>
        <spacer name="actionsSpacer">
         <property name="orientation">
          <enum>Qt::Orientation::Horizontal</enum>
