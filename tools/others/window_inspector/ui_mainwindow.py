@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'mainwindow.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.8.3
+## Created by: Qt User Interface Compiler version 6.11.2
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -530,30 +530,26 @@ class Ui_Inspector(object):
         self.windows_options_bar.setStyleSheet(QCoreApplication.translate("Inspector", u"QToolBar { border: 0; padding: 0; }", None))
         self.details_group.setTitle(QCoreApplication.translate("Inspector", u"Window details", None))
         self.title_field_label.setText(QCoreApplication.translate("Inspector", u"Title", None))
-        self.title_field.setStyleSheet(QCoreApplication.translate("Inspector", u"max-height: 1.2em;", None))
         self.process_field_label.setText(QCoreApplication.translate("Inspector", u"Process", None))
-        self.process_field.setStyleSheet(QCoreApplication.translate("Inspector", u"max-height: 1.2em;", None))
         self.path_field_label.setText(QCoreApplication.translate("Inspector", u"Path", None))
 #if QT_CONFIG(tooltip)
         self.paths.setToolTip(QCoreApplication.translate("Inspector", u"Choose the executable, application bundle or window document.", None))
 #endif // QT_CONFIG(tooltip)
-        self.path_field.setStyleSheet(QCoreApplication.translate("Inspector", u"max-height: 1.2em;", None))
         self.command_field_label.setText(QCoreApplication.translate("Inspector", u"Command line", None))
-        self.command_field.setStyleSheet(QCoreApplication.translate("Inspector", u"max-height: 1.2em;", None))
         ___qtreewidgetitem = self.info.headerItem()
-        ___qtreewidgetitem.setText(1, QCoreApplication.translate("Inspector", u"Value", None));
-        ___qtreewidgetitem.setText(0, QCoreApplication.translate("Inspector", u"Property", None));
+        ___qtreewidgetitem.setText(1, QCoreApplication.translate("Inspector", u"Value", None))
+        ___qtreewidgetitem.setText(0, QCoreApplication.translate("Inspector", u"Property", None))
         ___qtreewidgetitem1 = self.controls.headerItem()
-        ___qtreewidgetitem1.setText(5, QCoreApplication.translate("Inspector", u"Position and size", None));
-        ___qtreewidgetitem1.setText(4, QCoreApplication.translate("Inspector", u"Class", None));
-        ___qtreewidgetitem1.setText(3, QCoreApplication.translate("Inspector", u"Text", None));
-        ___qtreewidgetitem1.setText(2, QCoreApplication.translate("Inspector", u"ClassNN", None));
-        ___qtreewidgetitem1.setText(1, QCoreApplication.translate("Inspector", u"HWND", None));
-        ___qtreewidgetitem1.setText(0, QCoreApplication.translate("Inspector", u"#", None));
+        ___qtreewidgetitem1.setText(5, QCoreApplication.translate("Inspector", u"Position and size", None))
+        ___qtreewidgetitem1.setText(4, QCoreApplication.translate("Inspector", u"Class", None))
+        ___qtreewidgetitem1.setText(3, QCoreApplication.translate("Inspector", u"Text", None))
+        ___qtreewidgetitem1.setText(2, QCoreApplication.translate("Inspector", u"ClassNN", None))
+        ___qtreewidgetitem1.setText(1, QCoreApplication.translate("Inspector", u"HWND", None))
+        ___qtreewidgetitem1.setText(0, QCoreApplication.translate("Inspector", u"#", None))
         self.tabs.setTabText(self.tabs.indexOf(self.controls), QCoreApplication.translate("Inspector", u"Controls", None))
         ___qtreewidgetitem2 = self.arguments.headerItem()
-        ___qtreewidgetitem2.setText(1, QCoreApplication.translate("Inspector", u"Argument", None));
-        ___qtreewidgetitem2.setText(0, QCoreApplication.translate("Inspector", u"#", None));
+        ___qtreewidgetitem2.setText(1, QCoreApplication.translate("Inspector", u"Argument", None))
+        ___qtreewidgetitem2.setText(0, QCoreApplication.translate("Inspector", u"#", None))
         self.tabs.setTabText(self.tabs.indexOf(self.arguments), QCoreApplication.translate("Inspector", u"Arguments", None))
         self.copy_hint.setText(QCoreApplication.translate("Inspector", u"Double-click a row to copy its contents.", None))
         self.copy_button.setText(QCoreApplication.translate("Inspector", u"Copy All", None))

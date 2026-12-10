@@ -4,7 +4,7 @@ import numpy as np
 from collections.abc import Sequence
 from PySide6 import QtCore, QtGui, QtWidgets
 from utils.qt_styles import color_swatch_icon
-from utils.qt_widgets import NoWheelSpinBox, NoWheelDoubleSpinBox, with_cjk_fallbacks
+from utils.qt_widgets import NoWheelSpinBox, NoWheelDoubleSpinBox, on_layout_metrics_change, with_cjk_fallbacks
 from .models import inventory
 from .model import LANGUAGES, LANGUAGE_LABELS, Result, Settings
 from .text_layout import TextLine, page_lines, text_blocks
@@ -49,7 +49,8 @@ class OcrSettingsTabs(QtWidgets.QTabWidget, Ui_SettingsPanel):
             item.setData(QtCore.Qt.ItemDataRole.UserRole, language)
             item.setFlags(item.flags() | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(QtCore.Qt.CheckState.Checked if language in settings.languages else QtCore.Qt.CheckState.Unchecked)
-        self.language_list.setFixedHeight(self.language_list.sizeHintForRow(0) * min(6, len(LANGUAGES)) + 2 * self.language_list.frameWidth())
+        on_layout_metrics_change(self.language_list, self._size_language_list)
+        self.language_list.horizontalScrollBar().rangeChanged.connect(self._size_language_list)
         self.language_list.setToolTip("Select only the languages needed for this document. Extension groups need a download from Manage models. Multiple models use more CPU and memory.")
         self.manage_models.clicked.connect(self.manageModelsRequested)
         for control, name, low, high, step, tip in (
@@ -141,6 +142,12 @@ class OcrSettingsTabs(QtWidgets.QTabWidget, Ui_SettingsPanel):
         self.contrast.currentIndexChanged.connect(self._contrast_changed)
         self.denoise.currentIndexChanged.connect(self.recognitionChanged)
         self.update_appearance()
+
+    def _size_language_list(self) -> None:
+        view = self.language_list
+        rows = sum(view.sizeHintForRow(row) for row in range(min(6, view.count())))
+        bar = view.horizontalScrollBar()
+        view.setFixedHeight(rows + 2 * view.frameWidth() + (bar.sizeHint().height() if bar.maximum() else 0))
 
     def _configure_number(self, control: NoWheelSpinBox | NoWheelDoubleSpinBox, settings: Settings, name: str,
                           low: int | float, high: int | float, step: int | float, tip: str) -> None:

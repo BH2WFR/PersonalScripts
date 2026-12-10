@@ -15,7 +15,7 @@ from utils.gui_colors import BUTTON_COLORS, ButtonTone, button_fills, text_hex
 from utils.qt_styles import button_stylesheet, is_dark_theme, set_button_style, set_text_style, text_stylesheet
 from utils.qt_widgets import (
     NoWheelComboBox, NoWheelSpinBox, NoWheelDoubleSpinBox, install_no_wheel_controls,
-    configure_qt_application, monospace_ui_font, set_bold, with_cjk_fallbacks,
+    configure_qt_application, monospace_ui_font, set_bold, set_compact_table_rows, with_cjk_fallbacks,
 )
 
 
@@ -36,6 +36,26 @@ class QtWidgetTests(unittest.TestCase):
                                  QtCore.Qt.KeyboardModifier.NoModifier, QtCore.Qt.ScrollPhase.NoScrollPhase, False)
         QtWidgets.QApplication.sendEvent(widget, event)
         return event
+
+    def test_compact_text_rows_follow_the_table_font(self) -> None:
+        table = QtWidgets.QTableWidget(2, 1)
+        table.setItem(0, 0, QtWidgets.QTableWidgetItem("Héllo 字"))
+        table.selectRow(0)
+        header = table.verticalHeader()
+        set_compact_table_rows(table)
+        compact = table.rowHeight(0)
+        original = table.font()
+        larger = QtGui.QFont(original)
+        larger.setPointSizeF(original.pointSizeF() * 2)
+        for font in (larger, original):
+            table.setFont(font)
+            self.application.processEvents()
+            self.assertGreaterEqual(table.rowHeight(0), table.sizeHintForRow(0))
+            self.assertEqual(table.rowHeight(0), header.minimumSectionSize())
+            self.assertEqual(table.currentRow(), 0)
+            if font == larger:
+                self.assertGreater(table.rowHeight(0), compact)
+        self.assertEqual(table.rowHeight(0), compact)
 
     def test_theme_styles_follow_live_palette_and_clear(self) -> None:
         app = self.application

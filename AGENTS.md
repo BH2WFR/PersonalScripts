@@ -201,13 +201,33 @@ can print `HELP` directly. Private implementation modules do not need a CLI.
 - On macOS, include windows and dialogs that open pinned by default in App Exposé
   using `utils.macos_windows.include_in_app_expose`. Exempt nonactivating overlays
   that keep keyboard focus in another app, such as the typing panel, screen keyboard and screen masks.
-- All GUIs must scale on high-DPI screens and update automatically when moved
-  between monitors with different DPI. Scale fonts, controls, spacing and images
-  together without clipping or losing input/state; do not hard-code physical
-  pixels or apply a startup-only scale. Use toolkit-native DPI support and shared
-  helpers; Windows requires per-monitor awareness before creating windows.
-  Tk tools use [TkDpi](utils/docs/tk_dpi.md); Qt uses logical coordinates without
-  double scaling. Verify initial scaling and repeated mixed-DPI transitions.
+- All GUI geometry in code, forms and styles must use logical units. Use native
+  layouts and content size hints for text controls, including styled padding,
+  borders and icons. Express necessary numeric dimensions in logical units.
+  Enable per-monitor awareness before creating Windows windows. Native Win32
+  layouts convert DIPs using the window DPI divided by 96 and relayout on
+  `WM_DPICHANGED`. In Qt 6 use widget coordinates directly and apply the
+  window's fractional device pixel ratio only at physical-pixel boundaries
+  such as raster buffers. Round only the final physical dimensions. Tk uses
+  [TkDpi](utils/docs/tk_dpi.md) for fonts and per-window conversion of logical
+  dimensions. AppKit uses points.
+- Default to compact layouts, especially in lists, trees and tables. Inherit
+  the UI font and fit rows to their content with only the clearance needed for
+  text, icons, editors and focus indicators. Use single-line rows for single-line
+  data. For large uniform Qt text tables use [`set_compact_table_rows`](utils/docs/qt.md);
+  size variable-height rows from delegate/item hints. For a fixed visible row
+  count include the header, frame and visible scrollbars. Recompute custom
+  sizes on font, style and screen changes without rebuilding the view.
+- In all tables, lists and trees, selected items must use the toolkit's default
+  selection text and background for the current theme and focus state. Apply
+  semantic colors, tints and search highlighting only to unselected items and
+  restore them on deselection. Qt custom delegates must defer selected items
+  to the native style, including in multi-selection.
+- For changes to explicit GUI dimensions or list typography/sizing, verify
+  startup and repeated mixed-DPI monitor moves on each supported platform.
+  Cover Windows 100%, 125%, 150%, 200% and macOS Retina. Check text bounds, complete
+  rows, icons and preserved input, selection and scroll position. Record which
+  checks used real displays and which used simulated scaling.
 - Simple GUI tools may use Tkinter; reserve PySide6 for complex interfaces.
   Every PySide6 tool must call `configure_qt_application(application)` from
   `utils.qt_widgets` before creating widgets, including with a reused application.

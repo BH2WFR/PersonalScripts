@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'mainwindow.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.8.3
+## Created by: Qt User Interface Compiler version 6.11.2
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -176,9 +176,6 @@ class Ui_RemapWindow(object):
         self.notice = QLabel(self.central_widget)
         self.notice.setObjectName(u"notice")
         self.notice.setWordWrap(True)
-        font1 = QFont()
-        font1.setPointSize(8)
-        self.notice.setFont(font1)
 
         self.main_layout.addWidget(self.notice)
 
@@ -195,11 +192,11 @@ class Ui_RemapWindow(object):
         self.title.setText(QCoreApplication.translate("RemapWindow", u"Keyboard Remapper", None))
         self.info.setText(QCoreApplication.translate("RemapWindow", u"Windows registry mappings - all users and keyboards - restart required after writing", None))
         ___qtablewidgetitem = self.table.horizontalHeaderItem(0)
-        ___qtablewidgetitem.setText(QCoreApplication.translate("RemapWindow", u"Original key / scan code", None));
+        ___qtablewidgetitem.setText(QCoreApplication.translate("RemapWindow", u"Original key / scan code", None))
         ___qtablewidgetitem1 = self.table.horizontalHeaderItem(1)
-        ___qtablewidgetitem1.setText(QCoreApplication.translate("RemapWindow", u"Replacement key / scan code", None));
+        ___qtablewidgetitem1.setText(QCoreApplication.translate("RemapWindow", u"Replacement key / scan code", None))
         ___qtablewidgetitem2 = self.table.horizontalHeaderItem(2)
-        ___qtablewidgetitem2.setText(QCoreApplication.translate("RemapWindow", u"Draft status", None));
+        ___qtablewidgetitem2.setText(QCoreApplication.translate("RemapWindow", u"Draft status", None))
 #if QT_CONFIG(tooltip)
         self.table.setToolTip(QCoreApplication.translate("RemapWindow", u"Drag a row above or below another row to change the stored order.", None))
 #endif // QT_CONFIG(tooltip)

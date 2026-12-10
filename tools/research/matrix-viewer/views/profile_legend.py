@@ -18,7 +18,6 @@ class ProfileLegend(QtWidgets.QScrollArea):
         self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
         self.setMinimumWidth(80)
-        self.setFixedHeight(self.fontMetrics().height() + self.style().pixelMetric(QtWidgets.QStyle.PixelMetric.PM_ScrollBarExtent) + 6)
         self.content = QtWidgets.QWidget()
         self.line = QtWidgets.QHBoxLayout(self.content)
         self.line.setContentsMargins(2, 2, 2, 2)
@@ -26,6 +25,11 @@ class ProfileLegend(QtWidgets.QScrollArea):
         self.line.setSizeConstraint(QtWidgets.QLayout.SizeConstraint.SetMinAndMaxSize)
         self.setWidget(self.content)
         self.hide()
+
+    def sizeHint(self) -> QtCore.QSize:
+        size = super().sizeHint()
+        size.setHeight(self.fontMetrics().height() + self.horizontalScrollBar().sizeHint().height() + 6)
+        return size
 
     def set_entries(self, entries: tuple[tuple[str, str], ...]) -> None:
         """Set (label, color) pairs, retaining scroll position when unchanged."""

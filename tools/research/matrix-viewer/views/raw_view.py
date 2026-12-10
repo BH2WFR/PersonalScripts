@@ -12,6 +12,7 @@ Requirements: PySide6 and numpy. Usage: embedded as the Raw data tab.
 from typing import cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from utils.qt_widgets import set_compact_table_rows
 
 from ..core.data_model import Frame, ImageMember, ImageSource, IndexArray, SourceArray
 from ..forms.ui_raw_data_view import Ui_RawDataView
@@ -190,7 +191,7 @@ class RawDataView(QtWidgets.QWidget, Ui_RawDataView):
         self.table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.horizontalHeader().setMinimumSectionSize(MIN_COLUMN_WIDTH)
         self.table.horizontalHeader().setDefaultSectionSize(DEFAULT_COLUMN_WIDTH)
-        self.table.verticalHeader().setDefaultSectionSize(25)
+        set_compact_table_rows(self.table)
         go = self.form_go
         go.clicked.connect(self._go_to)
         copy = self.form_copy

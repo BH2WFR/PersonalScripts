@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QHeaderView, QMessageBox, QWidget
 from utils import System, UnicodeReport, UnicodeText
 from utils.gui_colors import TextColor
 from utils.qt_styles import on_theme_change, set_button_style, theme_text_color
-from utils.qt_widgets import configure_qt_application
+from utils.qt_widgets import configure_qt_application, on_layout_metrics_change, set_compact_table_rows
 from .editor import mime_text, text_mime
 from .ui_mainwindow import Ui_UnicodeInspector
 
@@ -66,8 +66,7 @@ class UnicodeInspector(QWidget, Ui_UnicodeInspector):
         self.clear_button.clicked.connect(lambda: self.set_text(""))
         self.analyze_button.clicked.connect(self.analyze)
         set_button_style(self.analyze_button, "blue")
-        self.original.setFixedHeight(self.original.fontMetrics().lineSpacing() * 6
-                                     + 2 * (self.original.frameWidth() + int(self.original.document().documentMargin())))
+        on_layout_metrics_change(self.original, self._size_editor)
 
         self.model = CharacterModel(self)
         self.statistics = {
@@ -77,13 +76,12 @@ class UnicodeInspector(QWidget, Ui_UnicodeInspector):
             "Words": self.word_count,
             "Lines": self.line_count,
         }
-        for field in self.statistics.values():
-            field.setFixedWidth(field.fontMetrics().horizontalAdvance("0" * 9) + 8)
+        on_layout_metrics_change(self.character_count, self._size_statistics)
 
         self.table.setModel(self.model)
         on_theme_change(self.table, self.table.viewport().update)
         self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-        self.table.verticalHeader().setDefaultSectionSize(max(20, self.table.fontMetrics().lineSpacing() + 6))
+        set_compact_table_rows(self.table)
         for column, width in enumerate((60, 150, 95, 80, 120, 180, 330)):
             self.table.setColumnWidth(column, width)
         self.table.copyRequested.connect(self.copy_rows)
@@ -98,6 +96,14 @@ class UnicodeInspector(QWidget, Ui_UnicodeInspector):
         self.set_text(text)
         self.original.document().clearUndoRedoStacks()
         self.original.setFocus()
+
+    def _size_editor(self) -> None:
+        self.original.setFixedHeight(self.original.fontMetrics().lineSpacing() * 6
+                                     + 2 * (self.original.frameWidth() + int(self.original.document().documentMargin())))
+
+    def _size_statistics(self) -> None:
+        for field in self.statistics.values():
+            field.setFixedWidth(field.fontMetrics().horizontalAdvance("0" * 9) + 8)
 
     def _edited(self) -> None:
         self.status.setText("Text changed. Analyze to update the table.")

@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'settings.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.8.3
+## Created by: Qt User Interface Compiler version 6.11.2
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -18,8 +18,8 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
 from PySide6.QtWidgets import (QApplication, QCheckBox, QFormLayout, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QPushButton, QSizePolicy, QSpacerItem,
-    QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
-    QWidget)
+    QTabWidget, QToolButton, QTreeWidget, QTreeWidgetItem,
+    QVBoxLayout, QWidget)
 
 from ..common.range_input import PageRangeField
 from utils.qt_widgets import NoWheelComboBox
@@ -42,12 +42,12 @@ class Ui_RulePanel(object):
         self.names_label = QLabel(self.match_page)
         self.names_label.setObjectName(u"names_label")
 
-        self.names_form.setWidget(0, QFormLayout.LabelRole, self.names_label)
+        self.names_form.setWidget(0, QFormLayout.ItemRole.LabelRole, self.names_label)
 
         self.names = QLineEdit(self.match_page)
         self.names.setObjectName(u"names")
 
-        self.names_form.setWidget(0, QFormLayout.FieldRole, self.names)
+        self.names_form.setWidget(0, QFormLayout.ItemRole.FieldRole, self.names)
 
 
         self.match_layout.addLayout(self.names_form)
@@ -88,27 +88,27 @@ class Ui_RulePanel(object):
         self.sizes_label = QLabel(self.match_page)
         self.sizes_label.setObjectName(u"sizes_label")
 
-        self.filters.setWidget(0, QFormLayout.LabelRole, self.sizes_label)
+        self.filters.setWidget(0, QFormLayout.ItemRole.LabelRole, self.sizes_label)
 
         self.sizes = QLineEdit(self.match_page)
         self.sizes.setObjectName(u"sizes")
 
-        self.filters.setWidget(0, QFormLayout.FieldRole, self.sizes)
+        self.filters.setWidget(0, QFormLayout.ItemRole.FieldRole, self.sizes)
 
         self.ignored_range_label = QLabel(self.match_page)
         self.ignored_range_label.setObjectName(u"ignored_range_label")
 
-        self.filters.setWidget(1, QFormLayout.LabelRole, self.ignored_range_label)
+        self.filters.setWidget(1, QFormLayout.ItemRole.LabelRole, self.ignored_range_label)
 
         self.ignored_range = PageRangeField(self.match_page)
         self.ignored_range.setObjectName(u"ignored_range")
 
-        self.filters.setWidget(1, QFormLayout.FieldRole, self.ignored_range)
+        self.filters.setWidget(1, QFormLayout.ItemRole.FieldRole, self.ignored_range)
 
         self.source_colors_row_label = QLabel(self.match_page)
         self.source_colors_row_label.setObjectName(u"source_colors_row_label")
 
-        self.filters.setWidget(2, QFormLayout.LabelRole, self.source_colors_row_label)
+        self.filters.setWidget(2, QFormLayout.ItemRole.LabelRole, self.source_colors_row_label)
 
         self.source_colors_row = QWidget(self.match_page)
         self.source_colors_row.setObjectName(u"source_colors_row")
@@ -120,26 +120,25 @@ class Ui_RulePanel(object):
 
         self.source_colors_layout.addWidget(self.source_colors)
 
-        self.source_colors_button = QPushButton(self.source_colors_row)
+        self.source_colors_button = QToolButton(self.source_colors_row)
         self.source_colors_button.setObjectName(u"source_colors_button")
         self.source_colors_button.setMinimumSize(QSize(28, 0))
-        self.source_colors_button.setMaximumSize(QSize(28, 16777215))
 
         self.source_colors_layout.addWidget(self.source_colors_button)
 
         self.source_colors_layout.setStretch(0, 1)
 
-        self.filters.setWidget(2, QFormLayout.FieldRole, self.source_colors_row)
+        self.filters.setWidget(2, QFormLayout.ItemRole.FieldRole, self.source_colors_row)
 
         self.found_colors_label = QLabel(self.match_page)
         self.found_colors_label.setObjectName(u"found_colors_label")
 
-        self.filters.setWidget(3, QFormLayout.LabelRole, self.found_colors_label)
+        self.filters.setWidget(3, QFormLayout.ItemRole.LabelRole, self.found_colors_label)
 
         self.found_colors = NoWheelComboBox(self.match_page)
         self.found_colors.setObjectName(u"found_colors")
 
-        self.filters.setWidget(3, QFormLayout.FieldRole, self.found_colors)
+        self.filters.setWidget(3, QFormLayout.ItemRole.FieldRole, self.found_colors)
 
 
         self.match_layout.addLayout(self.filters)
@@ -204,52 +203,52 @@ class Ui_RulePanel(object):
         self.regular_face_label = QLabel(self.font_controls)
         self.regular_face_label.setObjectName(u"regular_face_label")
 
-        self.target_form.setWidget(0, QFormLayout.LabelRole, self.regular_face_label)
+        self.target_form.setWidget(0, QFormLayout.ItemRole.LabelRole, self.regular_face_label)
 
         self.regular_face = NoWheelComboBox(self.font_controls)
         self.regular_face.setObjectName(u"regular_face")
 
-        self.target_form.setWidget(0, QFormLayout.FieldRole, self.regular_face)
+        self.target_form.setWidget(0, QFormLayout.ItemRole.FieldRole, self.regular_face)
 
         self.bold_face_label = QLabel(self.font_controls)
         self.bold_face_label.setObjectName(u"bold_face_label")
 
-        self.target_form.setWidget(1, QFormLayout.LabelRole, self.bold_face_label)
+        self.target_form.setWidget(1, QFormLayout.ItemRole.LabelRole, self.bold_face_label)
 
         self.bold_face = NoWheelComboBox(self.font_controls)
         self.bold_face.setObjectName(u"bold_face")
 
-        self.target_form.setWidget(1, QFormLayout.FieldRole, self.bold_face)
+        self.target_form.setWidget(1, QFormLayout.ItemRole.FieldRole, self.bold_face)
 
         self.italic_face_label = QLabel(self.font_controls)
         self.italic_face_label.setObjectName(u"italic_face_label")
 
-        self.target_form.setWidget(2, QFormLayout.LabelRole, self.italic_face_label)
+        self.target_form.setWidget(2, QFormLayout.ItemRole.LabelRole, self.italic_face_label)
 
         self.italic_face = NoWheelComboBox(self.font_controls)
         self.italic_face.setObjectName(u"italic_face")
 
-        self.target_form.setWidget(2, QFormLayout.FieldRole, self.italic_face)
+        self.target_form.setWidget(2, QFormLayout.ItemRole.FieldRole, self.italic_face)
 
         self.bold_italic_face_label = QLabel(self.font_controls)
         self.bold_italic_face_label.setObjectName(u"bold_italic_face_label")
 
-        self.target_form.setWidget(3, QFormLayout.LabelRole, self.bold_italic_face_label)
+        self.target_form.setWidget(3, QFormLayout.ItemRole.LabelRole, self.bold_italic_face_label)
 
         self.bold_italic_face = NoWheelComboBox(self.font_controls)
         self.bold_italic_face.setObjectName(u"bold_italic_face")
 
-        self.target_form.setWidget(3, QFormLayout.FieldRole, self.bold_italic_face)
+        self.target_form.setWidget(3, QFormLayout.ItemRole.FieldRole, self.bold_italic_face)
 
         self.embedding_label = QLabel(self.font_controls)
         self.embedding_label.setObjectName(u"embedding_label")
 
-        self.target_form.setWidget(4, QFormLayout.LabelRole, self.embedding_label)
+        self.target_form.setWidget(4, QFormLayout.ItemRole.LabelRole, self.embedding_label)
 
         self.embedding = NoWheelComboBox(self.font_controls)
         self.embedding.setObjectName(u"embedding")
 
-        self.target_form.setWidget(4, QFormLayout.FieldRole, self.embedding)
+        self.target_form.setWidget(4, QFormLayout.ItemRole.FieldRole, self.embedding)
 
 
         self.font_layout.addLayout(self.target_form)
@@ -267,7 +266,7 @@ class Ui_RulePanel(object):
         self.color_row_label = QLabel(self.target_page)
         self.color_row_label.setObjectName(u"color_row_label")
 
-        self.color_form.setWidget(0, QFormLayout.LabelRole, self.color_row_label)
+        self.color_form.setWidget(0, QFormLayout.ItemRole.LabelRole, self.color_row_label)
 
         self.color_row = QWidget(self.target_page)
         self.color_row.setObjectName(u"color_row")
@@ -279,16 +278,15 @@ class Ui_RulePanel(object):
 
         self.color_layout.addWidget(self.color)
 
-        self.color_button = QPushButton(self.color_row)
+        self.color_button = QToolButton(self.color_row)
         self.color_button.setObjectName(u"color_button")
         self.color_button.setMinimumSize(QSize(28, 0))
-        self.color_button.setMaximumSize(QSize(28, 16777215))
 
         self.color_layout.addWidget(self.color_button)
 
         self.color_layout.setStretch(0, 1)
 
-        self.color_form.setWidget(0, QFormLayout.FieldRole, self.color_row)
+        self.color_form.setWidget(0, QFormLayout.ItemRole.FieldRole, self.color_row)
 
 
         self.target_layout.addLayout(self.color_form)
@@ -313,12 +311,12 @@ class Ui_RulePanel(object):
         self.pages_range_label = QLabel(RulePanel)
         self.pages_range_label.setObjectName(u"pages_range_label")
 
-        self.scope.setWidget(0, QFormLayout.LabelRole, self.pages_range_label)
+        self.scope.setWidget(0, QFormLayout.ItemRole.LabelRole, self.pages_range_label)
 
         self.pages_range = PageRangeField(RulePanel)
         self.pages_range.setObjectName(u"pages_range")
 
-        self.scope.setWidget(0, QFormLayout.FieldRole, self.pages_range)
+        self.scope.setWidget(0, QFormLayout.ItemRole.FieldRole, self.pages_range)
 
 
         self.main_layout.addLayout(self.scope)
@@ -371,10 +369,10 @@ class Ui_RulePanel(object):
         self.scan_all.setText(QCoreApplication.translate("RulePanel", u"Scan all", None))
         self.scan_current.setText(QCoreApplication.translate("RulePanel", u"Scan current", None))
         ___qtreewidgetitem = self.sources.headerItem()
-        ___qtreewidgetitem.setText(3, QCoreApplication.translate("RulePanel", u"Size (pt)", None));
-        ___qtreewidgetitem.setText(2, QCoreApplication.translate("RulePanel", u"Embedded", None));
-        ___qtreewidgetitem.setText(1, QCoreApplication.translate("RulePanel", u"Type", None));
-        ___qtreewidgetitem.setText(0, QCoreApplication.translate("RulePanel", u"Font", None));
+        ___qtreewidgetitem.setText(3, QCoreApplication.translate("RulePanel", u"Size (pt)", None))
+        ___qtreewidgetitem.setText(2, QCoreApplication.translate("RulePanel", u"Embedded", None))
+        ___qtreewidgetitem.setText(1, QCoreApplication.translate("RulePanel", u"Type", None))
+        ___qtreewidgetitem.setText(0, QCoreApplication.translate("RulePanel", u"Font", None))
         self.sizes_label.setText(QCoreApplication.translate("RulePanel", u"Font sizes (pt)", None))
         self.ignored_range_label.setText(QCoreApplication.translate("RulePanel", u"Ignore pages", None))
         self.source_colors_row_label.setText(QCoreApplication.translate("RulePanel", u"Match text colors", None))

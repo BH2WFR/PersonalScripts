@@ -113,13 +113,6 @@ class FilenameDelegate(QtWidgets.QStyledItemDelegate):
         self.marker = fluorescent_highlight_format()
         self.search_pattern: re.Pattern[str] | None = None
 
-    def initStyleOption(self, option: QtWidgets.QStyleOptionViewItem,
-                        index: QtCore.QModelIndex | QtCore.QPersistentModelIndex) -> None:
-        super().initStyleOption(option, index)
-        foreground = index.data(QtCore.Qt.ItemDataRole.ForegroundRole)
-        if isinstance(foreground, QtGui.QBrush) and index.flags() & QtCore.Qt.ItemFlag.ItemIsEnabled:
-            option.palette.setBrush(QtGui.QPalette.ColorRole.HighlightedText, foreground)
-
     @staticmethod
     def _ranges(name: str, visible: int, matches: list[tuple[int, int]],
                 style: QtGui.QTextCharFormat) -> list[QtGui.QTextLayout.FormatRange]:
@@ -136,10 +129,13 @@ class FilenameDelegate(QtWidgets.QStyledItemDelegate):
 
     def paint(self, painter: QtGui.QPainter, option: QtWidgets.QStyleOptionViewItem,
               index: QtCore.QModelIndex | QtCore.QPersistentModelIndex) -> None:
+        if option.state & QtWidgets.QStyle.StateFlag.State_Selected or not index.flags() & QtCore.Qt.ItemFlag.ItemIsEnabled:
+            super().paint(painter, option, index)
+            return
+
         name = index.data()
-        enabled = index.flags() & QtCore.Qt.ItemFlag.ItemIsEnabled
-        matches = [m.span() for pattern in self.patterns for m in pattern.finditer(name)] if enabled else []
-        hits = [m.span() for m in self.search_pattern.finditer(name)] if enabled and self.search_pattern else []
+        matches = [m.span() for pattern in self.patterns for m in pattern.finditer(name)]
+        hits = [m.span() for m in self.search_pattern.finditer(name)] if self.search_pattern else []
         if not matches and not hits:
             super().paint(painter, option, index)
             return
@@ -154,21 +150,22 @@ class FilenameDelegate(QtWidgets.QStyledItemDelegate):
         style.drawControl(QtWidgets.QStyle.ControlElement.CE_ItemViewItem, opt, painter, self.table)
         text = opt.fontMetrics.elidedText(name, QtCore.Qt.TextElideMode.ElideRight, rect.width())
         layout = QtGui.QTextLayout(text, opt.font)
-        blue = QtGui.QTextCharFormat()
-        blue.setForeground(theme_text_color("blue", self.table))
         visible = len(text) if text == name else max(0, len(text) - 1)
-        layout.setFormats(self._ranges(name, visible, matches, blue))
+        if matches:
+            blue = QtGui.QTextCharFormat()
+            blue.setForeground(theme_text_color("blue", self.table))
+            layout.setFormats(self._ranges(name, visible, matches, blue))
         highlights = self._ranges(name, visible, hits, self.marker)
         layout.beginLayout()
         line = layout.createLine()
         layout.endLayout()
         if not line.isValid():
             return
-        selected = opt.state & QtWidgets.QStyle.StateFlag.State_Selected
-        role = QtGui.QPalette.ColorRole.HighlightedText if selected else QtGui.QPalette.ColorRole.Text
+        group = (QtGui.QPalette.ColorGroup.Active if opt.state & QtWidgets.QStyle.StateFlag.State_Active
+                 else QtGui.QPalette.ColorGroup.Inactive)
         painter.save()
         painter.setClipRect(rect, QtCore.Qt.ClipOperation.IntersectClip)
-        painter.setPen(opt.palette.color(role))
+        painter.setPen(opt.palette.color(group, QtGui.QPalette.ColorRole.Text))
         layout.draw(painter, QtCore.QPointF(rect.x(), rect.y() + (rect.height() - line.height()) / 2), highlights)
         painter.restore()
 
@@ -209,7 +206,6 @@ class Launcher:
         self.search_text.setClearButtonEnabled(True)
         toolbar.addWidget(self.search_text)
         self.search_button = QtWidgets.QPushButton("Search", toolbar)
-        self.search_button.setFixedWidth(60)
         set_button_style(self.search_button, "yellow", tone="light")
         toolbar.addWidget(self.search_button)
         self.search_query = ""
@@ -224,10 +220,7 @@ class Launcher:
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
-        rows = self.table.verticalHeader()
-        row_height = self.table.fontMetrics().height() + 4
-        rows.setMinimumSectionSize(row_height)
-        rows.setDefaultSectionSize(row_height)
+        self.table.verticalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
         set_button_style(self.run, "blue")
         self.terminal.setChecked(self.store.load().get("prefer-windows-terminal", True) is True)
         self.terminal.toggled.connect(self.save_terminal)

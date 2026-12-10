@@ -187,7 +187,7 @@ Custom pages retain their own crops and order.</string>
             </widget>
            </item>
            <item>
-            <widget class="QPushButton" name="crop_x_minus">
+            <widget class="QToolButton" name="crop_x_minus">
              <property name="text">
               <string>-10</string>
              </property>
@@ -197,16 +197,10 @@ Custom pages retain their own crops and order.</string>
                <height>0</height>
               </size>
              </property>
-             <property name="maximumSize">
-              <size>
-               <width>40</width>
-               <height>16777215</height>
-              </size>
-             </property>
             </widget>
            </item>
            <item>
-            <widget class="QPushButton" name="crop_x_plus">
+            <widget class="QToolButton" name="crop_x_plus">
              <property name="text">
               <string>+10</string>
              </property>
@@ -214,12 +208,6 @@ Custom pages retain their own crops and order.</string>
               <size>
                <width>40</width>
                <height>0</height>
-              </size>
-             </property>
-             <property name="maximumSize">
-              <size>
-               <width>40</width>
-               <height>16777215</height>
               </size>
              </property>
             </widget>
@@ -258,7 +246,7 @@ Custom pages retain their own crops and order.</string>
             </widget>
            </item>
            <item>
-            <widget class="QPushButton" name="crop_y_minus">
+            <widget class="QToolButton" name="crop_y_minus">
              <property name="text">
               <string>-10</string>
              </property>
@@ -268,16 +256,10 @@ Custom pages retain their own crops and order.</string>
                <height>0</height>
               </size>
              </property>
-             <property name="maximumSize">
-              <size>
-               <width>40</width>
-               <height>16777215</height>
-              </size>
-             </property>
             </widget>
            </item>
            <item>
-            <widget class="QPushButton" name="crop_y_plus">
+            <widget class="QToolButton" name="crop_y_plus">
              <property name="text">
               <string>+10</string>
              </property>
@@ -285,12 +267,6 @@ Custom pages retain their own crops and order.</string>
               <size>
                <width>40</width>
                <height>0</height>
-              </size>
-             </property>
-             <property name="maximumSize">
-              <size>
-               <width>40</width>
-               <height>16777215</height>
               </size>
              </property>
             </widget>
@@ -329,7 +305,7 @@ Custom pages retain their own crops and order.</string>
             </widget>
            </item>
            <item>
-            <widget class="QPushButton" name="crop_width_minus">
+            <widget class="QToolButton" name="crop_width_minus">
              <property name="text">
               <string>-10</string>
              </property>
@@ -339,16 +315,10 @@ Custom pages retain their own crops and order.</string>
                <height>0</height>
               </size>
              </property>
-             <property name="maximumSize">
-              <size>
-               <width>40</width>
-               <height>16777215</height>
-              </size>
-             </property>
             </widget>
            </item>
            <item>
-            <widget class="QPushButton" name="crop_width_plus">
+            <widget class="QToolButton" name="crop_width_plus">
              <property name="text">
               <string>+10</string>
              </property>
@@ -356,12 +326,6 @@ Custom pages retain their own crops and order.</string>
               <size>
                <width>40</width>
                <height>0</height>
-              </size>
-             </property>
-             <property name="maximumSize">
-              <size>
-               <width>40</width>
-               <height>16777215</height>
               </size>
              </property>
             </widget>
@@ -400,7 +364,7 @@ Custom pages retain their own crops and order.</string>
             </widget>
            </item>
            <item>
-            <widget class="QPushButton" name="crop_height_minus">
+            <widget class="QToolButton" name="crop_height_minus">
              <property name="text">
               <string>-10</string>
              </property>
@@ -410,16 +374,10 @@ Custom pages retain their own crops and order.</string>
                <height>0</height>
               </size>
              </property>
-             <property name="maximumSize">
-              <size>
-               <width>40</width>
-               <height>16777215</height>
-              </size>
-             </property>
             </widget>
            </item>
            <item>
-            <widget class="QPushButton" name="crop_height_plus">
+            <widget class="QToolButton" name="crop_height_plus">
              <property name="text">
               <string>+10</string>
              </property>
@@ -427,12 +385,6 @@ Custom pages retain their own crops and order.</string>
               <size>
                <width>40</width>
                <height>0</height>
-              </size>
-             </property>
-             <property name="maximumSize">
-              <size>
-               <width>40</width>
-               <height>16777215</height>
               </size>
              </property>
             </widget>
@@ -472,7 +424,7 @@ Custom pages retain their own crops and order.</string>
             </widget>
            </item>
            <item>
-            <widget class="QPushButton" name="position_minus">
+            <widget class="QToolButton" name="position_minus">
              <property name="text">
               <string>-10</string>
              </property>
@@ -482,16 +434,10 @@ Custom pages retain their own crops and order.</string>
                <height>0</height>
               </size>
              </property>
-             <property name="maximumSize">
-              <size>
-               <width>40</width>
-               <height>16777215</height>
-              </size>
-             </property>
             </widget>
            </item>
            <item>
-            <widget class="QPushButton" name="position_plus">
+            <widget class="QToolButton" name="position_plus">
              <property name="text">
               <string>+10</string>
              </property>
@@ -499,12 +445,6 @@ Custom pages retain their own crops and order.</string>
               <size>
                <width>40</width>
                <height>0</height>
-              </size>
-             </property>
-             <property name="maximumSize">
-              <size>
-               <width>40</width>
-               <height>16777215</height>
               </size>
              </property>
             </widget>

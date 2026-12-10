@@ -2,9 +2,7 @@
 
 import re
 
-from typing import cast
-
-from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtWidgets
 
 from utils.qt_styles import on_theme_change, theme_text_color, theme_tint
 from .ui_titles import Ui_TitleDialog
@@ -18,17 +16,6 @@ def _language_name(tag: str) -> str:
     if language in (locale.Language.AnyLanguage, locale.Language.C):
         return tag
     return f"{locale.languageToString(language)} ({tag})"
-
-
-class _LanguageDelegate(QtWidgets.QStyledItemDelegate):
-    def initStyleOption(self, option: QtWidgets.QStyleOptionViewItem, index: QtCore.QModelIndex | QtCore.QPersistentModelIndex) -> None:
-        super().initStyleOption(option, index)
-        brush = index.data(QtCore.Qt.ItemDataRole.ForegroundRole)
-        if isinstance(brush, QtGui.QBrush):
-            palette: QtGui.QPalette = option.palette  # pyright: ignore[reportAttributeAccessIssue]
-            palette.setBrush(QtGui.QPalette.ColorRole.HighlightedText, brush)
-            view = cast(QtWidgets.QWidget, self.parent())
-            palette.setColor(QtGui.QPalette.ColorRole.Highlight, theme_tint("green", view, selected=True))
 
 
 class TitleDialog(QtWidgets.QDialog, Ui_TitleDialog):
@@ -49,7 +36,6 @@ class TitleDialog(QtWidgets.QDialog, Ui_TitleDialog):
         self._tags.update((tag.lower(), tag) for tag in titles)
         self._labels = {tag: _language_name(tag) for tag in self._tags.values()}
 
-        self.languages.setItemDelegate(_LanguageDelegate(self.languages))
         self.add_language.clicked.connect(self._add_language)
         self.clear_one.clicked.connect(self._clear_one)
         self.split.setChildrenCollapsible(False)

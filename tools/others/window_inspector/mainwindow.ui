@@ -409,9 +409,6 @@
           <property name="readOnly">
            <bool>true</bool>
           </property>
-          <property name="styleSheet">
-           <string>max-height: 1.2em;</string>
-          </property>
          </widget>
         </item>
         <item row="1" column="0">
@@ -425,9 +422,6 @@
          <widget class="QLineEdit" name="process_field">
           <property name="readOnly">
            <bool>true</bool>
-          </property>
-          <property name="styleSheet">
-           <string>max-height: 1.2em;</string>
           </property>
          </widget>
         </item>
@@ -461,9 +455,6 @@
             <property name="readOnly">
              <bool>true</bool>
             </property>
-            <property name="styleSheet">
-             <string>max-height: 1.2em;</string>
-            </property>
            </widget>
           </item>
          </layout>
@@ -479,9 +470,6 @@
          <widget class="QLineEdit" name="command_field">
           <property name="readOnly">
            <bool>true</bool>
-          </property>
-          <property name="styleSheet">
-           <string>max-height: 1.2em;</string>
           </property>
          </widget>
         </item>

@@ -250,6 +250,18 @@ class OcrGuiTests(unittest.TestCase):
         panel.language_list.item(2).setCheckState(QtCore.Qt.CheckState.Checked)
         self.assertEqual(self.window.settings.recognition_models(), ("cjk", "korean"))
 
+    def test_language_list_keeps_six_rows_when_the_font_changes(self) -> None:
+        panel = self.window.panel
+        view = panel.language_list
+        panel.setCurrentIndex(next(i for i in range(panel.count()) if panel.widget(i).isAncestorOf(view)))
+        original = view.font()
+        larger = QtGui.QFont(original)
+        larger.setPointSizeF(original.pointSizeF() * 1.5)
+        for font in (larger, original):
+            view.setFont(font)
+            wait_for(lambda: view.viewport().height() == sum(view.sizeHintForRow(i) for i in range(6)))
+            self.assertEqual(panel.selected_languages(), ("chinese", "english"))
+
     def test_grouped_processing_settings_and_margin_cache(self) -> None:
         window = self.window
         panel = window.panel

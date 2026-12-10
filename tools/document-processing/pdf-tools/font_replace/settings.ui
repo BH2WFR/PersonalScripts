@@ -165,7 +165,7 @@
              <widget class="QLineEdit" name="source_colors" />
             </item>
             <item>
-             <widget class="QPushButton" name="source_colors_button">
+             <widget class="QToolButton" name="source_colors_button">
               <property name="text">
                <string>…</string>
               </property>
@@ -173,12 +173,6 @@
                <size>
                 <width>28</width>
                 <height>0</height>
-               </size>
-              </property>
-              <property name="maximumSize">
-               <size>
-                <width>28</width>
-                <height>16777215</height>
                </size>
               </property>
              </widget>
@@ -397,7 +391,7 @@
              <widget class="QLineEdit" name="color" />
             </item>
             <item>
-             <widget class="QPushButton" name="color_button">
+             <widget class="QToolButton" name="color_button">
               <property name="text">
                <string>…</string>
               </property>
@@ -405,12 +399,6 @@
                <size>
                 <width>28</width>
                 <height>0</height>
-               </size>
-              </property>
-              <property name="maximumSize">
-               <size>
-                <width>28</width>
-                <height>16777215</height>
                </size>
               </property>
              </widget>

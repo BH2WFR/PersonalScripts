@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'settings.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.8.3
+## Created by: Qt User Interface Compiler version 6.11.2
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -17,7 +17,8 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QFormLayout, QGroupBox,
     QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QSizePolicy, QSpacerItem, QVBoxLayout, QWidget)
+    QSizePolicy, QSpacerItem, QToolButton, QVBoxLayout,
+    QWidget)
 
 from utils.qt_widgets import (NoWheelComboBox, NoWheelDoubleSpinBox, NoWheelSpinBox)
 
@@ -35,63 +36,63 @@ class Ui_SplitPanel(object):
         self.count_label = QLabel(self.general)
         self.count_label.setObjectName(u"count_label")
 
-        self.general_form.setWidget(0, QFormLayout.LabelRole, self.count_label)
+        self.general_form.setWidget(0, QFormLayout.ItemRole.LabelRole, self.count_label)
 
         self.count = NoWheelSpinBox(self.general)
         self.count.setObjectName(u"count")
 
-        self.general_form.setWidget(0, QFormLayout.FieldRole, self.count)
+        self.general_form.setWidget(0, QFormLayout.ItemRole.FieldRole, self.count)
 
         self.axis_label = QLabel(self.general)
         self.axis_label.setObjectName(u"axis_label")
 
-        self.general_form.setWidget(1, QFormLayout.LabelRole, self.axis_label)
+        self.general_form.setWidget(1, QFormLayout.ItemRole.LabelRole, self.axis_label)
 
         self.axis = NoWheelComboBox(self.general)
         self.axis.setObjectName(u"axis")
 
-        self.general_form.setWidget(1, QFormLayout.FieldRole, self.axis)
+        self.general_form.setWidget(1, QFormLayout.ItemRole.FieldRole, self.axis)
 
         self.order_label = QLabel(self.general)
         self.order_label.setObjectName(u"order_label")
 
-        self.general_form.setWidget(2, QFormLayout.LabelRole, self.order_label)
+        self.general_form.setWidget(2, QFormLayout.ItemRole.LabelRole, self.order_label)
 
         self.order = QLineEdit(self.general)
         self.order.setObjectName(u"order")
 
-        self.general_form.setWidget(2, QFormLayout.FieldRole, self.order)
+        self.general_form.setWidget(2, QFormLayout.ItemRole.FieldRole, self.order)
 
         self.reverse = QCheckBox(self.general)
         self.reverse.setObjectName(u"reverse")
 
-        self.general_form.setWidget(3, QFormLayout.SpanningRole, self.reverse)
+        self.general_form.setWidget(3, QFormLayout.ItemRole.SpanningRole, self.reverse)
 
         self.start_label = QLabel(self.general)
         self.start_label.setObjectName(u"start_label")
 
-        self.general_form.setWidget(4, QFormLayout.LabelRole, self.start_label)
+        self.general_form.setWidget(4, QFormLayout.ItemRole.LabelRole, self.start_label)
 
         self.start = NoWheelSpinBox(self.general)
         self.start.setObjectName(u"start")
 
-        self.general_form.setWidget(4, QFormLayout.FieldRole, self.start)
+        self.general_form.setWidget(4, QFormLayout.ItemRole.FieldRole, self.start)
 
         self.end_label = QLabel(self.general)
         self.end_label.setObjectName(u"end_label")
 
-        self.general_form.setWidget(5, QFormLayout.LabelRole, self.end_label)
+        self.general_form.setWidget(5, QFormLayout.ItemRole.LabelRole, self.end_label)
 
         self.end = NoWheelSpinBox(self.general)
         self.end.setObjectName(u"end")
 
-        self.general_form.setWidget(5, QFormLayout.FieldRole, self.end)
+        self.general_form.setWidget(5, QFormLayout.ItemRole.FieldRole, self.end)
 
         self.range_note = QLabel(self.general)
         self.range_note.setObjectName(u"range_note")
         self.range_note.setWordWrap(True)
 
-        self.general_form.setWidget(6, QFormLayout.SpanningRole, self.range_note)
+        self.general_form.setWidget(6, QFormLayout.ItemRole.SpanningRole, self.range_note)
 
 
         self.main_layout.addWidget(self.general)
@@ -118,17 +119,17 @@ class Ui_SplitPanel(object):
         self.selection_label = QLabel(self.geometry_controls)
         self.selection_label.setObjectName(u"selection_label")
 
-        self.crop_form.setWidget(0, QFormLayout.LabelRole, self.selection_label)
+        self.crop_form.setWidget(0, QFormLayout.ItemRole.LabelRole, self.selection_label)
 
         self.selection = NoWheelComboBox(self.geometry_controls)
         self.selection.setObjectName(u"selection")
 
-        self.crop_form.setWidget(0, QFormLayout.FieldRole, self.selection)
+        self.crop_form.setWidget(0, QFormLayout.ItemRole.FieldRole, self.selection)
 
         self.crop_x_row_label = QLabel(self.geometry_controls)
         self.crop_x_row_label.setObjectName(u"crop_x_row_label")
 
-        self.crop_form.setWidget(1, QFormLayout.LabelRole, self.crop_x_row_label)
+        self.crop_form.setWidget(1, QFormLayout.ItemRole.LabelRole, self.crop_x_row_label)
 
         self.crop_x_row = QHBoxLayout()
         self.crop_x_row.setObjectName(u"crop_x_row")
@@ -139,28 +140,26 @@ class Ui_SplitPanel(object):
 
         self.crop_x_row.addWidget(self.crop_x)
 
-        self.crop_x_minus = QPushButton(self.geometry_controls)
+        self.crop_x_minus = QToolButton(self.geometry_controls)
         self.crop_x_minus.setObjectName(u"crop_x_minus")
         self.crop_x_minus.setMinimumSize(QSize(40, 0))
-        self.crop_x_minus.setMaximumSize(QSize(40, 16777215))
 
         self.crop_x_row.addWidget(self.crop_x_minus)
 
-        self.crop_x_plus = QPushButton(self.geometry_controls)
+        self.crop_x_plus = QToolButton(self.geometry_controls)
         self.crop_x_plus.setObjectName(u"crop_x_plus")
         self.crop_x_plus.setMinimumSize(QSize(40, 0))
-        self.crop_x_plus.setMaximumSize(QSize(40, 16777215))
 
         self.crop_x_row.addWidget(self.crop_x_plus)
 
         self.crop_x_row.setStretch(0, 1)
 
-        self.crop_form.setLayout(1, QFormLayout.FieldRole, self.crop_x_row)
+        self.crop_form.setLayout(1, QFormLayout.ItemRole.FieldRole, self.crop_x_row)
 
         self.crop_y_row_label = QLabel(self.geometry_controls)
         self.crop_y_row_label.setObjectName(u"crop_y_row_label")
 
-        self.crop_form.setWidget(2, QFormLayout.LabelRole, self.crop_y_row_label)
+        self.crop_form.setWidget(2, QFormLayout.ItemRole.LabelRole, self.crop_y_row_label)
 
         self.crop_y_row = QHBoxLayout()
         self.crop_y_row.setObjectName(u"crop_y_row")
@@ -171,28 +170,26 @@ class Ui_SplitPanel(object):
 
         self.crop_y_row.addWidget(self.crop_y)
 
-        self.crop_y_minus = QPushButton(self.geometry_controls)
+        self.crop_y_minus = QToolButton(self.geometry_controls)
         self.crop_y_minus.setObjectName(u"crop_y_minus")
         self.crop_y_minus.setMinimumSize(QSize(40, 0))
-        self.crop_y_minus.setMaximumSize(QSize(40, 16777215))
 
         self.crop_y_row.addWidget(self.crop_y_minus)
 
-        self.crop_y_plus = QPushButton(self.geometry_controls)
+        self.crop_y_plus = QToolButton(self.geometry_controls)
         self.crop_y_plus.setObjectName(u"crop_y_plus")
         self.crop_y_plus.setMinimumSize(QSize(40, 0))
-        self.crop_y_plus.setMaximumSize(QSize(40, 16777215))
 
         self.crop_y_row.addWidget(self.crop_y_plus)
 
         self.crop_y_row.setStretch(0, 1)
 
-        self.crop_form.setLayout(2, QFormLayout.FieldRole, self.crop_y_row)
+        self.crop_form.setLayout(2, QFormLayout.ItemRole.FieldRole, self.crop_y_row)
 
         self.crop_width_row_label = QLabel(self.geometry_controls)
         self.crop_width_row_label.setObjectName(u"crop_width_row_label")
 
-        self.crop_form.setWidget(3, QFormLayout.LabelRole, self.crop_width_row_label)
+        self.crop_form.setWidget(3, QFormLayout.ItemRole.LabelRole, self.crop_width_row_label)
 
         self.crop_width_row = QHBoxLayout()
         self.crop_width_row.setObjectName(u"crop_width_row")
@@ -203,28 +200,26 @@ class Ui_SplitPanel(object):
 
         self.crop_width_row.addWidget(self.crop_width)
 
-        self.crop_width_minus = QPushButton(self.geometry_controls)
+        self.crop_width_minus = QToolButton(self.geometry_controls)
         self.crop_width_minus.setObjectName(u"crop_width_minus")
         self.crop_width_minus.setMinimumSize(QSize(40, 0))
-        self.crop_width_minus.setMaximumSize(QSize(40, 16777215))
 
         self.crop_width_row.addWidget(self.crop_width_minus)
 
-        self.crop_width_plus = QPushButton(self.geometry_controls)
+        self.crop_width_plus = QToolButton(self.geometry_controls)
         self.crop_width_plus.setObjectName(u"crop_width_plus")
         self.crop_width_plus.setMinimumSize(QSize(40, 0))
-        self.crop_width_plus.setMaximumSize(QSize(40, 16777215))
 
         self.crop_width_row.addWidget(self.crop_width_plus)
 
         self.crop_width_row.setStretch(0, 1)
 
-        self.crop_form.setLayout(3, QFormLayout.FieldRole, self.crop_width_row)
+        self.crop_form.setLayout(3, QFormLayout.ItemRole.FieldRole, self.crop_width_row)
 
         self.crop_height_row_label = QLabel(self.geometry_controls)
         self.crop_height_row_label.setObjectName(u"crop_height_row_label")
 
-        self.crop_form.setWidget(4, QFormLayout.LabelRole, self.crop_height_row_label)
+        self.crop_form.setWidget(4, QFormLayout.ItemRole.LabelRole, self.crop_height_row_label)
 
         self.crop_height_row = QHBoxLayout()
         self.crop_height_row.setObjectName(u"crop_height_row")
@@ -235,38 +230,36 @@ class Ui_SplitPanel(object):
 
         self.crop_height_row.addWidget(self.crop_height)
 
-        self.crop_height_minus = QPushButton(self.geometry_controls)
+        self.crop_height_minus = QToolButton(self.geometry_controls)
         self.crop_height_minus.setObjectName(u"crop_height_minus")
         self.crop_height_minus.setMinimumSize(QSize(40, 0))
-        self.crop_height_minus.setMaximumSize(QSize(40, 16777215))
 
         self.crop_height_row.addWidget(self.crop_height_minus)
 
-        self.crop_height_plus = QPushButton(self.geometry_controls)
+        self.crop_height_plus = QToolButton(self.geometry_controls)
         self.crop_height_plus.setObjectName(u"crop_height_plus")
         self.crop_height_plus.setMinimumSize(QSize(40, 0))
-        self.crop_height_plus.setMaximumSize(QSize(40, 16777215))
 
         self.crop_height_row.addWidget(self.crop_height_plus)
 
         self.crop_height_row.setStretch(0, 1)
 
-        self.crop_form.setLayout(4, QFormLayout.FieldRole, self.crop_height_row)
+        self.crop_form.setLayout(4, QFormLayout.ItemRole.FieldRole, self.crop_height_row)
 
         self.divider_label = QLabel(self.geometry_controls)
         self.divider_label.setObjectName(u"divider_label")
 
-        self.crop_form.setWidget(5, QFormLayout.LabelRole, self.divider_label)
+        self.crop_form.setWidget(5, QFormLayout.ItemRole.LabelRole, self.divider_label)
 
         self.divider = NoWheelComboBox(self.geometry_controls)
         self.divider.setObjectName(u"divider")
 
-        self.crop_form.setWidget(5, QFormLayout.FieldRole, self.divider)
+        self.crop_form.setWidget(5, QFormLayout.ItemRole.FieldRole, self.divider)
 
         self.position_row_label = QLabel(self.geometry_controls)
         self.position_row_label.setObjectName(u"position_row_label")
 
-        self.crop_form.setWidget(6, QFormLayout.LabelRole, self.position_row_label)
+        self.crop_form.setWidget(6, QFormLayout.ItemRole.LabelRole, self.position_row_label)
 
         self.position_row = QHBoxLayout()
         self.position_row.setObjectName(u"position_row")
@@ -276,29 +269,27 @@ class Ui_SplitPanel(object):
 
         self.position_row.addWidget(self.position)
 
-        self.position_minus = QPushButton(self.geometry_controls)
+        self.position_minus = QToolButton(self.geometry_controls)
         self.position_minus.setObjectName(u"position_minus")
         self.position_minus.setMinimumSize(QSize(40, 0))
-        self.position_minus.setMaximumSize(QSize(40, 16777215))
 
         self.position_row.addWidget(self.position_minus)
 
-        self.position_plus = QPushButton(self.geometry_controls)
+        self.position_plus = QToolButton(self.geometry_controls)
         self.position_plus.setObjectName(u"position_plus")
         self.position_plus.setMinimumSize(QSize(40, 0))
-        self.position_plus.setMaximumSize(QSize(40, 16777215))
 
         self.position_row.addWidget(self.position_plus)
 
         self.position_row.setStretch(0, 1)
 
-        self.crop_form.setLayout(6, QFormLayout.FieldRole, self.position_row)
+        self.crop_form.setLayout(6, QFormLayout.ItemRole.FieldRole, self.position_row)
 
         self.crop_note = QLabel(self.geometry_controls)
         self.crop_note.setObjectName(u"crop_note")
         self.crop_note.setWordWrap(True)
 
-        self.crop_form.setWidget(7, QFormLayout.SpanningRole, self.crop_note)
+        self.crop_form.setWidget(7, QFormLayout.ItemRole.SpanningRole, self.crop_note)
 
 
         self.current_layout.addWidget(self.geometry_controls)

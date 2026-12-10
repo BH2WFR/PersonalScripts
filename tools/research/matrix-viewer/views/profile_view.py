@@ -75,7 +75,6 @@ MONO_OUTLINE_WIDTH = 3
 ANNOTATION_Z_VALUE = 1
 MIN_PROFILE_PLOT_HEIGHT = 160
 PROFILE_TITLE_POINT_INCREMENT = 1.0
-DERIVATIVE_CONTROL_VERTICAL_PADDING = 4
 
 
 def profile_pen(color: str | QtGui.QColor, width: float, style: LineStyle, scale: float) -> QtGui.QPen:
@@ -517,7 +516,6 @@ class ProfileView(QtWidgets.QWidget, Ui_ProfileView):
         fit = curve_actions_ui.fit
         fit.triggered.connect(self.reset_view)
         self.readout = curve_header_ui.readout
-        self.readout.setFixedHeight(self.readout.fontMetrics().lineSpacing())
         self.readout.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         self.tabs.setCornerWidget(self.tab_actions, QtCore.Qt.Corner.TopRightCorner)
         self.signal_pane = CurvePane("Value (y)")
@@ -561,9 +559,6 @@ class ProfileView(QtWidgets.QWidget, Ui_ProfileView):
         self.jump_threshold.setValue(1.0)
         self.jump_threshold.setKeyboardTracking(False)
         self.jump_threshold.setEnabled(False)
-        control_height = self.jump_mode.fontMetrics().height() + DERIVATIVE_CONTROL_VERTICAL_PADDING
-        for control in (self.jump_mode, self.jump_threshold):
-            control.setFixedHeight(control_height)
         settings.addWidget(self.jump_threshold)
         self.sync_jump_controls()
         bar.insertWidget(1, self.derivative_controls)
@@ -577,7 +572,6 @@ class ProfileView(QtWidgets.QWidget, Ui_ProfileView):
         derivative_layout.addWidget(self.derivative_pane)
         self.derivative_note = QtWidgets.QLabel("Not calculated")
         self.derivative_note.setWordWrap(False)
-        self.derivative_note.setFixedHeight(self.derivative_note.fontMetrics().lineSpacing())
         self.derivative_note.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Fixed)
         bar.insertWidget(1, self.derivative_note)
         self.derivative_separator = VerticalSeparator()

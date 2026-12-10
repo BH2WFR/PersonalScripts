@@ -118,7 +118,7 @@ in text-only files. The standard PDF output policy applies.
 Common fields fall back to XMP when Info text is absent. Editing them also updates
 the default translation or first creator in an existing XMP packet. Beside
 Title, **Multilingual…** edits individual language alternatives. Populated
-languages appear first in bold green on a light green background. Clearing the default language also clears
+languages appear first in bold, with green text and a tinted background when unselected. Clearing the default language also clears
 the ordinary title. **Remove all multilingual titles** removes the XMP title
 property while keeping the ordinary PDF title. Cancel discards the dialog draft.
 The XMP tab

@@ -48,7 +48,13 @@ class DesktopTests(unittest.TestCase):
                 self.app.processEvents()
                 def check_search_widths() -> None:
                     self.app.processEvents()
-                    self.assertEqual((view.search_text.width(), view.search_button.width()), (315, 60))
+                    self.assertEqual(view.search_text.width(), 315)
+                    button = view.search_button
+                    option = QtWidgets.QStyleOptionButton()
+                    button.initStyleOption(option)
+                    content = button.style().subElementRect(QtWidgets.QStyle.SubElement.SE_PushButtonContents,
+                                                            option, button)
+                    self.assertGreaterEqual(content.width(), button.fontMetrics().horizontalAdvance(button.text()))
 
                 view.arguments.setFocus()
                 check_search_widths()
@@ -116,7 +122,6 @@ class DesktopTests(unittest.TestCase):
             self.addCleanup(view.window.close)
             layout = view.window.findChild(QtWidgets.QHBoxLayout, "actionsLayout")
             self.assertLess(layout.indexOf(view.unelevated), layout.indexOf(view.run))
-            self.assertEqual(view.table.rowHeight(0), view.table.fontMetrics().height() + 4)
             view.table.selectRow(0)
             for background in ("white", "#202020", "white"):
                 palette = QtGui.QPalette(view.window.palette())
@@ -136,6 +141,33 @@ class DesktopTests(unittest.TestCase):
                 for column in (1, 3):
                     self.assertTrue(view.table.item(0, column).font().bold())
 
+    def test_compact_rows_follow_content_and_font_changes(self) -> None:
+        tools = [gui.Tool("tools/" + "long-filename-" * 10 + ".py", True, True, "")]
+        with (tempfile.TemporaryDirectory() as temp,
+              patch.object(ConfigStore, "directory", return_value=Path(temp)),
+              patch.object(gui, "discover_tools", return_value=tools),
+              patch.object(gui, "_resolve_additional_directories", return_value=[])):
+            view = gui.Launcher()
+            self.addCleanup(view.window.close)
+            view.window.show()
+            table = view.table
+            table.selectRow(0)
+            original = table.font()
+            larger = QtGui.QFont(original)
+            larger.setPointSizeF(original.pointSizeF() * 1.5)
+            heights = []
+            for font in (original, larger, original):
+                table.setFont(font)
+                self.app.processEvents()
+                height = table.rowHeight(0)
+                self.assertGreaterEqual(height, table.sizeHintForRow(0))
+                self.assertGreaterEqual(height, table.fontMetrics().height())
+                self.assertEqual(table.currentRow(), 0)
+                heights.append(height)
+            self.assertLess(heights[0], table.verticalHeader().defaultSectionSize())
+            self.assertGreater(heights[1], heights[0])
+            self.assertEqual(heights[2], heights[0])
+
     def test_alias_tabs_filter_rows_without_changing_the_launch_target(self) -> None:
         tools = [gui.Tool("windows/keyboard-remapper.py", True, True, ""),
                  gui.Tool("filesystem/git-demo.py", False, False, "Unavailable"),
@@ -151,7 +183,7 @@ class DesktopTests(unittest.TestCase):
             tabs = {view.tabs.tabText(i): i for i in range(view.tabs.count())}
             self.assertEqual(list(tabs), ["All", "Filesystem", "Research", "platform-specified"])
             self.assertEqual([view.table.item(i, 0).text() for i in (0, 2, 3)], ["windows", "linux", "macos"])
-            self.assertEqual(view.table.font().pointSize(), 10)
+            self.assertEqual(view.table.font().pointSizeF(), self.app.font().pointSizeF())
             self.assertEqual(view.table.item(0, 2).text(), "[GUI]")
             self.assertEqual(view.table.item(0, 3).text(), "[SUDO]")
             self.assertTrue(view.terminal.isCheckable())
@@ -220,10 +252,24 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(visible(), [0, 1])
             view.search_text.setText("GIT")
             view.search_button.click()
+            palette = view.table.palette()
+            selected_text = QtGui.QColor("#ffebd2")
+            palette.setColor(QtGui.QPalette.ColorRole.HighlightedText, selected_text)
+            palette.setColor(QtGui.QPalette.ColorRole.Highlight, QtGui.QColor("#25375d"))
+            view.table.setPalette(palette)
             view.table.selectRow(0)
+            colors = filename_colors(0)
+            self.assertIn(selected_text.rgb(), colors)
+            self.assertFalse({green, blue, yellow} & colors)
+            view.table.clearSelection()
             self.assertTrue({green, yellow} <= filename_colors(0))
+            view.table.selectRow(0)
             view.search_text.clear()
-            self.assertNotIn(yellow, filename_colors(0))
+            colors = filename_colors(0)
+            self.assertIn(selected_text.rgb(), colors)
+            self.assertFalse({green, blue, yellow} & colors)
+            view.table.clearSelection()
+            self.assertTrue({green, blue} <= filename_colors(0))
 
     def test_category_tabs_wrap_and_preserve_selection(self) -> None:
         pages = QtWidgets.QTabWidget()

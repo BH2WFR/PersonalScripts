@@ -31,7 +31,7 @@ ownership and public exports.
 | [Tk DPI scaling](docs/tk_dpi.md) | TkDpi | [tk_dpi.py](tk_dpi.py) |
 | [Tk text input](docs/tk_input.md) | TkTextInput | [tk_input.py](tk_input.py) |
 | [GUI theme colors](docs/qt.md#theme-colors) | Native text and button palettes, Qt theme detection and window palette previews, live text and emphasis styles, fluorescent text highlighting, color swatches | [gui_colors.py](gui_colors.py), [qt_styles.py](qt_styles.py) |
-| [Qt application setup and controls](docs/qt.md) | configure_qt_application, set_bold, monospace_ui_font, with_cjk_fallbacks, show_cursor_tooltip, show_foreground_tool, show_nonactivating_tool, NoWheelComboBox, NoWheelSpinBox, NoWheelDoubleSpinBox, install_no_wheel_controls | [qt_widgets.py](qt_widgets.py) |
+| [Qt application setup and controls](docs/qt.md) | configure_qt_application, on_layout_metrics_change, set_compact_table_rows, set_bold, monospace_ui_font, with_cjk_fallbacks, show_cursor_tooltip, show_foreground_tool, show_nonactivating_tool, NoWheelComboBox, NoWheelSpinBox, NoWheelDoubleSpinBox, install_no_wheel_controls | [qt_widgets.py](qt_widgets.py) |
 | [Window picking and region selection](docs/window_selection.md) | WindowTarget, WindowLookup, window_lookup, WindowPicker, WindowOutline, RegionFrame (explicit imports) | [window_target.py](window_target.py), [qt_window_picker.py](qt_window_picker.py), [qt_region_frame.py](qt_region_frame.py) |
 | [macOS tool windows](docs/qt.md) | order_window_front, include_in_app_expose, nonactivating_qt_session | [macos_windows.py](macos_windows.py) |
 | [Qt clipboard text and file paths](docs/qt.md#clipboard-file-paths) | original_mime_text, local_file_paths, read_clipboard_paths, clipboard_file_paths | [qt_clipboard.py](qt_clipboard.py) |

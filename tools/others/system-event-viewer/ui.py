@@ -54,7 +54,7 @@ def _json_evidence(event: PowerEvent) -> list[tuple[str, object]]:
 def _launch_gui() -> int:
     """Load the Qt GUI after CLI help/dependency checks and run its event loop."""
     from PySide6 import QtCore, QtGui, QtWidgets
-    from utils.qt_widgets import configure_qt_application
+    from utils.qt_widgets import configure_qt_application, set_compact_table_rows
     from .ui_mainwindow import Ui_PowerEventsWindow
 
     class QueryWorker(QtCore.QThread):
@@ -198,11 +198,8 @@ def _launch_gui() -> int:
             self.table.setModel(self.proxy)
             self.table.setSortingEnabled(True)
             self.table.sortByColumn(0, QtCore.Qt.SortOrder.DescendingOrder)
-            rows = self.table.verticalHeader()
-            row_height = self.table.fontMetrics().height() + 4
-            rows.setMinimumSectionSize(row_height)
-            rows.setDefaultSectionSize(row_height)
-            rows.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Fixed)
+            self.table.verticalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Fixed)
+            set_compact_table_rows(self.table)
             for index, width in enumerate((155, 380, 220, 160), start=1):
                 self.table.setColumnWidth(index, width)
             self.table.selectionModel().selectionChanged.connect(self._show_detail)

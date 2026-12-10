@@ -5,6 +5,7 @@ from math import floor
 
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
+from utils.qt_widgets import on_layout_metrics_change
 
 from ..core.data_model import format_sample
 from ..core.workspace import RenderLayer
@@ -60,7 +61,7 @@ class CursorPanel(QtWidgets.QWidget):
         header.sectionResized.connect(self._column_resized)
         header.viewport().installEventFilter(self)
         self.table.horizontalScrollBar().rangeChanged.connect(self._update_table_height)
-        self._update_table_height()
+        on_layout_metrics_change(self.table, self._update_table_height)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)

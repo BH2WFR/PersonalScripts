@@ -38,7 +38,7 @@ class _ChannelDelegate(QtWidgets.QStyledItemDelegate):
                         index: QtCore.QModelIndex | QtCore.QPersistentModelIndex) -> None:
         super().initStyleOption(option, index)
         tree = cast(ChannelTree, self.parent())
-        if not tree.comparison_channels:
+        if option.state & QtWidgets.QStyle.StateFlag.State_Selected or not tree.comparison_channels:
             return
         role = QtCore.Qt.ItemDataRole.UserRole
         row = index.sibling(index.row(), 0)
@@ -49,11 +49,7 @@ class _ChannelDelegate(QtWidgets.QStyledItemDelegate):
             return
         fields = cast(_ViewItemOptionFields, option)
         fields.backgroundBrush = QtGui.QBrush(theme_tint("green", tree))
-        palette = fields.palette
-        green = theme_text_color("green", tree)
-        palette.setColor(QtGui.QPalette.ColorRole.Text, green)
-        palette.setColor(QtGui.QPalette.ColorRole.HighlightedText, green)
-        palette.setColor(QtGui.QPalette.ColorRole.Highlight, theme_tint("green", tree, selected=True))
+        fields.palette.setColor(QtGui.QPalette.ColorRole.Text, theme_text_color("green", tree))
 
 
 class ChannelTree(QtWidgets.QTreeWidget):

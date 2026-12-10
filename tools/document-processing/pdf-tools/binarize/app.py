@@ -13,7 +13,7 @@ from typing import Callable, cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from utils.qt_styles import set_button_style, set_text_style
-from utils.qt_widgets import configure_qt_application
+from utils.qt_widgets import configure_qt_application, on_layout_metrics_change
 
 from utils import *
 from ..common.page_toolbar import TOOLBAR_STYLE, set_preview_tab_order
@@ -141,7 +141,8 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self.file_toolbar.addWidget(self.close_pdf_button)
         self.profile_list.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         self.profile_list.customContextMenuRequested.connect(self._profile_menu)
-        self._resize_profile_list()
+        on_layout_metrics_change(self.profile_list, self._resize_profile_list)
+        self.profile_list.horizontalScrollBar().rangeChanged.connect(self._resize_profile_list)
         self.profile_list.currentItemChanged.connect(self._profile_selected)
         # Clicking the already-current profile must also apply it to a selection.
         self.profile_list.itemClicked.connect(lambda item, column: self._profile_selected(item, None))
@@ -196,8 +197,9 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         """Double the former list height, bounded to four through twelve rows."""
         row_height = max(self.profile_list.sizeHintForRow(0), self.profile_list.fontMetrics().height() + 4)
         rows = 2 * min(PROFILE_VISIBLE_ROWS, max(2, self.profile_list.topLevelItemCount()))
+        bar = self.profile_list.horizontalScrollBar()
         self.profile_list.setFixedHeight(rows * row_height + self.profile_list.header().sizeHint().height()
-                                        + 2 * self.profile_list.frameWidth())
+                                        + 2 * self.profile_list.frameWidth() + (bar.sizeHint().height() if bar.maximum() else 0))
 
     def _build_output(self) -> QtWidgets.QScrollArea:
         scroll = QtWidgets.QScrollArea()

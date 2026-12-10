@@ -5,6 +5,7 @@ unfinished inputs. Generate passes only the active editor's options to the worke
 """
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from utils.qt_widgets import on_layout_metrics_change
 
 from ..processing.conversion_batch import ConversionSource
 from .conversion_widgets import OPERATION_PANELS, ConversionPanel
@@ -60,7 +61,8 @@ class DataConversionDialog(QtWidgets.QDialog, Ui_DataConversionDialog):
             source_list.setReadOnly(True)
             source_list.setLineWrapMode(QtWidgets.QPlainTextEdit.LineWrapMode.NoWrap)
             source_list.setPlainText("\n".join(s.label for s in sources))
-            source_list.setMaximumHeight(source_list.fontMetrics().lineSpacing() * 5 + 12)
+            on_layout_metrics_change(source_list, lambda: source_list.setMaximumHeight(
+                source_list.fontMetrics().lineSpacing() * 5 + 12))
             self.form.insertRow(2, "Selected rows", source_list)
             self.name_label.setText("Result name / prefix")
         if document.is_complex and sources and selection.component != Component.MAGNITUDE_DB:

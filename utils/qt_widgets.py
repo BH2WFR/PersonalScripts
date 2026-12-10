@@ -1,11 +1,44 @@
 """Shared PySide6 application setup, font fallback and form controls."""
 
+from collections.abc import Callable
 from functools import lru_cache
 from importlib import import_module
 import struct
 import sys
 
 from PySide6 import QtCore, QtGui, QtWidgets
+
+
+class _LayoutMetricsObserver(QtCore.QObject):
+    def __init__(self, widget: QtWidgets.QWidget, refresh: Callable[[], None]) -> None:
+        super().__init__(widget)
+        self.timer = QtCore.QTimer(self, singleShot=True)
+        self.timer.timeout.connect(refresh)
+        widget.installEventFilter(self)
+
+    def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        if event.type() in (QtCore.QEvent.Type.FontChange, QtCore.QEvent.Type.StyleChange,
+                            QtCore.QEvent.Type.ScreenChangeInternal, QtCore.QEvent.Type.DevicePixelRatioChange):
+            # Read size hints after the widget and its delegate have processed the change.
+            self.timer.start(0)
+        return False
+
+
+def on_layout_metrics_change(widget: QtWidgets.QWidget, refresh: Callable[[], None]) -> None:
+    """Apply custom geometry now and after the widget's font, style or screen metrics change."""
+    _LayoutMetricsObserver(widget, refresh)
+    refresh()
+
+
+def set_compact_table_rows(table: QtWidgets.QTableView) -> None:
+    """Size uniform single-line text rows without reading cells from a large model."""
+    header = table.verticalHeader()
+
+    def refresh() -> None:
+        text_height = table.fontMetrics().height() + int(table.showGrid())
+        header.setDefaultSectionSize(max(header.minimumSectionSize(), text_height))
+
+    on_layout_metrics_change(table, refresh)
 
 
 def _order_cocoa_window(widget: QtWidgets.QWidget, *, activate: bool) -> None:
