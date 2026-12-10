@@ -243,6 +243,11 @@ can print `HELP` directly. Private implementation modules do not need a CLI.
   `utils.qt_widgets` before creating widgets, including with a reused application.
   It configures Fusion Style, the default UI font, glyph fallbacks and wheel guards.
   Use the shared [no-wheel form controls](utils/docs/qt.md) for Qt inputs.
+- Qt handlers for plain arrow, Page Up and Page Down keys must accept both
+  `Qt.KeyboardModifier.NoModifier` and `Qt.KeyboardModifier.KeypadModifier`
+  alone, since macOS can mark navigation keys as keypad input. Preserve the
+  existing behavior of combinations with other modifiers. Test both plain-key
+  event forms and a modified combination in the intended focus context.
 - For new PySide6 windows and dialogs, prefer `.ui` files so users can edit
   layouts in Qt Creator. Blank windows, input boxes and other simple dialogs
   may be built entirely in code. Migrate existing code-only interfaces only on request.

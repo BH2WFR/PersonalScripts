@@ -14,6 +14,7 @@ Each path function accepts one line. Use `map_lines` to process a list and `tran
 | `remove_quotes`, `add_quotes` | Remove matching outer pairs of allowed quotes after trimming for comparison, or apply a chosen pair once. Interior quotes are preserved. |
 | `to_msys`, `from_msys` | Convert drive-absolute paths between `C:/work` and `/c/work`. The latter accepts an output separator. Only a complete one-letter mount component represents a drive. |
 | `add_file_prefix`, `remove_file_prefix` | Encode/decode file URLs, including spaces, literal percent signs and UNC authorities. Drive paths use `file:///C:/…`. The tool uses `file://./` as its own reversible prefix for relative paths, without resolving them against the working directory. |
+| `file_name` | Extract the final file or folder name, including any extension. Reuses `remove_quotes` and `remove_file_prefix`, preserves literal backslashes in slash-rooted POSIX paths, and returns an empty string for roots. |
 | `shorten_environment`, `expand_environment` | Shorten the longest matching whole directory prefix using cmd, Bash or PowerShell syntax. Expand a leading variable once using `Paths.expand_template`. Unknown references are preserved. |
 | `home_path` | Convert among `~`, an absolute path and a shell variable. Windows cmd uses `%USERPROFILE%`, Windows PowerShell uses `$env:USERPROFILE`, and Bash uses `$HOME`. Absolute conversion resolves relative paths against the working directory. Only paths within the home directory can be shortened to its alias. |
 

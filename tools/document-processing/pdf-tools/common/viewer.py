@@ -23,7 +23,8 @@ def install_preview_menu(widget: QtWidgets.QWidget, *, reset: Callable[[], None]
 
 def page_key_step(event: QtGui.QKeyEvent) -> int:
     """Return a page step for unmodified viewer/Pages navigation keys, else zero."""
-    if event.modifiers() != QtCore.Qt.KeyboardModifier.NoModifier:
+    # Cocoa marks navigation keys as keypad events even on the built-in keyboard.
+    if event.modifiers() not in (QtCore.Qt.KeyboardModifier.NoModifier, QtCore.Qt.KeyboardModifier.KeypadModifier):
         return 0
     if event.key() in (QtCore.Qt.Key.Key_PageUp, QtCore.Qt.Key.Key_Left, QtCore.Qt.Key.Key_Up):
         return -1

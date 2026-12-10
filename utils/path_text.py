@@ -79,6 +79,18 @@ def remove_file_prefix(path: str) -> str:
     return "//" + body
 
 
+def file_name(path: str) -> str:
+    """Extract the final name, accepting paired quotes and encoded file URLs.
+
+    Slash-rooted POSIX paths preserve literal backslashes in names. Windows
+    and UNC paths accept either separator. Roots have no final name.
+    """
+    value = remove_file_prefix(remove_quotes(path))
+    if value.startswith("/") and not value.startswith("//"):
+        return posixpath.basename(value.rstrip("/"))
+    return ntpath.basename(value.rstrip("/\\"))
+
+
 def add_file_prefix(path: str) -> str:
     """Encode a drive, UNC or rooted path. Use file://./ as a relative marker."""
     if not path or path.lower().startswith("file://"):

@@ -78,7 +78,7 @@ class TextProcessor(QWidget, Ui_TextProcessor):
         self.clear_all.clicked.connect(self._clear_all)
         self.copy_result.clicked.connect(lambda: QApplication.clipboard().setText(_raw(self.result)))
         for button in (
-            self.quick_clean, self.convert_separators, self.apply_path_action,
+            self.quick_clean, self.keep_file_names, self.convert_separators, self.apply_path_action,
             self.to_tilde, self.to_home_variable, self.shorten_variable,
             self.clean_pdf, self.apply_text_action, self.style_letters, self.extract_hostnames,
             self.trim_lines, self.remove_blank_lines, self.indent_lines, self.expand_tabs,
@@ -198,6 +198,7 @@ class TextProcessor(QWidget, Ui_TextProcessor):
     def _configure_paths(self) -> None:
         self.quick_clean.clicked.connect(lambda: self._lines(
             lambda line: paths.forward_path(paths.remove_file_prefix(paths.remove_quotes(line.strip())))))
+        self.keep_file_names.clicked.connect(lambda: self._lines(paths.file_name))
         self.source_separator.addItems(list(paths.SEPARATORS))
         self.target_separator.addItems(list(paths.SEPARATORS))
         self.target_separator.setCurrentText("Forward slash")

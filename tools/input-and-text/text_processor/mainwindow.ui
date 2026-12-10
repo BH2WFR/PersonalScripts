@@ -87,6 +87,10 @@
      <property name="accessibleName">
       <string>Input</string>
      </property>
+     <property name="placeholderText">
+      <string>Paste text here, or drag one or more files or folders from File Explorer, Finder, or another file manager to get their full paths.
+Choose an operation below to process the input.</string>
+     </property>
     </widget>
    </item>
    <item>
@@ -112,6 +116,13 @@
            </property>
            <property name="toolTip">
             <string>Remove paired quotes and file://, then convert backslashes to forward slashes.</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="keep_file_names">
+           <property name="text">
+            <string>Keep file names only</string>
            </property>
           </widget>
          </item>

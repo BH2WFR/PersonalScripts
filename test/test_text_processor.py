@@ -248,11 +248,13 @@ class WindowTests(unittest.TestCase):
         source = self.window.source
         self.window.result.setPlainText("previous result")
         source.setPlainText("existing input\n")
-        for platform, target, urls, expected in (
-            ("darwin", source.viewport(), ["file:///Users/me/My%20file%2520"], "/Users/me/My file%20"),
-            ("win32", self.window, ["file:///C:/a%20b", "file://nas/share/资料"], "C:\\a b\n\\\\nas\\share\\资料"),
+        previous_names: list[str] = []
+        for platform, target, urls, expected, file_names in (
+            ("darwin", source.viewport(), ["file:///Users/me/My%20file%2520"], "/Users/me/My file%20", "My file%20"),
+            ("win32", self.window, ["file:///C:/a%20b", "file://nas/share/资料"], "C:\\a b\n\\\\nas\\share\\资料",
+             "a b\n资料"),
             ("linux", self.window.result.viewport(), ["file:///tmp/a%23b", "https://example.org",
-                                                      "file:///tmp/a%5Cb"], "/tmp/a#b\n/tmp/a\\b"),
+                                                      "file:///tmp/a%5Cb"], "/tmp/a#b\n/tmp/a\\b", "a#b\na\\b"),
         ):
             with self.subTest(platform=platform), patch("utils.qt_clipboard.sys", platform=platform):
                 before = source.toPlainText()
@@ -265,11 +267,25 @@ class WindowTests(unittest.TestCase):
                     QApplication.sendEvent(target, event)
                     self.assertTrue(event.isAccepted())
                     self.assertEqual(event.dropAction(), Qt.DropAction.CopyAction)
-                self.assertEqual(source.toPlainText(), before.rstrip("\n") + "\n" + expected)
+                expected_source = before.rstrip("\n") + "\n" + expected
+                self.assertEqual(source.toPlainText(), expected_source)
                 self.assertEqual(self.window.result.document().toRawText(), source.document().toRawText())
+                self.click("Keep file names only")
+                self.assertEqual(self.window.result.toPlainText(),
+                                 "\n".join(("existing input", *previous_names, file_names)))
+                self.assertEqual(source.toPlainText(), expected_source)
+                previous_names.append(file_names)
                 source.undo()
                 self.assertEqual(source.toPlainText(), before)
                 source.redo()
+
+    def test_keep_file_names_from_pasted_paths(self) -> None:
+        original = "\n".join(('"C:/Work/report.tar.gz"', r"\\nas\share\folder\\",
+                              "file:///tmp/%20资料%23.txt%20", "", "/"))
+        self.window.source.setPlainText(original)
+        self.click("Keep file names only")
+        self.assertEqual(self.window.result.toPlainText(), "report.tar.gz\nfolder\n 资料#.txt \n\n")
+        self.assertEqual(self.window.source.toPlainText(), original)
 
     def test_clipboard_chaining_wrap_and_clearing(self) -> None:
         original = ' "file:///C:/a%20b" \n' + r"\\nas\share"

@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'mainwindow.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.8.3
+## Created by: Qt User Interface Compiler version 6.11.2
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -94,6 +94,11 @@ class Ui_TextProcessor(object):
         self.quick_clean.setObjectName(u"quick_clean")
 
         self.cleanup_controls.addWidget(self.quick_clean)
+
+        self.keep_file_names = QPushButton(self.path_tab)
+        self.keep_file_names.setObjectName(u"keep_file_names")
+
+        self.cleanup_controls.addWidget(self.keep_file_names)
 
         self.cleanup_stretch = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
@@ -632,11 +637,14 @@ class Ui_TextProcessor(object):
 #if QT_CONFIG(accessibility)
         self.source.setAccessibleName(QCoreApplication.translate("TextProcessor", u"Input", None))
 #endif // QT_CONFIG(accessibility)
+        self.source.setPlaceholderText(QCoreApplication.translate("TextProcessor", u"Paste text here, or drag one or more files or folders from File Explorer, Finder, or another file manager to get their full paths.\n"
+"Choose an operation below to process the input.", None))
         self.cleanup_label.setText(QCoreApplication.translate("TextProcessor", u"Cleanup:", None))
         self.quick_clean.setText(QCoreApplication.translate("TextProcessor", u"Quick clean paths", None))
 #if QT_CONFIG(tooltip)
         self.quick_clean.setToolTip(QCoreApplication.translate("TextProcessor", u"Remove paired quotes and file://, then convert backslashes to forward slashes.", None))
 #endif // QT_CONFIG(tooltip)
+        self.keep_file_names.setText(QCoreApplication.translate("TextProcessor", u"Keep file names only", None))
         self.separators_label.setText(QCoreApplication.translate("TextProcessor", u"Separators:", None))
         self.to_label.setText(QCoreApplication.translate("TextProcessor", u"to", None))
         self.convert_separators.setText(QCoreApplication.translate("TextProcessor", u"Convert", None))

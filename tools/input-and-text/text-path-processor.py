@@ -11,8 +11,8 @@ from utils import *  # noqa: E402
 
 HELP = """TEXT AND PATH PROCESSOR
 
-Extract full paths from copied or dragged files and convert paths line by line. Clean copied PDF text,
-transform Unicode typography and indentation, or replace text with a regular expression.
+Extract full paths or file names from copied or dragged files and convert paths line by line.
+Clean copied PDF text, transform Unicode typography and indentation, or replace text with a regular expression.
 
 Requirements:
   PySide6 and a graphical desktop.

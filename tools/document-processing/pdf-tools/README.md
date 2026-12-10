@@ -166,7 +166,8 @@ The forms promote a `QToolBar` to `PageToolbar` inside `PreviewPane` and bind th
 viewer at startup. Tools with extra options have a separate `PreviewOptionsToolbar`
 on the right with a theme-aware divider. Each toolbar can expand in a narrow window.
 The windows share focus-scoped PgUp/Left/Up and PgDn/Right/Down page shortcuts
-in both the viewer and **Pages**. Navigation selects and reveals the current
+in both the viewer and **Pages**, including navigation keys reported by Qt as
+keypad input on macOS. Navigation selects and reveals the current
 page in Pages. Plain page keys replace a batch selection with the destination;
 Ctrl/Shift retains normal multi-selection without starting a preview. Rendering
 temporarily blocks navigation, then restores Pages focus for continued key turns.

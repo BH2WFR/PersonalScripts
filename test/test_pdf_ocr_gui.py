@@ -121,6 +121,26 @@ class OcrGuiTests(unittest.TestCase):
         self.assertTrue(toolbar.previous.isEnabled())
         self.assertFalse(window.export_button.isEnabled())
 
+    def test_keypad_navigation_in_pages_and_preview(self) -> None:
+        window = self.window
+        key = QtCore.Qt.Key
+        modifier = QtCore.Qt.KeyboardModifier
+        for widget in (window.navigation.pages, window.viewer):
+            widget.setFocus()
+            for forward, back in ((key.Key_Down, key.Key_Up), (key.Key_Right, key.Key_Left),
+                                  (key.Key_PageDown, key.Key_PageUp)):
+                for pressed, expected_page in ((forward, 2), (back, 1)):
+                    with self.subTest(widget=widget, key=pressed):
+                        event = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, pressed, modifier.KeypadModifier)
+                        QtWidgets.QApplication.sendEvent(widget, event)
+                        self.settled()
+                        self.assertEqual(window.current_page, expected_page)
+                        self.assertEqual(window.navigation.pages.displayed_page, expected_page - 1)
+            for held in (modifier.ShiftModifier, modifier.ControlModifier, modifier.AltModifier, modifier.MetaModifier):
+                event = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, key.Key_Down, modifier.KeypadModifier | held)
+                QtWidgets.QApplication.sendEvent(widget, event)
+                self.assertEqual(window.current_page, 1)
+
     def test_debounce_original_text_tab_and_cache_invalidation(self) -> None:
         window = self.window
         self.assertFalse(window.results)
