@@ -11,6 +11,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -100,8 +101,8 @@ class PathTests(ScratchCase):
         path.write_text(yaml.safe_dump(document), encoding="utf-8")
         for platform_key, desktop in (("windows", None), ("macos", None),
                                       ("linux", "x11"), ("linux", "wayland"), ("linux", "no-gui")):
-            with self.subTest(platform=platform_key, desktop=desktop), patch.object(
-                launcher, "_platform_key", return_value=platform_key,
+            with self.subTest(platform=platform_key, desktop=desktop), patch(
+                "launcher.catalog._platform_key", return_value=platform_key,
             ), patch.object(launcher.System, "get_linux_gui", return_value=desktop):
                 config = launcher._load_launcher_config(str(self.root))
                 combined = f" {launcher.FLYellow}[GUI]{launcher.CRst}{launcher.FLCyan}[SUDO]{launcher.CRst}"
@@ -119,7 +120,7 @@ class PathTests(ScratchCase):
         config_name = "launcher-config.yaml"
         (self.root / config_name).write_bytes((ROOT / config_name).read_bytes())
         for platform_key in ("windows", "macos"):
-            with self.subTest(platform=platform_key), patch.object(launcher, "_platform_key", return_value=platform_key):
+            with self.subTest(platform=platform_key), patch("launcher.catalog._platform_key", return_value=platform_key):
                 config = launcher._load_launcher_config(str(self.root))
                 for entry in ("input-and-text/auto-typer.py", "input-and-text/screen-keyboard.py"):
                     label = launcher._format_script_path(entry, config)
@@ -235,6 +236,41 @@ class CondaTests(ScratchCase):
 
 class LauncherTests(ScratchCase):
     """Protect pass-through arguments, shell policy, stdin support, and exit codes."""
+
+    def test_select_by_displayed_number_or_bare_name_with_arguments(self) -> None:
+        config_path = self.root / "launcher-config.yaml"
+        config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        config["launcher"]["test"]["enabled"] = True
+        config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+        paths = [self.root / rel for rel in (
+            "tools/sample.py", "tools/category/sample.py", "test/nested/test-probe.py",
+            "extra/category/extra-probe.py",
+        )]
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+
+        args = ["--list", "--help", "--env-info", "--", r"C:\a b\文.txt", 'a"b', ""]
+        quote = subprocess.list2cmdline if os.name == "nt" else shlex.join
+        self.enterContext(patch.object(launcher, "_get_project_dir", return_value=str(self.root)))
+        self.enterContext(patch.object(launcher.Environment, "print_env_info"))
+        self.enterContext(patch.object(launcher.ConfigStore, "load", return_value={"additional-paths": ["extra"]}))
+        self.enterContext(patch.dict(os.environ))
+        for selector, index in (("0", 0), ("1", 1), ("2", 2), ("3", 3),
+                                ("test-probe", 2), ("extra-probe.py", 3), ("sample", 0)):
+            for interactive in (True, False):
+                argv = [] if interactive else [selector, *args]
+                answer = quote([selector, *args]) + "\n" if interactive else ""
+                if selector == "sample":
+                    answer += "1\n"  # Choose the second matching basename.
+                with self.subTest(selector=selector, interactive=interactive), \
+                        patch.object(sys, "argv", ["run-script.py", *argv]), \
+                        patch.object(sys, "stdin", io.StringIO(answer)), \
+                        patch.object(launcher, "execute", return_value=17) as execute, \
+                        contextlib.redirect_stdout(io.StringIO()) as stdout:
+                    self.assertEqual(launcher.main(), 17)
+                    self.assertEqual(execute.call_args.args[:2], (str(paths[index]), args))
+                    self.assertEqual("multiple scripts match" in stdout.getvalue(), selector == "sample")
 
     def test_shell_selection_flags_and_exit_codes_are_unchanged(self) -> None:
         response = subprocess.CompletedProcess([], 23)

@@ -9,6 +9,9 @@ launcher:
         - "run-script.py"
         - "run-script.sh"
         - "run-script.ps1"
+        - "run-script-gui.py"
+        - "run-script-gui.sh"
+        - "run-script-gui.ps1"
         - "package-project.py"
         - "_pyside6_uic.py"
     script-types:
@@ -27,6 +30,7 @@ display:
     test-header-color: "FLCyan"
     additional-header-color: "FLCyan"
 
+# GUI 启动器中，会将 FLYellow 显示为其他强调颜色
 script-name-highlight-pattern:
     FLYellow:
         - "\\bgit\\b"
@@ -54,6 +58,9 @@ folder-name-highlight-pattern:
 
 ignore-list:
     all-platforms:
+        - "/launcher/"
+        - "app.py"
+        - "ui_*.py"
         - "tmp/"
         - "output/"
         - "__pycache__/"
@@ -65,6 +72,7 @@ ignore-list:
         - "BUILD/"
         - "INSTALL/"
         - "document-processing/pdf-tools/"
+        - "filesystem/link-utils/"
         - "research/matrix-viewer/"
         - "network/rclone-sync/"
         - "input-and-text/text_processor/"
@@ -172,3 +180,19 @@ extra-env-paths:
         - "./deps/tools/ghostscript/bin"
     windows:
         - "./deps/tools/gsudo"
+
+# GUI 启动器中，以下 ./macos 和 ./windows （或其他地方）的工具，也会显示在这些分组中：
+category-aliases:
+    windows/keyboard-remapper.py: [Filesystem, Input and Text]
+    windows/directory-symlink-repair.py: [Filesystem]
+    windows/file-association-manager.py: [Filesystem]
+    windows/recycle-bin-cleaner.py: [Filesystem]
+    windows/android-rndis-record-cleaner.py: [Network]
+    windows/firewall-app-blocker.py: [Network]
+    windows/network-repair.py: [Network]
+    macos/ntfs-3g-mount-manager.py: [Filesystem]
+    macos/quarantine-remover.py: [Filesystem]
+    macos/rdp-clipboard-image-repair.py: [Network]
+    macos/run-pdf2zh.sh: [Document Processing]
+    others/disk-smart-info-viewer.py: [Filesystem]
+    research/image-cropper.py: [Multimedia]

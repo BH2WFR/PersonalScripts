@@ -226,13 +226,13 @@ class ReleaseTests(unittest.TestCase):
             build.mkdir()
             runtime = root / "deps/python"
             for name in (*builder.ROOT_FILES, "tools/demo.py", "tools/private/model.json",
-                         "tools/local.patch.yaml", "utils/__init__.py", "deps/python/python",
+                         "tools/local.patch.yaml", "utils/__init__.py", "launcher/window.ui", "deps/python/python",
                          "deps/python/__pycache__/local.pyc", "deps/ocr-models/model.onnx", "deps/tools/helper"):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b"fixture")
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-            subprocess.run(["git", "add", "--", "tools/demo.py", "tools/private", "utils"], cwd=root, check=True)
+            subprocess.run(["git", "add", "--", "tools/demo.py", "tools/private", "utils", "launcher"], cwd=root, check=True)
             (root / "tools/demo.py").write_bytes(b"working tree")
             with patch.multiple(builder, ROOT=root, BUILD=build, RUNTIME=runtime):
                 base_files = list(builder.release_files(False))
@@ -251,6 +251,7 @@ class ReleaseTests(unittest.TestCase):
                         assert script is not None
                         self.assertEqual(script.read(), b"working tree")
                 self.assertIn("tools/private/model.json", names)
+                self.assertIn("launcher/window.ui", names)
                 self.assertIn("deps/ocr-models/model.onnx", names)
                 self.assertIn("deps/tools/helper", names)
                 self.assertNotIn("tools/local.patch.yaml", names)

@@ -79,7 +79,7 @@
 
 - **Conda 与 Python 环境：**
 
-  - 本项目**默认使用 Conda 中的 Python**，并**使用 `base` 虚拟环境**；
+  - 启动器优先使用项目自带的便携 Python。使用 Conda 时，默认环境为 `base`。
 
   - 如本电脑无 Conda，**建议安装体积占用较小的 Miniconda**，而不是较为庞大的 Anaconda；
 
@@ -89,7 +89,7 @@
 
     - **启动器依赖（必装！）**：
 
-      `PyYAML`、`pathspec`
+      两个启动器都需要 `PyYAML` 和 `pathspec`。GUI 启动器还需安装 `PySide6`、`filelock`，Windows 下另需 `pywin32`。
 
     - 各工具的依赖库见[脚本列表](#脚本列表)。
 
@@ -120,7 +120,7 @@
 
   - 建议**安装 PowerShell 7**（不是系统自带的 PowerShell 5）
 
-  - 带 `[SUDO]` 标记的脚本会在当前终端以管理员权限运行。Windows 依次尝试 `gsudo`、支持原窗口交互的 Windows sudo 和系统 UAC 授权。可通过 `scoop install gsudo` 安装 [gsudo](https://github.com/gerardog/gsudo)。
+  - `[SUDO]` 表示脚本在 Windows 上需要管理员权限。Windows 依次尝试 `gsudo`、支持原窗口交互的 Windows sudo 和系统 UAC 授权。可通过 `scoop install gsudo` 安装 [gsudo](https://github.com/gerardog/gsudo)。
 
   - 如需 Bash 支持，可**安装 Git**，启动器启动时会从 `git` 命令所在路径推导出 Git Bash 的所在路径；
 
@@ -134,7 +134,7 @@
 - **Linux：**
 
   - 如系统无图形界面，则部分涉及带图形界面、或截屏等依赖图形界面环境的工具将无法启动，启动器中也会将这些脚本进行隐藏。
-  - 部分涉及键盘钩子或截图的脚本，仅支持 X11，不支持 Wayland；Wayland 下启动器会将其隐藏。
+  - 部分键盘钩子或截图工具仅支持 X11。在 Wayland 下，命令行启动器会隐藏这些工具，GUI 启动器会将其灰显。
 
 - **其他：**
 
@@ -180,47 +180,39 @@
 
 ### 如何使用启动器
 
-```bash
-# 交互模式：列出支持的脚本，按数字或名称选择
-./run-script.sh                                # Linux/macOS
-.\run-script.ps1                               # Windows
+GUI 和命令行启动器共享同一份配置文件。从源码目录或解压后的发布目录运行下表中的入口即可。包装脚本优先使用 `deps/python/` 中的便携 Python，其次使用 Conda。Conda 环境名取自 `~/.config/PersonalScripts/conda-env.txt`，文件缺失或为空时使用 `base`。找不到 Conda 时，包装脚本使用 `PATH` 中的 Python。
 
-# 直接运行指定脚本（参数透传）
-./run-script.sh <脚本名> [参数...]              # Linux/macOS
-.\run-script.ps1 <脚本名> [参数...]             # Windows
+| 平台 | GUI 启动器 | 命令行启动器 |
+| --- | --- | --- |
+| Windows | 双击 `run-script-gui.bat`，或在 PowerShell 中运行 `.\run-script-gui.ps1` | 双击 `run-script.bat`，或运行 `.\run-script.ps1` |
+| macOS | 在 Finder 中双击 `run-script-gui.command`，或在终端运行 `./run-script-gui.sh` | 双击 `run-script.command`，或运行 `./run-script.sh` |
+| Linux | 在桌面环境中运行 `./run-script-gui.sh` | 在终端运行 `./run-script.sh` |
 
-# 仅列出可用脚本
-./run-script.sh --list                         # Linux/macOS
-.\run-script.ps1 --list                        # Windows
-```
+#### GUI 启动器 `run-script-gui.py`
 
-**启动器特性：**
+在 **All** 中可以浏览全部工具，也可以切换分类标签。最后一个 **platform-specified** 标签汇总 Windows、Linux 和 macOS 的专用工具。**Category** 列始终显示原分组。例如，`macos/ntfs-3g-mount-manager.py` 也能在 **Filesystem** 标签下找到，其 Category 仍为 `macos`。当前环境无法启动的工具整行灰显，悬停可查看原因。`[GUI]` 表示图形工具，`[SUDO]` 表示该工具在当前平台需要提权。
 
-- **启动入口**：**Windows** 中执行 `./run-script.ps1`，**Linux/macOS** 中执行 `./run-script.sh`；这两个包装脚本会查找可用的 Python 解释器，再启动真正的启动器 `./run-script.py`。
-- 启动器启动时，会先检测系统/平台/架构，并检测 Conda/Python/PowerShell/Bash 环境可用性；Linux 下还会显示当前图形环境（`no-gui`/`x11`/`wayland`）。
-    - 启动脚本优先在 `./deps/python` 中查找 Python 解释器。
-    - 如上述位置没有 Python 解析器，则会查找 Conda，且从 `~/.config/PersonalScripts/conda-env.txt` 读取一行环境名（UTF-8，文件缺失或为空时使用 `base`）；
-    - 找不到 Conda 时使用 `PATH` 中的 Python。
-    - 直接运行 `python run-script.py` 时，所有 Python 工具复用启动它的解释器。
-- **无参数启动启动器**时，会**列出当前系统/平台/架构中支持的所有脚本**；列出所有脚本后通过**键盘交互选择脚本**并启动，支持参数透传：
-  - 交互式选择支持**数字**或**脚本名称**（如 `15`、`macos/ntfs-3g-mount-manager.py`、`ntfs-3g-mount-manager`）
-  - `launcher-config.yaml` 中，`gui-tools-list` 列出的工具会在启动器列出时，附上 `[GUI]` 标记；Linux 无桌面环境下会在启动器中隐藏这些工具。`elevation-needed-list` 中的工具会附上 `[SUDO]` 标记。
-  - 将数字/名称后的参数**透传**给目标脚本（如 `15 --help`、`macos/display-manager --list`、`display-manager --list`）
-- **有参数启动启动器**时，会根据参数自动查找脚本，并**透传剩余的参数**，此时不会打印出支持的脚本列表，直接启动目标脚本
-  （如 `run-script.sh ntfs-3g-mount-manager --list`，会自动找到 `macos/ntfs-3g-mount-manager` 后执行，并透传 `--list` 参数到 `macos/ntfs-3g-mount-manager` 中）
-- 所有脚本**均支持省略父路径，直接输入脚本名**，如输入 `ntfs-3g-mount-manager` 会自动递归查找此名称脚本，实际启动结果等价于输入 `macos/ntfs-3g-mount-manager`。
-  当不同目录中存在重名脚本时，会提示用户通过序号选择目标。
-  - 注意：`tools` 这层应当忽略，启动器查找时是从 `./tools` 目录内部开始递归查找的
-- 所有脚本均支持省略扩展名，如 `macos/ntfs-3g-mount-manager.py` 可直接输入 `ntfs-3g-mount-manager` 或 `macos/ntfs-3g-mount-manager`。
-  如遇到同名但扩展名不同的脚本，启动器会提示用户通过序号选择目标。
-- **列出脚本时，可对指定平台/环境/架构隐藏部分脚本**：支持通过 `launcher-config.yaml` 设置系统平台（`windows`/`linux`/`macos`）、Linux 图形环境（`no-gui`/`x11`/`wayland`）和处理器架构（`x86`/`x86_64`/`armv7`/`arm64`），从而隐藏当前环境不支持的脚本。
-  - 如需自定义 `launcher-config.yaml`，请将需要覆盖的设置写入 `~/.config/PersonalScripts/launcher-config.patch.yaml`，启动器会在启动时自动读取。
-  - 解释器感知：无 `bash` 时隐藏 `.sh` 脚本；无 `pwsh` 时隐藏 `.ps1` 脚本
-- **Test 分组默认关闭**。将 `launcher.test.enabled` 设置为 `true` 后，启动器会把配置的测试目录显示为独立的 `Test` 分组，并让其中的脚本参与裸名称查找；可使用 `test/<名称>` 或 `@test:<名称>` 精确指定测试脚本。
-- **`~/.config/PersonalScripts/launcher.yaml` 中的 `additional-paths`** 用于指定附加脚本目录。
-  多个目录使用 YAML 列表填写；相对路径以项目根目录为基准。每个目录显示为 `─── Additional [N] ───`（N 从 1 开始），并应用相同的配置化忽略规则。
-  配合 **`@N:` 前缀** 可精确指定脚本来源：`@0:` = 主目录，`@1:` = 第一个附加目录（对应 `Additional [1]`），依此类推。裸名递归搜索所有分组；`@N:` 将相同匹配规则限制到指定分组。多个有效匹配会以带编号的 `@N:` 路径列出。CLI 同样可用（如 `python run-script.py @1:test.py`）
-- 解压 `BUILD/` 下的发布包后，运行 `run-script.ps1` 或 `./run-script.sh`。包内工具和共享模块取自 Git 跟踪文件的当前工作区内容。部分工具另需平台软件或下载资源。
+双击工具或选中后点击 **Run**，会以启动器当前的权限在新进程中运行。**Run Unelevated** 以普通用户身份启动。如果工具需要管理员权限，仍会自行申请提权。需要传参时，在 **Arguments** 中输入参数，含空格的路径用双引号括起。启动成功后，参数框会自动清空。
+
+Windows 用户可以在 **Launcher → Prefer Windows Terminal** 中选择是否优先用 Windows Terminal 打开命令行工具，设置会自动保存。通过 **Launcher → Install Shortcut** 可以把 GUI 启动器添加到 Windows 当前用户的开始菜单，或 macOS 的 `~/Applications/`。
+
+#### 命令行启动器 `run-script.py`
+
+不带参数时，启动器列出当前系统、架构和桌面环境支持的工具。输入编号或脚本名即可运行，也可以在其后追加参数，例如 `15 --help`。已知脚本名时，可在命令行中直接指定，后续参数会原样传给工具。
+
+| 用途 | Windows PowerShell | macOS / Linux |
+| --- | --- | --- |
+| 列出可用工具 | `.\run-script.ps1 --list` | `./run-script.sh --list` |
+| 查看某个工具的帮助 | `.\run-script.ps1 http-server --help` | `./run-script.sh http-server --help` |
+| 在本机预览当前目录 | `.\run-script.ps1 http-server . --bind 127.0.0.1 --port 8080` | `./run-script.sh http-server . --bind 127.0.0.1 --port 8080` |
+
+工具名可以省略目录和扩展名。例如，`http-server` 和 `network/http-server.py` 指向同一个工具。若有重名，启动器会列出匹配项供选择。可用 `@0:` 指定项目主目录，`@1:` 指定第一个附加分组，`@test:` 指定已启用的测试分组。需要查看解释器和终端环境时，可运行 `python run-script.py --env-info --list`。
+
+#### 两种启动器的共享配置
+
+两个启动器从 [launcher-config.yaml](./launcher-config.yaml) 读取工具目录、平台过滤规则及 GUI、提权标记。个人覆盖项写入 `~/.config/PersonalScripts/launcher-config.patch.yaml`。其中 `category-aliases` 可让一个工具同时出现在 GUI 的其他已有目录分类下。
+
+在 `~/.config/PersonalScripts/launcher.yaml` 的 `additional-paths` 列表中可以添加自己的脚本目录，相对路径以项目根目录为准。附加目录显示为 **Additional [N]**。测试分组默认关闭，在个人覆盖配置中将 `launcher.test.enabled` 设为 `true` 即可显示 **Test**。
 
 ### 其他特性
 

@@ -776,7 +776,7 @@ class ViewerDiscoveryTests(unittest.TestCase):
 
     def test_linux_filter_paths_after_move(self) -> None:
         for gui in (LinuxGui.NO_GUI, LinuxGui.WAYLAND, LinuxGui.X11):
-            with patch.object(launcher, "_platform_key", return_value="linux"), patch.object(System, "get_linux_gui", return_value=gui):
+            with patch("launcher.catalog._platform_key", return_value="linux"), patch.object(System, "get_linux_gui", return_value=gui):
                 config = launcher._load_launcher_config(str(self.scratch))
             self.assertEqual(launcher._is_ignored(config.ignore_spec, "input-and-text/keyboard-hook-viewer.py"), gui != LinuxGui.X11)
             self.assertEqual(launcher._is_ignored(config.ignore_spec, "others/script-to-app.py"), gui == LinuxGui.NO_GUI)

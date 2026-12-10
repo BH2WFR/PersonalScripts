@@ -1,0 +1,4 @@
+/run-script*.sh text eol=lf
+/run-script*.command text eol=lf
+/launcher/start.sh text eol=lf
+/run-script*.bat text eol=crlf

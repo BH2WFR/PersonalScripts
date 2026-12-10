@@ -1,0 +1,319 @@
+"""Desktop tool list and launcher actions."""
+
+from pathlib import Path
+import os
+import re
+import sys
+
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtUiTools import QUiLoader
+
+from utils import ConfigStore, Environment, FLYellow
+from utils.qt_styles import on_theme_change, set_button_style, theme_text_color
+from utils.qt_widgets import monospace_ui_font, set_bold
+from launcher.catalog import LAUNCHER_CONFIG, Tool, _load_launcher_config, _resolve_additional_directories, discover_tools
+from launcher.process import ROOT, launch_tool, split_arguments
+from launcher.shortcuts import install_shortcut
+
+
+PLATFORM_TAB = "platform-specified"
+FOLDER_TITLES = {
+    "windows": PLATFORM_TAB,
+    "linux": PLATFORM_TAB,
+    "macos": PLATFORM_TAB,
+    "IME": "IME",
+    "input-and-text": "Input and Text",
+}
+
+
+class CategoryTab(QtWidgets.QPushButton):
+    """A checkable button drawn with the platform's tab style."""
+
+    def _option(self) -> QtWidgets.QStyleOptionTab:
+        option = QtWidgets.QStyleOptionTab()
+        option.initFrom(self)
+        option.shape = QtWidgets.QTabBar.Shape.RoundedNorth
+        option.text = self.text()
+        option.position = QtWidgets.QStyleOptionTab.TabPosition.OnlyOneTab
+        if self.isChecked():
+            option.state |= QtWidgets.QStyle.StateFlag.State_Selected
+        return option
+
+    def sizeHint(self) -> QtCore.QSize:
+        style = self.style()
+        option = self._option()
+        metric = QtWidgets.QStyle.PixelMetric
+        size = self.fontMetrics().size(QtCore.Qt.TextFlag.TextSingleLine, self.text())
+        size += QtCore.QSize(style.pixelMetric(metric.PM_TabBarTabHSpace, option, self),
+                             style.pixelMetric(metric.PM_TabBarTabVSpace, option, self))
+        return style.sizeFromContents(QtWidgets.QStyle.ContentsType.CT_TabBarTab, option, size, self)
+
+    def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+        painter = QtWidgets.QStylePainter(self)
+        painter.drawControl(QtWidgets.QStyle.ControlElement.CE_TabBarTab, self._option())
+
+
+class CategoryBar(QtWidgets.QWidget):
+    """Wrap native-style category tabs, keeping the same buttons and selection on resize."""
+
+    def __init__(self, pages: QtWidgets.QTabWidget) -> None:
+        super().__init__()
+        self.group = QtWidgets.QButtonGroup(self)
+        self.buttons: list[CategoryTab] = []
+        for index in range(pages.count()):
+            button = CategoryTab(pages.tabText(index), self)
+            button.setCheckable(True)
+            if index == 0:
+                set_bold(button)
+            self.group.addButton(button, index)
+            self.buttons.append(button)
+        self.buttons[pages.currentIndex()].setChecked(True)
+        self.group.idClicked.connect(pages.setCurrentIndex)
+        pages.currentChanged.connect(lambda index: self.buttons[index].setChecked(True))
+        policy = QtWidgets.QSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+
+    def _arrange(self, width: int, *, position: bool) -> int:
+        x = y = row_height = 0
+        for button in self.buttons:
+            size = button.sizeHint()
+            if x and x + size.width() > width:
+                y += row_height
+                x = row_height = 0
+            if position:
+                button.setGeometry(x, y, min(width, size.width()), size.height())
+            x += size.width()
+            row_height = max(row_height, size.height())
+        return y + row_height
+
+    def heightForWidth(self, width: int) -> int:
+        return self._arrange(width, position=False)
+
+    def sizeHint(self) -> QtCore.QSize:
+        sizes = [button.sizeHint() for button in self.buttons]
+        return QtCore.QSize(sum(size.width() for size in sizes), max(size.height() for size in sizes))
+
+    def minimumSizeHint(self) -> QtCore.QSize:
+        return QtCore.QSize(max(button.sizeHint().width() for button in self.buttons), self.sizeHint().height())
+
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
+        self._arrange(event.size().width(), position=True)
+
+
+class FilenameDelegate(QtWidgets.QStyledItemDelegate):
+    """Paint configured filename matches in blue over the native item background."""
+
+    def __init__(self, table: QtWidgets.QTableWidget, patterns: tuple[re.Pattern[str], ...]) -> None:
+        super().__init__(table)
+        self.table = table
+        self.patterns = patterns
+
+    def paint(self, painter: QtGui.QPainter, option: QtWidgets.QStyleOptionViewItem,
+              index: QtCore.QModelIndex | QtCore.QPersistentModelIndex) -> None:
+        name = index.data()
+        enabled = index.flags() & QtCore.Qt.ItemFlag.ItemIsEnabled
+        matches = [m.span() for pattern in self.patterns for m in pattern.finditer(name)] if enabled else []
+        if not matches:
+            super().paint(painter, option, index)
+            return
+
+        opt = QtWidgets.QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        style = self.table.style()
+        rect = style.subElementRect(QtWidgets.QStyle.SubElement.SE_ItemViewItemText, opt, self.table)
+        margin = style.pixelMetric(QtWidgets.QStyle.PixelMetric.PM_FocusFrameHMargin, opt, self.table) + 1
+        rect.adjust(margin, 0, -margin, 0)
+        opt.text = ""
+        style.drawControl(QtWidgets.QStyle.ControlElement.CE_ItemViewItem, opt, painter, self.table)
+        text = opt.fontMetrics.elidedText(name, QtCore.Qt.TextElideMode.ElideRight, rect.width())
+        layout = QtGui.QTextLayout(text, opt.font)
+        blue = QtGui.QTextCharFormat()
+        blue.setForeground(theme_text_color("blue", self.table))
+        visible = len(text) if text == name else max(0, len(text) - 1)
+        formats = []
+        for start, end in matches:
+            if start < visible and end > start:
+                span = QtGui.QTextLayout.FormatRange()
+                # Qt offsets count UTF-16 code units, including surrogate pairs.
+                span.start = len(name[:start].encode("utf-16-le")) // 2
+                span.length = len(name[start:min(end, visible)].encode("utf-16-le")) // 2
+                span.format = blue
+                formats.append(span)
+        layout.setFormats(formats)
+        layout.beginLayout()
+        line = layout.createLine()
+        layout.endLayout()
+        if not line.isValid():
+            return
+        selected = opt.state & QtWidgets.QStyle.StateFlag.State_Selected
+        role = QtGui.QPalette.ColorRole.HighlightedText if selected else QtGui.QPalette.ColorRole.Text
+        painter.save()
+        painter.setClipRect(rect, QtCore.Qt.ClipOperation.IntersectClip)
+        painter.setPen(opt.palette.color(role))
+        layout.draw(painter, QtCore.QPointF(rect.x(), rect.y() + (rect.height() - line.height()) / 2))
+        painter.restore()
+
+
+class Launcher:
+    """Connect the Designer form to the shared catalog and desktop launch actions."""
+
+    def __init__(self) -> None:
+        self.store = ConfigStore(LAUNCHER_CONFIG)
+        ConfigStore.initialize()
+        self.store.ensure({"additional-paths": []})
+        self.window = QUiLoader().load(str(Path(__file__).with_name("window.ui")))
+        self.table = self.window.findChild(QtWidgets.QTableWidget, "tools")
+        self.tabs = self.window.findChild(QtWidgets.QTabWidget, "categories")
+        self.tab_rows: dict[str, set[int]] = {}
+        self.arguments = self.window.findChild(QtWidgets.QLineEdit, "arguments")
+        self.arguments.setFont(monospace_ui_font())
+        self.run = self.window.findChild(QtWidgets.QPushButton, "run")
+        self.unelevated = self.window.findChild(QtWidgets.QPushButton, "unelevated")
+        self.terminal = self.window.findChild(QtGui.QAction, "terminal")
+        self.entries: list[tuple[Path, Tool]] = []
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
+        rows = self.table.verticalHeader()
+        row_height = self.table.fontMetrics().height() + 4
+        rows.setMinimumSectionSize(row_height)
+        rows.setDefaultSectionSize(row_height)
+        set_button_style(self.run, "blue")
+        self.terminal.setVisible(os.name == "nt")
+        self.terminal.setChecked(self.store.load().get("prefer-windows-terminal", True) is True)
+        self.terminal.toggled.connect(self.save_terminal)
+        self.table.itemSelectionChanged.connect(self.selection_changed)
+        self.table.itemDoubleClicked.connect(lambda _: self.start(False))
+        self.run.clicked.connect(lambda: self.start(False))
+        self.unelevated.clicked.connect(lambda: self.start(True))
+        action = self.window.findChild(QtGui.QAction, "installShortcut")
+        action.triggered.connect(self.install)
+        self.window.menuBar().setVisible(os.name == "nt" or sys.platform == "darwin")
+        self.populate()
+        for title in sorted(self.tab_rows, key=lambda name: (name == PLATFORM_TAB, name.casefold())):
+            page = QtWidgets.QWidget()
+            QtWidgets.QVBoxLayout(page)
+            self.tabs.addTab(page, title)
+        self.tabs.currentChanged.connect(self.show_category)
+        self.tabs.tabBar().hide()
+        self.category_bar = CategoryBar(self.tabs)
+        self.window.centralWidget().layout().insertWidget(0, self.category_bar)
+        self.refresh_colors()
+        on_theme_change(self.table, self.refresh_colors)
+        self.selection_changed()
+
+    def populate(self) -> None:
+        """Load all configured public entries, marking unavailable items as disabled."""
+        config = _load_launcher_config(str(ROOT))
+        patterns = tuple(rule.pattern for rule in config.script_name_rules if rule.color == FLYellow)
+        self.table.setItemDelegateForColumn(1, FilenameDelegate(self.table, patterns))
+        Environment.prepend_path(config.extra_env_paths)
+        roots = [("", config.script_root)]
+        if config.test_enabled and config.test_root:
+            roots.append(("Test", config.test_root))
+        extra = _resolve_additional_directories(str(ROOT), config)
+        for i, root in enumerate(extra, 1):
+            roots.append((f"Additional [{i}]", root))
+        for group, root in roots:
+            if not Path(root).is_dir():
+                raise FileNotFoundError(f"Script directory not found: {root}")
+            aliases: dict[str, set[int]] = {}
+            folder_tabs: set[str] = set()
+            for tool in discover_tools(root, config):
+                path = Path(root, tool.relative_path)
+                category = Path(tool.relative_path).parent.as_posix()
+                if group:
+                    category = group if category == "." else f"{group} / {category}"
+                row = len(self.entries)
+                relative = Path(tool.relative_path)
+                folder = relative.parts[0] if len(relative.parts) > 1 else "General"
+                title = FOLDER_TITLES.get(folder, folder.replace("-", " ").title())
+                self.tab_rows.setdefault(group or title, set()).add(row)
+                if not group:
+                    if len(relative.parts) > 1:
+                        folder_tabs.add(title)
+                    for alias in config.category_aliases.get(relative.as_posix(), []):
+                        aliases.setdefault(alias, set()).add(row)
+                self.entries.append((path, tool))
+                self.table.insertRow(row)
+                for column, value in enumerate((category, path.name, "[GUI]" if tool.gui else "",
+                                                "[SUDO]" if tool.elevated else "")):
+                    item = QtWidgets.QTableWidgetItem(value)
+                    item.setToolTip(tool.unavailable or str(path))
+                    if column == 1 or (column == 3 and tool.elevated):
+                        font = self.table.font()
+                        font.setBold(True)
+                        item.setFont(font)
+                    if tool.unavailable:
+                        item.setFlags(QtCore.Qt.ItemFlag.NoItemFlags)
+                    self.table.setItem(row, column, item)
+            for title in folder_tabs.intersection(aliases):
+                self.tab_rows[title].update(aliases[title])
+
+    def show_category(self, index: int) -> None:
+        """Move the shared list into the active tab and show only its members."""
+        self.table.clearSelection()
+        self.tabs.widget(index).layout().addWidget(self.table)
+        members = self.tab_rows.get(self.tabs.tabText(index)) if index else None
+        for row in range(self.table.rowCount()):
+            self.table.setRowHidden(row, members is not None and row not in members)
+        self.table.scrollToTop()
+        self.table.show()
+
+    def refresh_colors(self) -> None:
+        """Refresh available entries while leaving disabled rows to the native palette."""
+        category = theme_text_color("cyan", self.table)
+        gui = theme_text_color("green", self.table)
+        elevated = theme_text_color("red", self.table)
+        for row, (_, tool) in enumerate(self.entries):
+            if tool.unavailable:
+                continue
+            self.table.item(row, 0).setForeground(category)
+            if tool.gui:
+                self.table.item(row, 2).setForeground(gui)
+            if tool.elevated:
+                self.table.item(row, 3).setForeground(elevated)
+
+    def selected(self) -> tuple[Path, Tool] | None:
+        rows = self.table.selectionModel().selectedRows()
+        if rows:
+            entry = self.entries[rows[0].row()]
+            if not entry[1].unavailable:
+                return entry
+        return None
+
+    def selection_changed(self) -> None:
+        entry = self.selected()
+        self.run.setEnabled(entry is not None)
+        self.unelevated.setEnabled(entry is not None)
+
+    def save_terminal(self, checked: bool) -> None:
+        try:
+            self.store.update({"prefer-windows-terminal": checked})
+        except (OSError, ValueError) as exc:
+            with QtCore.QSignalBlocker(self.terminal):
+                self.terminal.setChecked(not checked)
+            QtWidgets.QMessageBox.warning(self.window, "Cannot save preference", str(exc))
+
+    def start(self, unelevated: bool) -> None:
+        entry = self.selected()
+        if entry is None:
+            return
+        path, tool = entry
+        try:
+            launch_tool(path, split_arguments(self.arguments.text()), gui=tool.gui,
+                        unelevated=unelevated, prefer_terminal=self.terminal.isChecked())
+        except Exception as exc:
+            # Qt slots have no caller to report native shell or process errors to.
+            QtWidgets.QMessageBox.warning(self.window, "Cannot launch tool", str(exc))
+            return
+        self.arguments.clear()
+
+    def install(self) -> None:
+        try:
+            location = install_shortcut()
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self.window, "Cannot install shortcut", str(exc))
+            return
+        QtWidgets.QMessageBox.information(self.window, "Shortcut installed", str(location))

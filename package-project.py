@@ -48,7 +48,9 @@ PYTHON_VERSION = "3.13"
 TARGET = f"{sys.platform}-{platform.machine().lower()}"
 RECEIPT = ".personalscripts-runtime"
 ROOT_FILES = (
-    "run-script.py", "run-script.ps1", "run-script.sh", "launcher-config.yaml",
+    "run-script.py", "run-script.ps1", "run-script.sh", "run-script.bat", "run-script.command",
+    "run-script-gui.py", "run-script-gui.ps1", "run-script-gui.sh", "run-script-gui.bat",
+    "run-script-gui.command", "launcher-config.yaml",
     "requirements.txt", "README.md", "README_zh.md", "Environmental_Variables.md", "LICENSE",
 )
 
@@ -147,7 +149,7 @@ def prepare_runtime(refresh: bool) -> None:
 def release_files(with_resources: bool) -> Iterator[Path]:
     """Select tracked project files and local runtime assets for this archive."""
     yield from (ROOT / name for name in ROOT_FILES)
-    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "tools", "utils"], cwd=ROOT)
+    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "tools", "utils", "launcher"], cwd=ROOT)
     for entry in tracked.split(b"\0"):
         if entry:
             path = ROOT / os.fsdecode(entry)

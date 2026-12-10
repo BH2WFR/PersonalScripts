@@ -9,14 +9,18 @@ Discovery preserves context-aware ignore rules, recursive matching and argument 
 
 import sys
 import os
-import platform
 import re
-import subprocess
-import importlib.util
-from dataclasses import dataclass
-from typing import Optional, Protocol
+from typing import Optional
 
 from utils import *
+from launcher.execute import execute, run_sh_script, run_ps1_script
+from launcher.process import split_arguments
+from launcher.catalog import (
+    CONFIG_FILE_NAME, ENV_INFO_FLAG, LAUNCHER_CONFIG, SCRIPT_TYPE_KEYS,
+    _HighlightRule, _LauncherConfig, _detect_platform, _get_project_dir, _is_ignored,
+    _load_launcher_config, _resolve_additional_directories, find_scripts,
+)
+
 
 HELP = f"""{FLYellow}PERSONAL SCRIPT LAUNCHER{CRst}
 
@@ -34,524 +38,6 @@ with platform filtering. Python tools use the interpreter running this launcher.
 if __name__ == "__main__" and sys.argv[1:] in (["--help"], ["-h"]):
     Console.print_help_and_exit(HELP)
 
-
-CONFIG_FILE_NAME = "launcher-config.yaml"
-LAUNCHER_CONFIG = "launcher.yaml"
-PATCH_CONFIG_FILE_NAME = "launcher-config.patch.yaml"
-ENV_INFO_FLAG = "--env-info"
-SCRIPT_TYPE_KEYS = ("python", "bash", "powershell")
-ARCHITECTURE_ALIASES = {
-    "amd64": "x86_64",
-    "x86_64": "x86_64",
-    "x86": "x86",
-    "i386": "x86",
-    "i486": "x86",
-    "i586": "x86",
-    "i686": "x86",
-    "arm64": "arm64",
-    "aarch64": "arm64",
-    "armv7": "armv7",
-    "armv7l": "armv7",
-}
-
-
-# ============ Helpers ============
-
-def _get_project_dir() -> str:
-    """Return the project directory in source and compiled modes."""
-    if getattr(sys, 'frozen', False):
-        return os.path.dirname(sys.executable)
-    return os.path.dirname(os.path.abspath(__file__))
-
-
-def _detect_platform() -> tuple[bool, bool, bool]:
-    """Return (is_windows, is_macos, is_linux)."""
-    name = sys.platform
-    if name == "darwin":
-        return False, True, False
-    if name == "linux":
-        return False, False, True
-    if name in ("win32", "cygwin", "msys"):
-        return True, False, False
-    return False, False, False
-
-
-class IgnoreSpec(Protocol):
-    """Structural type implemented by ``pathspec.PathSpec``."""
-
-    def match_file(self, file: str) -> bool:
-        """Return whether a normalized relative path is ignored."""
-        ...
-
-
-@dataclass(frozen=True)
-class _ScriptTypeConfig:
-    """One configured script type and its default display color."""
-
-    extension: str
-    color: str
-
-
-@dataclass(frozen=True)
-class _HighlightRule:
-    """One compiled display-highlight rule."""
-
-    pattern: re.Pattern[str]
-    color: str
-
-
-@dataclass(frozen=True)
-class _LauncherConfig:
-    """Validated launcher configuration loaded from YAML."""
-
-    script_root: str
-    test_enabled: bool
-    test_root: Optional[str]
-    test_path_prefix: Optional[str]
-    requirements_file: str
-    extra_env_paths: tuple[str, ...]
-    excluded_paths: frozenset[str]
-    script_types: dict[str, _ScriptTypeConfig]
-    default_folder_color: str
-    test_header_color: str
-    additional_header_color: str
-    script_name_rules: tuple[_HighlightRule, ...]
-    folder_name_rules: tuple[_HighlightRule, ...]
-    ignore_spec: IgnoreSpec
-    gui_spec: IgnoreSpec
-    elevation_spec: IgnoreSpec
-
-    @property
-    def supported_extensions(self) -> tuple[str, ...]:
-        """Return configured extensions in script-type order."""
-        return tuple(self.script_types[key].extension for key in SCRIPT_TYPE_KEYS)
-
-
-def _platform_key() -> Optional[str]:
-    """Return the current platform key used by the launcher configuration."""
-    is_win, is_mac, is_linux = _detect_platform()
-    if is_win:
-        return "windows"
-    if is_mac:
-        return "macos"
-    if is_linux:
-        return "linux"
-    return None
-
-
-def _architecture_key() -> str:
-    """Return a stable configuration key for the current processor architecture."""
-    machine = platform.machine().strip().lower().replace("-", "_")
-    return ARCHITECTURE_ALIASES.get(machine, machine)
-
-
-def _read_pattern_list(value: object, yaml_key: str) -> list[str]:
-    """Validate and return one list of Gitignore-style patterns.
-
-    Args:
-        value: Parsed YAML value to validate.
-        yaml_key: Human-readable YAML key used in error messages.
-
-    Returns:
-        The validated list of pattern strings.
-
-    Raises:
-        ValueError: If the value is not a list containing only strings.
-    """
-    if value is None:
-        return []
-    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        raise ValueError(f"'{yaml_key}' must be a list of strings")
-    return [item for item in value if isinstance(item, str)]
-
-
-def _platform_patterns(value: object, yaml_key: str, platform_key: str | None) -> list[str]:
-    """Combine shared patterns with the current platform's additions."""
-    rules = _read_mapping(value, yaml_key)
-    patterns = _read_pattern_list(rules.get("all-platforms"), f"{yaml_key}.all-platforms")
-    if platform_key is not None:
-        patterns.extend(_read_pattern_list(rules.get(platform_key), f"{yaml_key}.{platform_key}"))
-    return patterns
-
-
-def _read_mapping(value: object, yaml_key: str) -> dict[str, object]:
-    """Validate and return a string-keyed YAML mapping."""
-    if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
-        raise ValueError(f"'{yaml_key}' must be a mapping")
-    return {key: item for key, item in value.items() if isinstance(key, str)}
-
-
-def _read_required_string(
-    mapping: dict[str, object],
-    key: str,
-    yaml_key: str,
-) -> str:
-    """Read one required, non-empty string from a YAML mapping."""
-    value = mapping.get(key)
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"'{yaml_key}.{key}' must be a non-empty string")
-    return value.strip()
-
-
-def _resolve_config_color(color_name: str, yaml_key: str) -> str:
-    """Resolve one configured color name with contextual validation errors."""
-    try:
-        return Console.resolve_ansi_color(color_name)
-    except ValueError as exc:
-        raise ValueError(f"'{yaml_key}' contains unknown color '{color_name}'") from exc
-
-
-def _compile_highlight_rules(value: object, yaml_key: str) -> tuple[_HighlightRule, ...]:
-    """Compile color-grouped regular expressions from launcher YAML."""
-    groups = _read_mapping(value, yaml_key)
-    rules: list[_HighlightRule] = []
-    for color_name, pattern_value in groups.items():
-        color = _resolve_config_color(color_name, yaml_key)
-        for pattern_text in _read_pattern_list(pattern_value, f"{yaml_key}.{color_name}"):
-            try:
-                pattern = re.compile(pattern_text)
-            except re.error as exc:
-                raise ValueError(
-                    f"'{yaml_key}.{color_name}' contains invalid regex "
-                    f"'{pattern_text}': {exc}"
-                ) from exc
-            rules.append(_HighlightRule(pattern=pattern, color=color))
-    return tuple(rules)
-
-
-def _deep_merge_mappings(
-    base: dict[str, object],
-    override: dict[str, object],
-) -> dict[str, object]:
-    """Recursively merge YAML mappings, replacing lists and scalar values."""
-    merged: dict[str, object] = dict(base)
-    for key, override_value in override.items():
-        base_value = merged.get(key)
-        if isinstance(base_value, dict) and isinstance(override_value, dict):
-            merged[key] = _deep_merge_mappings(
-                _read_mapping(base_value, key),
-                _read_mapping(override_value, key),
-            )
-        else:
-            merged[key] = override_value
-    return merged
-
-
-def _load_launcher_config(project_dir: str) -> _LauncherConfig:
-    """Load and validate all launcher settings from YAML.
-
-    Args:
-        project_dir: Directory containing the launcher configuration.
-
-    Returns:
-        Fully validated paths, script types, colors, regexes, and ignore rules.
-
-    Raises:
-        FileNotFoundError: If the launcher configuration does not exist.
-        ImportError: If PyYAML or pathspec is unavailable.
-        ValueError: If the YAML structure is invalid.
-    """
-    try:
-        import yaml
-        from pathspec import PathSpec
-    except ImportError as exc:
-        package_name = "PyYAML" if exc.name == "yaml" else "pathspec"
-        raise ImportError(f"Missing Python dependency: {package_name}") from exc
-
-    config_path = os.path.join(project_dir, CONFIG_FILE_NAME)
-    try:
-        with open(config_path, "r", encoding="utf-8") as stream:
-            document = yaml.safe_load(stream)
-    except yaml.YAMLError as exc:
-        raise ValueError(f"invalid YAML in {CONFIG_FILE_NAME}: {exc}") from exc
-
-    root = _read_mapping(document, "root")
-    patch_store = ConfigStore(PATCH_CONFIG_FILE_NAME)
-    if patch_store.path.is_file():
-        root = _deep_merge_mappings(root, patch_store.load())
-
-    launcher = _read_mapping(root.get("launcher"), "launcher")
-    display = _read_mapping(root.get("display"), "display")
-
-    script_root = Paths.resolve_path(
-        _read_required_string(launcher, "script-root", "launcher"), project_dir,
-    )
-    test_settings = _read_mapping(launcher.get("test"), "launcher.test")
-    test_enabled_value = test_settings.get("enabled")
-    if not isinstance(test_enabled_value, bool):
-        raise ValueError("'launcher.test.enabled' must be a boolean")
-
-    test_root: Optional[str] = None
-    test_path_prefix: Optional[str] = None
-    configured_test_root = test_settings.get("test-root")
-    if test_enabled_value or configured_test_root is not None:
-        if not isinstance(configured_test_root, str) or not configured_test_root.strip():
-            raise ValueError("'launcher.test.test-root' must be a non-empty string")
-        configured_test_root = configured_test_root.strip()
-        test_root = Paths.resolve_path(configured_test_root, project_dir)
-        if os.path.isabs(configured_test_root):
-            test_path_prefix = os.path.basename(test_root)
-        else:
-            test_path_prefix = _normalize_relative_path(configured_test_root).rstrip("/")
-
-    requirements_file = Paths.resolve_path(
-        _read_required_string(launcher, "requirements-file", "launcher"), project_dir,
-    )
-
-    excluded_paths = frozenset(
-        _normalize_relative_path(path)
-        for path in _read_pattern_list(
-            launcher.get("excluded-paths"),
-            "launcher.excluded-paths",
-        )
-    )
-
-    script_type_values = _read_mapping(
-        launcher.get("script-types"),
-        "launcher.script-types",
-    )
-    script_types: dict[str, _ScriptTypeConfig] = {}
-    configured_extensions: set[str] = set()
-    for script_type_key in SCRIPT_TYPE_KEYS:
-        type_mapping = _read_mapping(
-            script_type_values.get(script_type_key),
-            f"launcher.script-types.{script_type_key}",
-        )
-        extension = _read_required_string(
-            type_mapping,
-            "extension",
-            f"launcher.script-types.{script_type_key}",
-        )
-        if not extension.startswith(".") or "/" in extension or "\\" in extension:
-            raise ValueError(
-                f"'launcher.script-types.{script_type_key}.extension' "
-                "must be a file extension"
-            )
-        if extension in configured_extensions:
-            raise ValueError(f"duplicate configured script extension: {extension}")
-        configured_extensions.add(extension)
-        color_name = _read_required_string(
-            type_mapping,
-            "color",
-            f"launcher.script-types.{script_type_key}",
-        )
-        script_types[script_type_key] = _ScriptTypeConfig(
-            extension=extension,
-            color=_resolve_config_color(
-                color_name,
-                f"launcher.script-types.{script_type_key}.color",
-            ),
-        )
-
-    default_folder_color_name = _read_required_string(
-        display,
-        "default-folder-color",
-        "display",
-    )
-    test_header_color_name = _read_required_string(
-        display,
-        "test-header-color",
-        "display",
-    )
-    additional_header_color_name = _read_required_string(
-        display,
-        "additional-header-color",
-        "display",
-    )
-
-    script_name_rules = _compile_highlight_rules(
-        root.get("script-name-highlight-pattern"),
-        "script-name-highlight-pattern",
-    )
-    folder_name_rules = _compile_highlight_rules(
-        root.get("folder-name-highlight-pattern"),
-        "folder-name-highlight-pattern",
-    )
-
-    ignore_list = _read_mapping(root.get("ignore-list"), "ignore-list")
-    patterns = _read_pattern_list(
-        ignore_list.get("all-platforms"),
-        "ignore-list.all-platforms",
-    )
-    platform_rules = _read_mapping(
-        ignore_list.get("platform-specific"),
-        "ignore-list.platform-specific",
-    )
-    architecture_rules = _read_mapping(
-        ignore_list.get("arch-specific", {}),
-        "ignore-list.arch-specific",
-    )
-    linux_gui_rules = _read_mapping(
-        ignore_list.get("linux-gui-specific", {}),
-        "ignore-list.linux-gui-specific",
-    )
-    gui_patterns = _read_pattern_list(
-        root.get("gui-tools-list"),
-        "gui-tools-list",
-    )
-
-    platform_key = _platform_key()
-    elevation = root.get("elevation-needed-list")
-    if isinstance(elevation, dict):
-        elevation_patterns = _platform_patterns(elevation, "elevation-needed-list", platform_key)
-    else:
-        elevation_patterns = _read_pattern_list(elevation, "elevation-needed-list")
-    if platform_key is not None:
-        patterns.extend(
-            _read_pattern_list(
-                platform_rules.get(platform_key),
-                f"ignore-list.platform-specific.{platform_key}",
-            )
-        )
-
-        architecture_key = _architecture_key()
-        architecture_platform_rules = _read_mapping(
-            architecture_rules.get(architecture_key, {}),
-            f"ignore-list.arch-specific.{architecture_key}",
-        )
-        patterns.extend(
-            _read_pattern_list(
-                architecture_platform_rules.get(platform_key),
-                f"ignore-list.arch-specific.{architecture_key}.{platform_key}",
-            )
-        )
-
-        if platform_key == "linux":
-            linux_gui_key = System.get_linux_gui()
-            assert linux_gui_key is not None
-            patterns.extend(
-                _read_pattern_list(
-                    linux_gui_rules.get(linux_gui_key),
-                    f"ignore-list.linux-gui-specific.{linux_gui_key}",
-                )
-            )
-            if linux_gui_key == "no-gui":
-                patterns.extend(gui_patterns)
-
-    try:
-        ignore_spec = PathSpec.from_lines("gitwildmatch", patterns)
-        gui_spec = PathSpec.from_lines("gitwildmatch", gui_patterns)
-        elevation_spec = PathSpec.from_lines("gitwildmatch", elevation_patterns)
-    except Exception as exc:
-        raise ValueError(f"invalid Gitignore pattern: {exc}") from exc
-
-    configured_extra_env_paths = _platform_patterns(root.get("extra-env-paths", {}), "extra-env-paths", platform_key)
-    extra_env_paths = Paths.resolve_directories(configured_extra_env_paths, project_dir)
-
-    return _LauncherConfig(
-        script_root=script_root,
-        test_enabled=test_enabled_value,
-        test_root=test_root,
-        test_path_prefix=test_path_prefix,
-        requirements_file=requirements_file,
-        extra_env_paths=extra_env_paths,
-        excluded_paths=excluded_paths,
-        script_types=script_types,
-        default_folder_color=_resolve_config_color(
-            default_folder_color_name,
-            "display.default-folder-color",
-        ),
-        test_header_color=_resolve_config_color(
-            test_header_color_name,
-            "display.test-header-color",
-        ),
-        additional_header_color=_resolve_config_color(
-            additional_header_color_name,
-            "display.additional-header-color",
-        ),
-        script_name_rules=script_name_rules,
-        folder_name_rules=folder_name_rules,
-        ignore_spec=ignore_spec,
-        gui_spec=gui_spec,
-        elevation_spec=elevation_spec,
-    )
-
-
-def _normalize_relative_path(path: str, is_dir: bool = False) -> str:
-    """Normalize a relative path for Gitignore-style matching."""
-    normalized = path.replace("\\", "/")
-    if normalized.startswith("./"):
-        normalized = normalized[2:]
-    if is_dir and not normalized.endswith("/"):
-        normalized = f"{normalized}/"
-    return normalized
-
-
-def _is_ignored(ignore_spec: IgnoreSpec, relative_path: str, is_dir: bool = False) -> bool:
-    """Return whether a path relative to one discovery root is ignored."""
-    return ignore_spec.match_file(_normalize_relative_path(relative_path, is_dir))
-
-
-def _is_valid_script(
-    script_dir: str,
-    script_path: str,
-    config: _LauncherConfig,
-) -> bool:
-    """Return whether a candidate is a supported, non-ignored script."""
-    rel = os.path.relpath(script_path, script_dir)
-    normalized = _normalize_relative_path(rel)
-    if normalized in config.excluded_paths:
-        return False
-    if os.path.basename(script_path).startswith("_"):
-        return False
-    if not script_path.endswith(config.supported_extensions):
-        return False
-    return not _is_ignored(config.ignore_spec, rel)
-
-
-# ============ Interpreter Discovery ============
-
-# ============ Script Discovery ============
-
-def find_scripts(script_dir: str, config: _LauncherConfig) -> list[str]:
-    """Find all runnable scripts, returning relative paths from script_dir.
-
-    Excludes:
-      - paths matched by configured Gitignore-style rules
-      - .sh scripts if bash is not available
-      - .ps1 scripts if pwsh is not available
-      - files whose names start with an underscore
-
-    Gitignore patterns are evaluated relative to ``script_dir``.  All
-    interpreter-supported scripts are retained, including same-stem files with
-    different extensions.
-    """
-    has_bash = Environment.find_bash() is not None
-    has_pwsh = Environment.find_pwsh() is not None
-
-    extensions: list[str] = [config.script_types["python"].extension]
-    if has_bash:
-        extensions.append(config.script_types["bash"].extension)
-    if has_pwsh:
-        extensions.append(config.script_types["powershell"].extension)
-
-    scripts: list[str] = []
-
-    for root, dirs, files in os.walk(script_dir):
-        dirs[:] = [
-            directory
-            for directory in dirs
-            if not _is_ignored(
-                config.ignore_spec,
-                os.path.relpath(os.path.join(root, directory), script_dir),
-                is_dir=True,
-            )
-        ]
-
-        for filename in files:
-            if filename.startswith("_"):
-                continue
-            if any(filename.endswith(ext) for ext in extensions):
-                full = os.path.join(root, filename)
-                rel = os.path.relpath(full, script_dir)
-                if _is_valid_script(script_dir, full, config):
-                    scripts.append(rel)
-
-    scripts.sort()
-    return scripts
-
-
-# ============ Script Resolution ============
 
 def _script_name_matches(
     relative_path: str,
@@ -823,7 +309,7 @@ def show_scripts(
     test_group: Optional[tuple[str, list[str]]] = None,
     additional_groups: Optional[list[tuple[str, list[str]]]] = None,
 ) -> list[str]:
-    """Print all discovery groups and return their launcher selector tokens."""
+    """Print all discovery groups and return exact paths in displayed number order."""
     has_test = bool(test_group and test_group[1])
     has_additional = bool(additional_groups)
     if not scripts and not has_test and not has_additional:
@@ -871,13 +357,13 @@ def show_scripts(
     # ── root scripts ──
     for rel in root_scripts:
         print(f"  {FGray}[{cnt:>{max_digits}}]{CRst}: {_format_script_path(rel, config)}")
-        all_scripts.append(f"@0:{rel}")
+        all_scripts.append(os.path.join(script_dir, rel))
         cnt += 1
 
     # ── subfolder scripts (no header) ──
     for rel in sub_scripts:
         print(f"  {FGray}[{cnt:>{max_digits}}]{CRst}: {_format_script_path(rel, config)}")
-        all_scripts.append(f"@0:{rel}")
+        all_scripts.append(os.path.join(script_dir, rel))
         cnt += 1
 
     # ── configured test scripts ──
@@ -889,18 +375,18 @@ def show_scripts(
                 f"  {FGray}[{cnt:>{max_digits}}]{CRst}: "
                 f"{_format_script_path(rel, config, config.test_path_prefix)}"
             )
-            all_scripts.append(f"@test:{rel}")
+            all_scripts.append(os.path.join(test_group[0], rel))
             cnt += 1
 
     # ── additional scripts ──
     if additional_groups:
-        for group_idx, (_, add_scripts) in enumerate(additional_groups):
+        for group_idx, (directory, add_scripts) in enumerate(additional_groups):
             display_idx = group_idx + 1
             print()
             print(f"  {config.additional_header_color}─── Additional [{display_idx}] ───{CRst}")
             for rel in add_scripts:
                 print(f"  {FGray}[{cnt:>{max_digits}}]{CRst}: {_format_script_path(rel, config)}")
-                all_scripts.append(f"@{display_idx}:{rel}")
+                all_scripts.append(os.path.join(directory, rel))
                 cnt += 1
 
     Console.print_separator(width=60, color_ansi_esc=None, indent=2)
@@ -910,102 +396,7 @@ def show_scripts(
     return all_scripts
 
 
-# ============ Script Execution ============
-
-def run_py_script(script_path: str, args: list[str]) -> int:
-    """Load the tool in the running Python environment and call its main entry."""
-    abs_path = os.path.abspath(script_path)
-    sys.argv = [script_path, *args]
-    sys.path.insert(0, os.path.dirname(abs_path))
-    module_name = "_entry_" + abs_path \
-        .replace(os.sep, "_") \
-        .replace(".", "_") \
-        .replace("-", "_") \
-        .lstrip("_")
-
-    spec = importlib.util.spec_from_file_location(module_name, abs_path)
-    if spec is None or spec.loader is None:
-        print(f"{FLRed}Cannot load script: {abs_path}{CRst}", file=sys.stderr)
-        return 1
-
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
-
-    try:
-        spec.loader.exec_module(module)
-    except Exception as e:
-        print(f"{FLRed}Error loading script {abs_path}: {e}{CRst}", file=sys.stderr)
-        return 1
-
-    if not hasattr(module, "main"):
-        print(f"{FLRed}Script has no main() function: {abs_path}{CRst}", file=sys.stderr)
-        return 1
-
-    try:
-        return module.main()
-    except SystemExit as e:
-        if e.code is None:
-            return 0
-        if isinstance(e.code, int):
-            return e.code
-        return 1
-
-
-def run_sh_script(script_path: str, args: list[str]) -> int:
-    """Execute a .sh script via bash."""
-    bash = Environment.find_bash()
-    if bash is None:
-        print(f"{FLRed}Cannot find bash interpreter{CRst}", file=sys.stderr)
-        return 1
-    result = subprocess.run([bash, script_path] + args, check=False)
-    return result.returncode
-
-
-def run_ps1_script(script_path: str, args: list[str]) -> int:
-    """Execute a .ps1 script via PowerShell."""
-    pwsh = Environment.find_pwsh()
-    if pwsh is None:
-        print(f"{FLRed}Cannot find PowerShell interpreter (pwsh/powershell){CRst}", file=sys.stderr)
-        return 1
-    result = subprocess.run(
-        [pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script_path] + args,
-        check=False,
-    )
-    return result.returncode
-
-
 # ============ Main ============
-
-def _resolve_additional_directories(
-    project_dir: str,
-    config: _LauncherConfig,
-) -> list[str]:
-    """Resolve and deduplicate configured additional script directories.
-
-    Args:
-        project_dir: Base directory for resolving relative entries.
-        config: Validated repository launcher settings.
-
-    Returns:
-        Existing absolute directories in user configuration order.
-
-    Side effects:
-        Prints a warning for each configured path that is not a directory.
-    """
-    entries = ConfigStore(LAUNCHER_CONFIG).load().get("additional-paths", [])
-    if not isinstance(entries, list) or not all(isinstance(entry, str) and entry.strip() for entry in entries):
-        raise ValueError("launcher.yaml additional-paths must be a list of nonempty paths")
-
-    def warn_missing(directory: str) -> None:
-        """Keep the launcher's warning format while sharing directory resolution."""
-        print(
-            f"{FLYellow}Ignoring missing additional directory:{CRst} "
-            f"{FGray}{directory}{CRst}",
-            file=sys.stderr,
-        )
-
-    return list(Paths.resolve_directories(entries, project_dir, on_missing=warn_missing))
-
 
 def main() -> int:
     Console.initialize_ansi_output()
@@ -1078,11 +469,11 @@ def main() -> int:
     show_list = (
         script_name is None
         or script_name == "--list"
-        or script_name.isdigit()
+        or script_name.isdecimal()
     )
 
     if show_list:
-        all_rel = show_scripts(
+        numbered_paths = show_scripts(
             script_dir,
             scripts,
             config,
@@ -1092,9 +483,7 @@ def main() -> int:
 
         if script_name == "--list":
             return 0
-        if "--list" in remaining_args:
-            return 0
-        if not all_rel:
+        if not numbered_paths and script_name is None:
             return 0
 
         print(f"\nAll of the python scripts support argument {FLCyan}--help{CRst} for usage details.")
@@ -1107,7 +496,7 @@ def main() -> int:
         script_path: Optional[str] = None
         command_line_parts = (
             [script_name, *remaining_args]
-            if script_name is not None and script_name.isdigit()
+            if script_name is not None
             else None
         )
         while True:
@@ -1119,16 +508,17 @@ def main() -> int:
                 print(f"\n({FLGreen}c{CRst}: config directory; {FLYellow}Enter{CRst}: exit)")
                 print(f"{FLYellow}Enter number or script name to execute{CRst}: ", end="")
                 try:
-                    choice_line = Input.prompt("")
+                    parts = split_arguments(input())
                 except EOFError:
                     print()
                     Console.print_exit_message("Bye.")
                     return 0
-
-                if not choice_line:
+                except ValueError as exc:
+                    print(f"{FLRed}Invalid arguments:{CRst} {exc}", file=sys.stderr)
+                    continue
+                if not parts:
                     Console.print_exit_message("Bye.")
                     return 0
-                parts = choice_line.split()
                 if len(parts) == 1 and parts[0].casefold() == "c":
                     try:
                         System.open_with_default_app(str(ConfigStore(LAUNCHER_CONFIG).path.parent))
@@ -1140,14 +530,15 @@ def main() -> int:
             first_token = parts[0]
             remaining_args = parts[1:]
 
-            if first_token.isdigit():
-                idx = int(first_token)
-                if idx < 0 or idx >= len(all_rel):
-                    print(f"{FLRed}Invalid selection: {idx}{CRst}", file=sys.stderr)
+            if first_token.isdecimal():
+                try:
+                    script_path = numbered_paths[int(first_token)]
+                except (ValueError, IndexError):
+                    print(f"{FLRed}Invalid selection: {first_token}{CRst}", file=sys.stderr)
                     if noninteractive_choice:
                         return 1
                     continue
-                first_token = all_rel[idx]
+                break
 
             script_path = _resolve_with_groups(
                 first_token,
@@ -1159,8 +550,6 @@ def main() -> int:
             )
             if script_path is None:
                 print(f"{FLRed}Cannot find script: `{first_token}`{CRst}", file=sys.stderr)
-                if noninteractive_choice:
-                    return 1
                 continue
             break
 
@@ -1185,23 +574,10 @@ def main() -> int:
 
     print(f"{FLYellow}Resolved script path:{CRst} {FLGreen}{script_path}{CRst}")
 
-    if script_path.endswith(config.script_types["python"].extension):
-        print()
-        if project_dir not in sys.path:
-            sys.path.insert(0, project_dir)
-        return run_py_script(script_path, remaining_args)
-
-    if script_path.endswith(config.script_types["bash"].extension):
-        print()
-        return run_sh_script(script_path, remaining_args)
-
-    if script_path.endswith(config.script_types["powershell"].extension):
-        print()
-        return run_ps1_script(script_path, remaining_args)
-
-    ext = os.path.splitext(script_path)[1]
-    print(f"{FLRed}Unsupported script type: `{ext}`{CRst}", file=sys.stderr)
-    return 1
+    print()
+    if project_dir not in sys.path:
+        sys.path.insert(0, project_dir)
+    return execute(script_path, remaining_args, config)
 
 
 if __name__ == "__main__":

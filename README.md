@@ -79,7 +79,7 @@ Most scripts support both interactive mode and command-line arguments. Run `pyth
 
 - **Conda and Python environments:**
 
-  - This project **uses Conda's Python by default**, with the **`base` environment**.
+  - The launchers prefer the bundled Python. When using Conda, the default environment is `base`.
 
   - If Conda is not installed, **Miniconda is recommended** because it is much smaller than Anaconda.
 
@@ -89,7 +89,7 @@ Most scripts support both interactive mode and command-line arguments. Run `pyth
 
     - **Launcher dependencies (required):**
 
-      `PyYAML`, `pathspec`
+      Both launchers require `PyYAML` and `pathspec`. The GUI launcher also requires `PySide6` and `filelock`, plus `pywin32` on Windows.
 
     - See the [Script List](#script-list) for each tool's dependencies.
 
@@ -120,7 +120,7 @@ Most scripts support both interactive mode and command-line arguments. Run `pyth
 
   - **PowerShell 7** is recommended instead of the built-in Windows PowerShell 5.
 
-  - Scripts marked `[SUDO]` run with administrator privileges in the current terminal. Windows first tries `gsudo`, then Windows sudo in inline mode, and finally the system UAC prompt. You can install [gsudo](https://github.com/gerardog/gsudo) with `scoop install gsudo`.
+  - Scripts marked `[SUDO]` require administrator privileges on Windows. Windows first tries `gsudo`, then Windows sudo in inline mode, and finally the system UAC prompt. You can install [gsudo](https://github.com/gerardog/gsudo) with `scoop install gsudo`.
 
   - For Bash support, **install Git**. At startup, the launcher derives the Git Bash path from the location of the `git` command.
 
@@ -134,7 +134,7 @@ Most scripts support both interactive mode and command-line arguments. Run `pyth
 - **Linux:**
 
   - On headless Linux systems, the launcher hides tools that require a graphical session, including GUI applications and screenshot tools.
-  - Some keyboard-hook and screenshot scripts support X11 but not Wayland. The launcher hides them under Wayland.
+  - Some keyboard-hook and screenshot tools require X11. On Wayland, the command-line launcher hides these tools and the GUI launcher shows them in gray.
 
 - **Other:**
 
@@ -180,47 +180,39 @@ Core utility package: `utils/` — shared console, environment, system, path, in
 
 ### Using the Launcher
 
-```bash
-# Interactive mode: list supported scripts and select one by number or name
-./run-script.sh                                # Linux/macOS
-.\run-script.ps1                               # Windows
+The GUI and command-line launchers share the same configuration file. Use the entries below from the project directory or an extracted release. The wrappers look first for the bundled Python in `deps/python/`, then for Conda. They read the Conda environment name from `~/.config/PersonalScripts/conda-env.txt` and use `base` if the file is missing or empty. If Conda is unavailable, they use Python on `PATH`.
 
-# Run a named script directly and pass through arguments
-./run-script.sh <script-name> [arguments...]   # Linux/macOS
-.\run-script.ps1 <script-name> [arguments...]  # Windows
+| Platform | GUI launcher | Command-line launcher |
+| --- | --- | --- |
+| Windows | Double-click `run-script-gui.bat` or run `.\run-script-gui.ps1` in PowerShell | Double-click `run-script.bat` or run `.\run-script.ps1` in PowerShell |
+| macOS | Double-click `run-script-gui.command` in Finder or run `./run-script-gui.sh` in Terminal | Double-click `run-script.command` in Finder or run `./run-script.sh` in Terminal |
+| Linux | Run `./run-script-gui.sh` in a desktop session | Run `./run-script.sh` in a terminal |
 
-# List available scripts only
-./run-script.sh --list                         # Linux/macOS
-.\run-script.ps1 --list                        # Windows
-```
+#### GUI Launcher `run-script-gui.py`
 
-**Launcher features:**
+Browse every tool on the **All** tab or choose a category. The last tab, **platform-specified**, groups tools specific to Windows, Linux, or macOS. The **Category** column shows each tool’s original group. For example, `macos/ntfs-3g-mount-manager.py` also appears on the **Filesystem** tab, and its category is still `macos`. Hover over a grayed-out row to see why the tool is unavailable. `[GUI]` marks graphical tools, and `[SUDO]` marks tools that require elevated privileges on the current platform.
 
-- **Launcher entry points.** Run `./run-script.ps1` on **Windows** or `./run-script.sh` on **Linux/macOS**. Both wrappers locate Python and start `./run-script.py`.
-- At startup, the launcher detects the platform and architecture and checks for Conda, Python, PowerShell and Bash. On Linux it also shows the graphical environment (`no-gui`, `x11` or `wayland`).
-  - The wrappers look for Python in `./deps/python` first.
-  - If there is no bundled interpreter, they look for Conda and read one environment name from `~/.config/PersonalScripts/conda-env.txt` (UTF-8). A missing or blank file selects `base`.
-  - If Conda is unavailable, they use Python on `PATH`.
-  - Running `python run-script.py` directly uses that same interpreter for all Python tools.
-- When started **without arguments**, the launcher **lists the scripts supported on the current platform and architecture**. **Select a script with the keyboard** to run it and pass along any arguments.
-  - Select a script by **number** or **name**, such as `15`, `macos/ntfs-3g-mount-manager.py`, or `ntfs-3g-mount-manager`.
-  - The launcher marks tools listed in `gui-tools-list` in `launcher-config.yaml` with `[GUI]` and hides them on Linux without a desktop. It marks tools in `elevation-needed-list` with `[SUDO]`.
-  - Arguments after the number or name are passed to the target script, such as `15 --help`, `macos/display-manager --list`, or `display-manager --list`.
-- When started **with arguments**, the launcher finds the requested script and **passes through all remaining arguments**. It runs the target directly without printing the supported-script list.
-  For example, `run-script.sh ntfs-3g-mount-manager --list` finds `macos/ntfs-3g-mount-manager`, runs it, and passes `--list` to it.
-- You may **omit parent directories and enter only a script name**. For example, `ntfs-3g-mount-manager` is found recursively and launches the same script as `macos/ntfs-3g-mount-manager`.
-  If multiple directories contain scripts with the same name, the launcher asks you to select the target by number.
-  - Note: omit the `tools` level because recursive search begins inside `./tools`.
-- File extensions may also be omitted. For example, `macos/ntfs-3g-mount-manager.py` can be entered as `ntfs-3g-mount-manager` or `macos/ntfs-3g-mount-manager`.
-  If scripts share the same name but use different extensions, the launcher asks you to select the target by number.
-- **Scripts can be hidden from the list for selected platforms, environments, or architectures.** In `launcher-config.yaml`, filtering supports operating systems (`windows`/`linux`/`macos`), Linux graphical environments (`no-gui`/`x11`/`wayland`), and processor architectures (`x86`/`x86_64`/`armv7`/`arm64`).
-  - To customize `launcher-config.yaml`, put the settings you want to override in `~/.config/PersonalScripts/launcher-config.patch.yaml`. The launcher loads it automatically at startup.
-  - Interpreter-aware filtering hides `.sh` scripts when `bash` is unavailable and `.ps1` scripts when `pwsh` is unavailable.
-- The **Test group is disabled by default**. Set `launcher.test.enabled` to `true` to show configured test directories as a separate `Test` group and include their scripts in bare-name searches. Use `test/<name>` or `@test:<name>` to target a test script explicitly.
-- **`additional-paths` in `~/.config/PersonalScripts/launcher.yaml`** lists additional script directories.
-  Use a YAML list of directories. Relative paths are resolved from the project root. Each directory appears as `─── Additional [N] ───`, where N starts at 1, and uses the same configurable ignore rules.
-  Use an **`@N:` prefix** to select the script source explicitly: `@0:` is the main directory, `@1:` is the first additional directory (`Additional [1]`), and so on. Bare-name searches cover all groups; `@N:` limits the same matching rules to one group. Multiple valid matches are displayed as numbered `@N:` paths. This syntax also works on the command line, for example `python run-script.py @1:test.py`.
-- Extract the archive from `BUILD/` and run `run-script.ps1` or `./run-script.sh`. The bundle contains the tracked tools and utilities with their current working-tree contents. Individual tools may also require platform software or downloadable resources.
+Double-click a tool or select it and click **Run** to start it in a new process with the launcher’s current privileges. **Run Unelevated** starts the tool as a standard user. The tool can still request elevation if it needs administrator privileges. Enter any extra arguments in **Arguments**, enclosing paths that contain spaces in double quotes. The field clears after a successful launch.
+
+On Windows, **Launcher → Prefer Windows Terminal** sets a saved preference for opening command-line tools in Windows Terminal. Choose **Launcher → Install Shortcut** to add the GUI launcher to your Windows Start menu or to `~/Applications/` on macOS.
+
+#### Command-Line Launcher `run-script.py`
+
+With no arguments, the launcher lists the tools available for your operating system, architecture, and desktop session. Enter a number or script name to run a tool. You can include arguments in the same input, such as `15 --help`. If you know the script name, supply it directly on the command line. The launcher passes the remaining arguments through to the tool.
+
+| Task | Windows PowerShell | macOS / Linux |
+| --- | --- | --- |
+| List available tools | `.\run-script.ps1 --list` | `./run-script.sh --list` |
+| Show help for a tool | `.\run-script.ps1 http-server --help` | `./run-script.sh http-server --help` |
+| Serve the current directory on localhost | `.\run-script.ps1 http-server . --bind 127.0.0.1 --port 8080` | `./run-script.sh http-server . --bind 127.0.0.1 --port 8080` |
+
+You can omit directories and file extensions. For example, `http-server` and `network/http-server.py` select the same tool. If several scripts match, the launcher lists them so you can choose one. To narrow the search, prefix the name with `@0:` for the main script directory, `@1:` for the first additional group, or `@test:` for the test group when enabled. Run `python run-script.py --env-info --list` to inspect the interpreter and shell environment.
+
+#### Shared Launcher Configuration
+
+Both launchers read tool directories, platform filters, and GUI and elevation markers from [launcher-config.yaml](./launcher-config.yaml). Put personal overrides in `~/.config/PersonalScripts/launcher-config.patch.yaml`. Use `category-aliases` to list a tool under additional GUI tabs that correspond to existing directory categories.
+
+To include your own script directories, add them to the `additional-paths` list in `~/.config/PersonalScripts/launcher.yaml`. Relative paths are resolved from the project root. Each additional directory appears as **Additional [N]**. The test group is disabled by default. Set `launcher.test.enabled` to `true` in your personal overrides to show **Test**.
 
 ### Other Features
 
