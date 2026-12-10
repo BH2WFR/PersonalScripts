@@ -7,9 +7,14 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from launcher.process import ROOT, invoking_uid, windows_python
+
+if TYPE_CHECKING:
+    # These COM interface types are supplied only by the pywin32 stubs.
+    from _win32typing import PyIPersistFile, PyIShellLink  # pyright: ignore[reportMissingModuleSource]
 
 NAME = "PersonalScripts Launcher"
 BUNDLE_ID = "org.personalscripts.launcher"
@@ -18,14 +23,18 @@ BUNDLE_ID = "org.personalscripts.launcher"
 def windows_shortcut(programs: Path) -> Path:
     """Create or refresh our GUI shortcut in the user's Programs folder."""
     import pythoncom
-    from win32com.shell import shell
+    from win32com import storagecon
+    from win32comext.shell import shell
 
     programs.mkdir(exist_ok=True, parents=True)
     target = programs / f"{NAME}.lnk"
-    link = pythoncom.CoCreateInstance(shell.CLSID_ShellLink, None, pythoncom.CLSCTX_INPROC_SERVER, shell.IID_IShellLink)
-    file = link.QueryInterface(pythoncom.IID_IPersistFile)
+    interface = pythoncom.CoCreateInstance(
+        shell.CLSID_ShellLink, None, pythoncom.CLSCTX_INPROC_SERVER, shell.IID_IShellLink
+    )
+    link = cast("PyIShellLink", interface)
+    file = cast("PyIPersistFile", interface.QueryInterface(pythoncom.IID_IPersistFile))
     if target.exists():
-        file.Load(str(target))
+        file.Load(str(target), storagecon.STGM_READ)
         if link.GetDescription() != NAME:
             raise FileExistsError(f"A different shortcut already exists at {target}.")
     link.SetPath(str(windows_python(True)))
@@ -70,8 +79,8 @@ def mac_shortcut(applications: Path) -> Path:
 def install_shortcut() -> Path:
     """Install the GUI for the current Windows user or invoking macOS user."""
     if os.name == "nt":
-        from win32com.shell import shell, shellcon
-        return windows_shortcut(Path(shell.SHGetFolderPath(0, shellcon.CSIDL_PROGRAMS, None, 0)))
+        from win32comext.shell import shell, shellcon
+        return windows_shortcut(Path(shell.SHGetFolderPath(0, shellcon.CSIDL_PROGRAMS, 0, 0)))
     if sys.platform == "darwin":
         if os.geteuid() == 0:
             import pwd

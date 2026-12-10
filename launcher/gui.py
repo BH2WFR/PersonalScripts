@@ -177,19 +177,30 @@ class Launcher:
         self.store = ConfigStore(LAUNCHER_CONFIG)
         ConfigStore.initialize()
         self.store.ensure({"additional-paths": []})
-        self.window = QUiLoader().load(str(Path(__file__).with_name("window.ui")))
-        self.table = self.window.findChild(QtWidgets.QTableWidget, "tools")
-        self.tabs = self.window.findChild(QtWidgets.QTabWidget, "categories")
+        window = QUiLoader().load(str(Path(__file__).with_name("window.ui")))
+        if not isinstance(window, QtWidgets.QMainWindow):
+            raise RuntimeError("window.ui must define a QMainWindow.")
+        self.window = window
+
+        def required[T: QtCore.QObject](kind: type[T], name: str) -> T:
+            child = window.findChild(kind, name)
+            if child is None:
+                raise RuntimeError(f"window.ui requires a {kind.__name__} named '{name}'.")
+            return child
+
+        main_layout = required(QtWidgets.QVBoxLayout, "mainLayout")
+        self.table = required(QtWidgets.QTableWidget, "tools")
+        self.tabs = required(QtWidgets.QTabWidget, "categories")
         self.tab_rows: dict[str, set[int]] = {}
-        toolbar = self.window.findChild(QtWidgets.QToolBar, "launcherToolbar")
-        self.terminal = self.window.findChild(QtGui.QAction, "terminal")
+        toolbar = required(QtWidgets.QToolBar, "launcherToolbar")
+        self.terminal = required(QtGui.QAction, "terminal")
         self.terminal.setVisible(os.name == "nt")
         if os.name == "nt" or sys.platform == "darwin":
             menu_button = QtWidgets.QToolButton(toolbar)
             menu_button.setText("Launcher")
             menu_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
             menu = QtWidgets.QMenu(menu_button)
-            install = self.window.findChild(QtGui.QAction, "installShortcut")
+            install = required(QtGui.QAction, "installShortcut")
             install.triggered.connect(self.install)
             menu.addAction(install)
             menu.addAction(self.terminal)
@@ -212,10 +223,10 @@ class Launcher:
         self.search_text.editingFinished.connect(self.apply_search)
         self.search_text.textChanged.connect(self.reset_search_if_empty)
         self.search_button.clicked.connect(self.apply_search)
-        self.arguments = self.window.findChild(QtWidgets.QLineEdit, "arguments")
+        self.arguments = required(QtWidgets.QLineEdit, "arguments")
         self.arguments.setFont(monospace_ui_font())
-        self.run = self.window.findChild(QtWidgets.QPushButton, "run")
-        self.unelevated = self.window.findChild(QtWidgets.QPushButton, "unelevated")
+        self.run = required(QtWidgets.QPushButton, "run")
+        self.unelevated = required(QtWidgets.QPushButton, "unelevated")
         self.entries: list[tuple[Path, Tool]] = []
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
@@ -236,7 +247,7 @@ class Launcher:
         self.tabs.currentChanged.connect(self.show_category)
         self.tabs.tabBar().hide()
         self.category_bar = CategoryBar(self.tabs)
-        self.window.centralWidget().layout().insertWidget(0, self.category_bar)
+        main_layout.insertWidget(0, self.category_bar)
         self.refresh_colors()
         on_theme_change(self.table, self.refresh_colors)
         self.selection_changed()
@@ -292,8 +303,14 @@ class Launcher:
 
     def show_category(self, index: int) -> None:
         """Move the shared list into the active tab and show only its members."""
+        page = self.tabs.widget(index)
+        if page is None:
+            return
+        layout = page.layout()
+        if layout is None:
+            raise RuntimeError(f"Missing layout for category '{self.tabs.tabText(index)}'.")
         self.table.clearSelection()
-        self.tabs.widget(index).layout().addWidget(self.table)
+        layout.addWidget(self.table)
         self.filter_rows()
         self.table.scrollToTop()
         self.table.show()
@@ -320,7 +337,7 @@ class Launcher:
             in_tab = members is None or row in members
             matches = pattern is None or pattern.search(path.name) is not None
             hidden = not (in_tab and matches)
-            if hidden and self.table.item(row, 0).isSelected():
+            if hidden and self._cell(row, 0).isSelected():
                 self.table.clearSelection()
             self.table.setRowHidden(row, hidden)
 
@@ -333,16 +350,23 @@ class Launcher:
         for row, (_, tool) in enumerate(self.entries):
             if tool.unavailable:
                 continue
-            item = self.table.item(row, 0)
+            item = self._cell(row, 0)
             category = item.text()
             if category not in category_colors:
                 category_colors[category] = palette[len(category_colors) % len(palette)]
             item.setForeground(category_colors[category])
             if tool.gui:
-                self.table.item(row, 1).setForeground(gui)
-                self.table.item(row, 2).setForeground(gui)
+                self._cell(row, 1).setForeground(gui)
+                self._cell(row, 2).setForeground(gui)
             if tool.elevated:
-                self.table.item(row, 3).setForeground(elevated)
+                self._cell(row, 3).setForeground(elevated)
+
+    def _cell(self, row: int, column: int) -> QtWidgets.QTableWidgetItem:
+        """Return a cell created by populate()."""
+        item = self.table.item(row, column)
+        if item is None:
+            raise RuntimeError(f"Missing launcher table item at row {row}, column {column}.")
+        return item
 
     def selected(self) -> tuple[Path, Tool] | None:
         rows = self.table.selectionModel().selectedRows()

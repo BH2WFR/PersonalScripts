@@ -65,9 +65,9 @@ def _desktop_shell_execute(command: list[str]) -> None:
             if win32security.GetTokenInformation(token, win32security.TokenElevation):
                 raise OSError("The desktop Explorer session is elevated.")
         finally:
-            token.Close()
+            win32api.CloseHandle(token)
     finally:
-        process.Close()
+        win32api.CloseHandle(process)
     desktop.Document.Application.ShellExecute(command[0], subprocess.list2cmdline(command[1:]), str(ROOT), "open", 1)
 
 
