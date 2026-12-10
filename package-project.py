@@ -58,6 +58,13 @@ def interpreter(directory: Path) -> Path:
     return directory / ("python.exe" if os.name == "nt" else "bin/python3")
 
 
+def runtime_missing() -> bool:
+    """Return whether the runtime path is absent or an empty directory."""
+    if RUNTIME.is_symlink() or RUNTIME.is_junction():
+        return False
+    return not RUNTIME.exists() or (RUNTIME.is_dir() and not any(RUNTIME.iterdir()))
+
+
 @contextmanager
 def staging_directory(parent: Path, prefix: str) -> Iterator[Path]:
     """Stage beside the destination so published files inherit its normal permissions."""
@@ -94,10 +101,11 @@ def prepare_runtime(refresh: bool) -> None:
     runtime_id = f"v2 {TARGET} cpython-{PYTHON_VERSION}"
     signature = f"{runtime_id} {hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()}\n"
     marker = RUNTIME / RECEIPT
-    if RUNTIME.is_symlink() or RUNTIME.is_junction() or (RUNTIME.exists() and not marker.is_file()):
+    missing = runtime_missing()
+    if not missing and (RUNTIME.is_symlink() or RUNTIME.is_junction() or not marker.is_file()):
         raise ValueError(f"{RUNTIME} already exists outside this packager's management.")
-    receipt = marker.read_text(encoding="utf-8") if marker.is_file() else ""
-    if RUNTIME.exists() and not refresh:
+    if not missing and not refresh:
+        receipt = marker.read_text(encoding="utf-8")
         if not receipt.startswith(runtime_id + " ") or not interpreter(RUNTIME).is_file():
             raise ValueError("The existing runtime is incompatible or incomplete. Rebuild it with "
                              "conda run -n base python package-project.py build-runtime --refresh")
@@ -192,7 +200,7 @@ def main() -> int:
     task = args.command or "package"
     if interactive:
         task = Menu.select([
-            MenuOption(["1"], "Update portable runtime dependencies", "build-runtime"),
+            MenuOption(["1"], "Update or create the portable Python environment", "build-runtime"),
             MenuOption(["2"], "Create a project release archive", "package"),
             MenuOption(["3"], "Rebuild Python runtime and create release archive", "rebuild-package"),
         ], prompt="Select a task (Enter to exit)")
@@ -224,6 +232,13 @@ def main() -> int:
     try:
         BUILD.mkdir(exist_ok=True)
         with FileLock(BUILD / "package-project.lock", timeout=0):
+            if interactive and not package and runtime_missing():
+                create = Menu.select([
+                    MenuOption(["Y"], "Create the portable Python environment", True),
+                    MenuOption(["N"], "Cancel", False),
+                ], prompt="No portable Python environment found in deps/python. Create one?", default_key="N")
+                if create is not True:
+                    return 0
             prepare_runtime(refresh=refresh)
             if not package:
                 print(f"{FLGreen}Runtime ready:{CRst} {FGray}{RUNTIME}{CRst}")
@@ -245,4 +260,3 @@ if __name__ == "__main__":
         sys.exit(main())
     except KeyboardInterrupt:
         Console.print_keyboard_interrupt_message_and_exit()
-

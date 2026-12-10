@@ -43,6 +43,9 @@ class ReleaseTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as folder:
             build = Path(folder)
+            runtime = build / "python"
+            runtime.mkdir()
+            (runtime / builder.RECEIPT).touch()
             archive = build / "fixture.zip"
             archive.touch()
             for args, answers, refresh, resources in cases:
@@ -52,7 +55,7 @@ class ReleaseTests(unittest.TestCase):
                     patch("builtins.input", side_effect=answers) as prompt,
                     patch.object(builder.Environment, "get_conda_env", return_value="base"),
                     patch.object(builder.Environment, "check_commands", return_value=True),
-                    patch.object(builder, "BUILD", build),
+                    patch.multiple(builder, BUILD=build, RUNTIME=runtime),
                     patch.object(builder, "prepare_runtime") as prepare,
                     patch.object(builder, "write_archive", return_value=archive) as write,
                     redirect_stdout(io.StringIO()),
@@ -67,6 +70,43 @@ class ReleaseTests(unittest.TestCase):
                         write.assert_not_called()
                     else:
                         write.assert_called_once_with(resources)
+
+    def test_menu_creates_missing_runtime_only_after_confirmation(self) -> None:
+        def stage_python(command: list[str | Path], *, check: bool) -> None:
+            self.assertTrue(check)
+            self.assertEqual(command[:3], ["uv", "python", "install"])
+            stage = Path(command[command.index("--install-dir") + 1])
+            python = builder.interpreter(stage / "cpython-test")
+            python.parent.mkdir(parents=True)
+            python.touch()
+
+        for existing_directory, answer in ((False, "y"), (True, "y"), (False, "n"), (True, "")):
+            with self.subTest(existing_directory=existing_directory, answer=answer), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                runtime = root / "deps" / "python"
+                if existing_directory:
+                    runtime.mkdir(parents=True)
+                with (
+                    patch.object(sys, "argv", ["package-project.py"]),
+                    patch("builtins.input", side_effect=["1", answer]) as prompt,
+                    patch.object(builder.Environment, "check_commands", return_value=True),
+                    patch.multiple(builder, BUILD=root / "BUILD", RUNTIME=runtime),
+                    patch.object(builder.subprocess, "run", side_effect=stage_python) as run,
+                    patch.object(builder, "install_runtime_dependencies"),
+                    patch.object(builder, "check_runtime"),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(builder.main(), 0)
+                    self.assertEqual(prompt.call_count, 2)
+                    self.assertIn("No portable Python environment found in deps/python. Create one?", prompt.call_args.args[0])
+                    if answer == "y":
+                        run.assert_called_once()
+                        self.assertTrue(builder.interpreter(runtime).is_file())
+                    else:
+                        run.assert_not_called()
+                        self.assertEqual(runtime.exists(), existing_directory)
+                        if existing_directory:
+                            self.assertEqual(list(runtime.iterdir()), [])
 
     def test_invalid_command_combinations_exit_before_work(self) -> None:
         for args in (["unknown"], ["build-runtime", "--with-resources"]):

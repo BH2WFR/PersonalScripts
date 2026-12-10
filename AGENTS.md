@@ -7,7 +7,10 @@ After context compaction, reread this file before project work.
 ## Project baseline
 
 - If a project instruction conflicts with a practical requirement or the current project, is outdated, or has a better alternative, raise it with the user, explain why, and discuss how to revise it.
-- Target Python 3.13+; the project development environment is Conda `base`.
+- Target Python 3.13+. When launching project scripts or selecting an IDE
+  interpreter, prefer the bundled Python in `deps/python/` (`python.exe` on
+  Windows, `bin/python3` on macOS and Linux). If the bundled Python is
+  unavailable, Conda `base` is an allowed fallback.
 - Project text files use UTF-8 without BOM. Preserve existing line endings;
   new cross-platform files use LF, while Windows-only scripts may use CRLF.
 - Windows support starts at Windows 10; do not add legacy Windows fallbacks.
@@ -28,7 +31,7 @@ After context compaction, reread this file before project work.
   artifacts. All three are gitignored.
 - Root `run-script.py` discovers and launches scripts; `package-project.py`
   packages the working tree and a shared portable runtime.
-  Run `package-project.py` only when the user explicitly requests packaging. Use Conda for routine development and verification.
+  Run `package-project.py` only when the user explicitly requests packaging.
 - Some tools can also be launched by hotkeys handled by Karabiner-Elements on macOS or AutoHotkey on Windows.
 - Root `launcher-config.yaml` defines launcher discovery rules;
   `~/.config/PersonalScripts/launcher-config.patch.yaml` holds optional overrides. User
@@ -40,6 +43,8 @@ After context compaction, reread this file before project work.
   unnecessary comments when editing `launcher-config.yaml`.
 - Read the affected module/package's README and sample configuration as needed.
   Keep implementation details there rather than expanding this project prompt.
+
+With Conda as the fallback:
 
 ```text
 conda run -n base python run-script.py --list
