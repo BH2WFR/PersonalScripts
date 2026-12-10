@@ -53,6 +53,9 @@ _INVALID_FILE_ATTRIBUTES      = 0xFFFFFFFF
 _kernel32 = ctypes.windll.kernel32
 _shell32  = ctypes.windll.shell32
 
+_kernel32.GetFileAttributesW.argtypes = [ctypes.c_wchar_p]
+_kernel32.GetFileAttributesW.restype = ctypes.c_uint32
+
 _shell32.SHEmptyRecycleBinW.argtypes = [
     ctypes.c_void_p,
     ctypes.c_wchar_p,
@@ -82,7 +85,7 @@ def _is_reparse_point(path: str) -> bool:
     """True when *path* is a junction, symlink, or other reparse point.
 
     Uses the Win32 ``GetFileAttributesW`` API (the canonical check on Windows)
-    with ``os.path.islink()`` as a fallback.
+    with a symlink and junction check as a fallback.
     """
     try:
         attrs = _kernel32.GetFileAttributesW(path)
@@ -90,8 +93,7 @@ def _is_reparse_point(path: str) -> bool:
             return bool(attrs & _FILE_ATTRIBUTE_REPARSE_POINT)
     except Exception:
         pass
-    # Fallback: os.path.islink() covers symlinks and symlinkd on Windows.
-    return os.path.islink(path)
+    return Paths.is_symlink_or_junction(path)
 
 
 def _count_tree_without_following_reparse(path: str) -> tuple[int, int, int]:

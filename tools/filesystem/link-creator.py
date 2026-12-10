@@ -66,7 +66,7 @@ def main() -> int:
     others: list[str] = []
 
     for p in paths:
-        if os.path.islink(p):
+        if Paths.is_symlink_or_junction(p):
             others.append(p)
         elif os.path.isfile(p):
             files.append(p)
@@ -160,7 +160,7 @@ def main() -> int:
         _dirs: list[str] = []
         for entry in os.listdir(mirror_source_dir):
             entry_path = os.path.join(mirror_source_dir, entry)
-            if os.path.islink(entry_path):
+            if Paths.is_symlink_or_junction(entry_path):
                 print(f"  {FGray}SKIP (special): {entry}{CRst}")
             elif os.path.isfile(entry_path):
                 _files.append(entry_path)
@@ -192,15 +192,14 @@ def main() -> int:
         print(f"\n{FLYellow}  -> scanning contents of: {mirror_source_dir}{CRst}")
         _files: list[str] = []
         _dirs: list[str] = []
-        for dirpath, dirnames, filenames in os.walk(mirror_source_dir):
+        for dirpath, dirnames, filenames in Paths.walk_without_links(mirror_source_dir):
             for name in filenames:
                 fp = os.path.join(dirpath, name)
-                if not os.path.islink(fp) and os.path.isfile(fp):
+                if not Paths.is_symlink_or_junction(fp) and os.path.isfile(fp):
                     _files.append(fp)
             for name in dirnames:
                 dp = os.path.join(dirpath, name)
-                if not os.path.islink(dp) and os.path.isdir(dp):
-                    _dirs.append(dp)
+                _dirs.append(dp)
 
         print(f"  {FLYellow}Files{CRst}  : {FLGreen}{len(_files)}{CRst}")
         print(f"  {FLYellow}Dirs{CRst}   : {FLGreen}{len(_dirs)}{CRst}")
@@ -323,7 +322,7 @@ def main() -> int:
                     os.unlink(link_path)
                 except IsADirectoryError:
                     os.rmdir(link_path)
-            elif os.name == "nt" and getattr(os.path, "isjunction", lambda _p: False)(link_path):
+            elif os.path.isjunction(link_path):
                 os.rmdir(link_path)
             elif os.path.isdir(link_path):
                 print(f"  {FLRed}Refuse to overwrite real directory:{CRst} {link_path}")
@@ -418,7 +417,7 @@ def main() -> int:
         nonlocal succeed_count, fail_count
         for entry in os.listdir(source_dir):
             entry_path = os.path.join(source_dir, entry)
-            if os.path.islink(entry_path):
+            if Paths.is_symlink_or_junction(entry_path):
                 print(f"  {FGray}SKIP (special): {entry_path}{CRst}")
                 continue
             lt = dir_lt if os.path.isdir(entry_path) else file_lt
@@ -435,7 +434,7 @@ def main() -> int:
     def process_mirror_recursive(source_dir: str, file_lt: Optional[LinkType]):
         """模式2：递归镜像目录结构，子目录创建为真实目录，文件创建为链接"""
         nonlocal succeed_count, fail_count
-        for dirpath, dirnames, filenames in os.walk(source_dir):
+        for dirpath, _, filenames in Paths.walk_without_links(source_dir):
             rel_dir = os.path.relpath(dirpath, source_dir)
             if rel_dir == ".":
                 rel_dir = ""
@@ -444,7 +443,7 @@ def main() -> int:
             os.makedirs(target_subdir, exist_ok=True)
             for name in filenames:
                 src = os.path.join(dirpath, name)
-                if os.path.islink(src):
+                if Paths.is_symlink_or_junction(src):
                     continue
                 if file_lt is None:
                     print(f"  {FGray}SKIP (unsupported): {src}{CRst}")

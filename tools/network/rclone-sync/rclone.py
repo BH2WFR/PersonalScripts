@@ -751,8 +751,8 @@ def _validate_file_endpoints(task: schema_ops.SyncTask, rclone_exe: str, directi
         storage = task.remote_path_type if attr == "remote_path" else "local"
         remote_prefix = endpoint_ops._extract_remote_host(path, storage)[0]
         if remote_prefix is None:
-            if os.path.islink(path) and (not is_source or not task.copy_links):
-                raise ValueError(f"File {role} is a symbolic link: {path}")
+            if Paths.is_symlink_or_junction(path) and (not is_source or not task.copy_links):
+                raise ValueError(f"File {role} is a symbolic link or junction: {path}")
             info = _get_local_path_info(path, read_modtime=False)
         else:
             if path[len(remote_prefix):].rsplit("/", 1)[-1] in {"", ".", ".."}:

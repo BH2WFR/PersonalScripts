@@ -71,6 +71,9 @@ the common action menu. These are internal composition points; scripts call the
 public `resolve_input_path()`, `resolve_output_path()`, or
 `resolve_input_paths_multi()` methods instead.
 
+Use `path_type="link"` to validate symbolic links and Windows junctions,
+including links whose targets are missing.
+
 ## `Menu` + `MenuOption` — interactive selection menus
 
 ```python

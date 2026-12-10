@@ -83,7 +83,7 @@ def _release_path(root: Path, name: str) -> Path:
     target = root
     for index, part in enumerate(relative.parts):
         target = target / part
-        if target.is_symlink() or target.is_junction():
+        if Paths.is_symlink_or_junction(target):
             raise ValueError(f"Links and junctions are not allowed in release files: {target}")
         if index < len(relative.parts) - 1 and target.exists() and not target.is_dir():
             raise ValueError(f"A release directory conflicts with a file: {target}")
@@ -111,7 +111,7 @@ def _inventory(root: Path) -> dict[str, Path]:
 
 def _read_record(path: Path) -> dict[str, object]:
     """Read an application-owned JSON object, rejecting malformed/foreign data."""
-    if path.is_symlink() or path.is_junction():
+    if Paths.is_symlink_or_junction(path):
         raise ValueError(f"A release record cannot be a link: {path}")
     value: object = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(value, dict) or value.get("application") != APP_NAME:
@@ -121,7 +121,7 @@ def _read_record(path: Path) -> dict[str, object]:
 def _managed_files(destination: Path) -> set[str]:
     """Load the install inventory, or adopt an existing verified onedir release."""
     record_path = destination / INSTALL_RECORD
-    if record_path.is_symlink() or record_path.is_junction():
+    if Paths.is_symlink_or_junction(record_path):
         raise ValueError(f"A release record cannot be a link: {record_path}")
     if record_path.exists():
         record = _read_record(record_path)

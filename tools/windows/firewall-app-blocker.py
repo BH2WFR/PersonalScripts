@@ -12,7 +12,6 @@ import argparse
 import hashlib
 import json
 import os
-import stat
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -489,16 +488,9 @@ def _colorize_direction_words(text: str) -> str:
 
 def _directory_link_kind(path: Path) -> Optional[str]:
     """Return the Windows directory-link kind without following its target."""
-    is_junction = getattr(os.path, "isjunction", lambda _path: False)
-    if is_junction(path):
+    if path.is_junction():
         return "junction"
-    if not path.is_symlink():
-        return None
-    try:
-        attributes = path.lstat().st_file_attributes
-    except (AttributeError, OSError):
-        return "directory symlink" if path.is_dir() else None
-    if attributes & stat.FILE_ATTRIBUTE_DIRECTORY:
+    if Paths.is_windows_directory_symlink(path):
         return "directory symlink"
     return None
 

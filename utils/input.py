@@ -858,7 +858,7 @@ class Input:
         if path_type == "any":
             matches_type = exists
         elif path_type == "link":
-            matches_type = os.path.islink(path)
+            matches_type = Paths.is_symlink_or_junction(path)
         elif path_type == "file":
             matches_type = os.path.isfile(path)
         else:
@@ -870,6 +870,8 @@ class Input:
         """Return a short description of the filesystem entry at *path*."""
         if os.path.islink(path):
             return "symlink"
+        if os.path.isjunction(path):
+            return "junction"
         if os.path.isdir(path):
             return "folder"
         if os.path.isfile(path):

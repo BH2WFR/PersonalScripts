@@ -117,7 +117,9 @@ def remove_file(path: Path) -> None:
 
 def remove_tree(path: Path) -> None:
     try:
-        if path.is_symlink() or path.is_file():
+        if path.is_junction():
+            path.rmdir()
+        elif path.is_symlink() or path.is_file():
             path.unlink(missing_ok=True)
         elif path.is_dir():
             shutil.rmtree(path, ignore_errors=True)
@@ -126,7 +128,7 @@ def remove_tree(path: Path) -> None:
 
 
 def clear_dir(path: Path) -> None:
-    if not path.is_dir():
+    if Paths.is_symlink_or_junction(path) or not path.is_dir():
         return
     for item in path.iterdir():
         remove_tree(item)
@@ -313,6 +315,8 @@ def clear_thumbnail_and_icon_cache() -> None:
     explorer_dir = localappdata / "Microsoft/Windows/Explorer"
     clear_dir(explorer_dir)
     remove_file(localappdata / "IconCache.db")
+    if Paths.is_symlink_or_junction(explorer_dir):
+        return
     for pattern in ("thumbcache_*.db", "iconcache_*.db"):
         for file_path in explorer_dir.glob(pattern):
             remove_file(file_path)

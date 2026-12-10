@@ -1,13 +1,48 @@
-"""Path placeholder and environment-variable resolution helpers."""
+"""Filesystem path classification, naming, and resolution helpers."""
 
 import os
 import re
+import stat
 import sys
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 
 
 class Paths:
+    @staticmethod
+    def is_symlink_or_junction(path: str | os.PathLike[str]) -> bool:
+        """Check the final path entry for a symlink or junction, even if its target is missing."""
+        return os.path.islink(path) or os.path.isjunction(path)
+
+    @staticmethod
+    def is_windows_directory_symlink(path: str | os.PathLike[str]) -> bool:
+        """Check for a Windows symlink created as a directory, without opening its target."""
+        if os.name != "nt":
+            return False
+        try:
+            info = os.lstat(path)
+        except OSError:
+            return False
+        return stat.S_ISLNK(info.st_mode) and bool(info.st_file_attributes & stat.FILE_ATTRIBUTE_DIRECTORY)
+
+    @staticmethod
+    def walk_without_links(directory: str | os.PathLike[str]) -> Iterator[tuple[str, list[str], list[str]]]:
+        """Walk top-down from the given root, listing linked directories among the files.
+
+        The root is used as supplied. Descendant symlinks and junctions are
+        reported as entries without recursing into them. Callers can further
+        prune the mutable directory list, as with os.walk().
+        """
+        for root, dirs, files in os.walk(directory):
+            subdirectories: list[str] = []
+            for name in dirs:
+                if Paths.is_symlink_or_junction(os.path.join(root, name)):
+                    files.append(name)
+                else:
+                    subdirectories.append(name)
+            dirs[:] = subdirectories
+            yield root, dirs, files
+
     @staticmethod
     def fit_filename(stem: str, tail: str, *, byte_limit: int | None = None,
                      encoding: str | None = None) -> str:

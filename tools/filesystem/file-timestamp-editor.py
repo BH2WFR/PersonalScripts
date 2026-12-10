@@ -252,7 +252,7 @@ def main() -> int:
             if(os.path.lexists(self.path) == False):
                 print(f"{FLRed}File does not exist: {self.path}{CRst}")
                 return
-            extra = f"{FLYellow}[LINK]{CRst}" if(os.path.islink(self.path)) else ""
+            extra = f"{FLYellow}[LINK]{CRst}" if Paths.is_symlink_or_junction(self.path) else ""
             if(os.path.isfile(self.path)):
                 print(f"{extra}{FLGreen}File: {self.path}{CRst}")
             elif(os.path.isdir(self.path)):
@@ -265,7 +265,7 @@ def main() -> int:
         def print_path(self):
             extra = ""
             path = self.path
-            if(os.path.islink(path)):
+            if Paths.is_symlink_or_junction(path):
                 extra = f"{FLYellow}[L]{CRst}"
             if(os.path.isfile(path)):
                 extra = f"{extra}{FLGreen}[F]{CRst}"
@@ -327,12 +327,13 @@ def main() -> int:
         if not os.path.lexists(directory):
             print(f"{FLRed}Directory does not exist: {directory}{CRst}")
             return fileNodes
-        if(os.path.isfile(directory)):
-            fileNodes.append(FileNode(directory))
-            return fileNodes
         fileNodes.append(FileNode(directory))
+        if not os.path.isdir(directory) or (
+            not g_isFollowSymlinks and Paths.is_symlink_or_junction(directory)
+        ):
+            return fileNodes
         if recursive:
-            for root, dirs, files in os.walk(directory):
+            for root, dirs, files in Paths.walk_without_links(directory):
                 for file in files:
                     file_path = os.path.join(root, file)
                     fileNodes.append(FileNode(file_path))
@@ -426,7 +427,7 @@ def main() -> int:
         print(f" path: {g_path}")
 
     if(g_feature == Feature.MODIFY_TIMES) or g_feature == Feature.BACKUP_TIMES or g_feature == Feature.SHOW_TIMES:
-        followSymlinksStr = input(f"{FLCyan}Follow symbolic links when reading/modifying time? (y/n, default n): {CRst}") or "n"
+        followSymlinksStr = input(f"{FLCyan}Use link targets when reading/modifying timestamps? (y/n, default n): {CRst}") or "n"
         g_isFollowSymlinks = followSymlinksStr.strip().lower() == 'y'
 
     if(g_feature == Feature.MODIFY_TIMES):

@@ -87,7 +87,7 @@ def model_path(model: Model) -> Path:
         return package_directory() / "models" / model.filename
     root = model.directory
     path = root / model.filename
-    if root.is_symlink() or root.is_junction() or path.is_symlink() or path.is_junction():
+    if Paths.is_symlink_or_junction(root) or Paths.is_symlink_or_junction(path):
         raise ValueError("Model cache entries must not be symbolic links or junctions.")
     if path.resolve().parent != root.resolve():
         raise ValueError("Model path is outside the model cache.")

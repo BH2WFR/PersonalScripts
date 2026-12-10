@@ -2,6 +2,7 @@
 
 from contextlib import chdir, contextmanager
 import hashlib
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -85,8 +86,22 @@ class ModelTests(unittest.TestCase):
         bad = models.Model("bad", "Bad", "", "https://example.invalid/..%2Fbad.onnx", "0" * 64)
         with self.assertRaises(ValueError):
             models.model_path(bad)
-        with patch.object(Path, "is_symlink", return_value=True), self.assertRaises(ValueError):
+
+    def test_delete_rejects_linked_cache(self) -> None:
+        target = self.folder / "real-cache"
+        target.mkdir()
+        model_path = target / self.model.filename
+        model_path.write_bytes(b"keep")
+        alias = self.folder / "cache-alias"
+        if os.name == "nt":
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(alias))
+        else:
+            alias.symlink_to(target, target_is_directory=True)
+        with patch.object(models, "cache_directory", return_value=alias), self.assertRaises(ValueError):
             models.delete(self.model)
+        self.assertEqual(model_path.read_bytes(), b"keep")
 
     def test_worker_model_operations_need_no_pdf_and_release_models(self) -> None:
         with patch.object(models, "catalog", return_value={"fixture": self.model}), WorkerContext() as worker:

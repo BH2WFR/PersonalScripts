@@ -39,8 +39,6 @@ def main() -> int:
         print(HELP)
         return 0
 
-    IS_SCAN_JUNCTION = os.name == "nt"  # Windows 默认启用 Junction 扫描
-
     if len(sys.argv) > 1:
         ROOT = sys.argv[1]
     else:
@@ -67,11 +65,16 @@ def main() -> int:
             self.dest = dest
 
 
-    def check_file_is_symlink(filepath : str) -> Optional[Info]:
-        if not os.path.lexists(filepath): # 不算损坏的符号链接
-            return None
+    def inspect_link(filepath: str) -> Optional[Info]:
+        if os.path.isjunction(filepath):
+            try:
+                dest = os.readlink(filepath)
+            except OSError:
+                dest = ""
+            info = Info(filepath, EType.JUNCTION, dest)
+            info.is_broken = not os.path.exists(filepath)
+            return info
 
-        #* Symlink (works for files and directory symlinks; also often works for junctions)
         if os.path.islink(filepath):
             try:
                 dest = os.readlink(filepath) # 仅解析软链接指向，与 os.path.realpath 不同(会递归解析到最终的绝对路径)
@@ -79,11 +82,11 @@ def main() -> int:
                 dest = ""
             realpath = os.path.realpath(filepath) # 解析到最终的绝对路径
             if(os.name == "nt"):
-                if os.path.isdir(filepath):
+                if Paths.is_windows_directory_symlink(filepath):
                     ret = Info(filepath, EType.SYMLINKD, dest)
                 else:
                     ret = Info(filepath, EType.SYMLINK, dest)
-                    ret.is_symlink_to_dir_win32 = os.path.isdir(realpath) # Windows 下，检查这个文件 symlink 指向的是否是一个目录
+                    ret.is_symlink_to_dir_win32 = bool(dest) and os.path.isdir(realpath)
             else: # linux 中，不存在 symlinkd，文件/文件夹软链接统一处理
                 ret = Info(filepath, EType.SYMLINK, dest)
             ret.is_broken = not os.path.exists(realpath) # 检测是否指向不可用的地址
@@ -91,92 +94,26 @@ def main() -> int:
 
         #* Hard link: link count > 1
         try:
-            st = os.stat(filepath, follow_symlinks=False)
+            st = os.lstat(filepath)
             # On Unix, directories naturally have st_nlink >= 2, so only treat regular files as hardlinks.
-            if stat.S_ISREG(st.st_mode) and getattr(st, "st_nlink", 1) > 1:
+            if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
                 ret = Info(filepath, EType.HARDLINK, "")
                 ret.hardlink_count = st.st_nlink
                 return ret
-        except Exception:
+        except OSError:
             return None
 
-        #* Junction (Windows reparse point with MOUNT_POINT tag)
-        if os.name == "nt" and IS_SCAN_JUNCTION:
-            try:
-                from ctypes import wintypes
-
-                FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
-                FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
-                OPEN_EXISTING = 3
-                GENERIC_READ = 0x80000000
-                FSCTL_GET_REPARSE_POINT = 0x000900A8
-                IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
-
-                k32 = getattr(ctypes, "windll").kernel32
-                CreateFileW = k32.CreateFileW
-                CreateFileW.argtypes = [
-                    wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
-                    wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE
-                ]
-                CreateFileW.restype = wintypes.HANDLE
-
-                h = CreateFileW(
-                    filepath, GENERIC_READ, 0, None, OPEN_EXISTING,
-                    FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, None
-                )
-                INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
-                if h != INVALID_HANDLE_VALUE:
-                    try:
-                        class REPARSE_DATA_BUFFER(ctypes.Structure):
-                            _fields_ = [
-                                ("ReparseTag", wintypes.ULONG),
-                                ("ReparseDataLength", wintypes.USHORT),
-                                ("Reserved", wintypes.USHORT),
-                                ("SubstituteNameOffset", wintypes.USHORT),
-                                ("SubstituteNameLength", wintypes.USHORT),
-                                ("PrintNameOffset", wintypes.USHORT),
-                                ("PrintNameLength", wintypes.USHORT),
-                                ("PathBuffer", ctypes.c_byte * 0x3FF0),  # large enough buffer
-                            ]
-
-                        buf = REPARSE_DATA_BUFFER()
-                        bytes_returned = wintypes.DWORD(0)
-                        DeviceIoControl = k32.DeviceIoControl
-                        ok = DeviceIoControl(
-                            h, FSCTL_GET_REPARSE_POINT,
-                            None, 0,
-                            ctypes.byref(buf), ctypes.sizeof(buf),
-                            ctypes.byref(bytes_returned),
-                            None
-                        )
-                        if ok and buf.ReparseTag == IO_REPARSE_TAG_MOUNT_POINT:
-                            # Extract substitute name (target)
-                            off = buf.SubstituteNameOffset
-                            ln = buf.SubstituteNameLength
-                            raw = ctypes.string_at(ctypes.addressof(buf.PathBuffer) + off, ln)
-                            try:
-                                dest = raw.decode("utf-16le")
-                            except Exception:
-                                dest = ""
-                            is_broken = not os.path.exists(filepath)
-                            ret = Info(filepath, EType.JUNCTION, dest)
-                            ret.is_broken = is_broken
-                            return ret
-                    finally:
-                        k32.CloseHandle(h)
-            except Exception:
-                return None
-        # junction
+        return None
 
     infos : list[Info] = []
     brokenInfos : list[Info] = []
     symlink2DirInfos : list[Info] = []
 
     # 递归遍历目录，查找每个文件和文件夹
-    for dirpath, dirnames, filenames in os.walk(ROOT):
+    for dirpath, dirnames, filenames in Paths.walk_without_links(ROOT):
         for name in dirnames + filenames:
             fullpath =  os.path.join(dirpath, name)
-            info = check_file_is_symlink(fullpath)
+            info = inspect_link(fullpath)
             if info:
                 infos.append(info)
                 if info.is_broken:

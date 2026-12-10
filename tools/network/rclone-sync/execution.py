@@ -120,18 +120,18 @@ def _fix_windows_symlinkd(local_path: str) -> None:
     """After rclone sync with ``--links`` on Windows, convert file-type symlinks
     that point to directories into proper directory-symlinks (symlinkd).
 
-    Uses the same detection logic as ``windows/link-fix-symlinkd.py``.
+    Leave existing directory symlinks and junctions in place.
     """
     if sys.platform != "win32":
         return
-    if not os.path.isdir(local_path):
+    if Paths.is_symlink_or_junction(local_path) or not os.path.isdir(local_path):
         return
     count = 0
-    for root, dirs, files in os.walk(local_path):
-        for name in dirs + files:
+    for root, _, files in Paths.walk_without_links(local_path):
+        for name in files:
             full = os.path.join(root, name)
             try:
-                if not os.path.islink(full):
+                if not os.path.islink(full) or Paths.is_windows_directory_symlink(full):
                     continue
                 target = os.readlink(full)
                 # Resolve the symlink; if it points to a directory, convert to symlinkd

@@ -67,23 +67,20 @@ def main() -> int:
     symlinkInfos : list[Info] = []
     symlinkdInfos : list[Info] = []
 
-    def check_file_is_symlink(filepath : str) -> Optional[Info]:
-        if not os.path.lexists(filepath): # 不算损坏的符号链接
-            return None
-
-        #* Symlink (works for files and directory symlinks; also often works for junctions)
+    def check_file_is_symlink(filepath: str) -> Optional[Info]:
         if os.path.islink(filepath):
             try:
                 dest = os.readlink(filepath)
             except OSError:
-                dest = ""
-            if os.path.isdir(filepath):
+                return None
+            if Paths.is_windows_directory_symlink(filepath):
                 return Info(filepath, EType.SYMLINKD, dest)
             else:
                 return Info(filepath, EType.SYMLINK, dest)
+        return None
 
     # 递归遍历目录，查找每个文件和文件夹
-    for dirpath, dirnames, filenames in os.walk(ROOT):
+    for dirpath, dirnames, filenames in Paths.walk_without_links(ROOT):
         for name in dirnames + filenames:
             fullpath =  os.path.join(dirpath, name)
             info = check_file_is_symlink(fullpath)

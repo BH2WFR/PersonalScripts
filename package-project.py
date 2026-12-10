@@ -60,7 +60,7 @@ def interpreter(directory: Path) -> Path:
 
 def runtime_missing() -> bool:
     """Return whether the runtime path is absent or an empty directory."""
-    if RUNTIME.is_symlink() or RUNTIME.is_junction():
+    if Paths.is_symlink_or_junction(RUNTIME):
         return False
     return not RUNTIME.exists() or (RUNTIME.is_dir() and not any(RUNTIME.iterdir()))
 
@@ -102,7 +102,7 @@ def prepare_runtime(refresh: bool) -> None:
     signature = f"{runtime_id} {hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()}\n"
     marker = RUNTIME / RECEIPT
     missing = runtime_missing()
-    if not missing and (RUNTIME.is_symlink() or RUNTIME.is_junction() or not marker.is_file()):
+    if not missing and (Paths.is_symlink_or_junction(RUNTIME) or not marker.is_file()):
         raise ValueError(f"{RUNTIME} already exists outside this packager's management.")
     if not missing and not refresh:
         receipt = marker.read_text(encoding="utf-8")
@@ -121,9 +121,13 @@ def prepare_runtime(refresh: bool) -> None:
     with staging_directory(RUNTIME.parent, "runtime") as stage:
         subprocess.run(["uv", "python", "install", "--no-bin", "--no-registry",
                         "--install-dir", stage, PYTHON_VERSION], check=True)
-        candidates = [p for p in stage.glob("cpython-*") if interpreter(p).is_file() and not p.is_symlink()]
+        # uv may add a minor-version symlink or Windows junction beside the installation.
+        candidates = [
+            path for path in stage.glob("cpython-*")
+            if not Paths.is_symlink_or_junction(path) and interpreter(path).is_file()
+        ]
         if len(candidates) != 1:
-            raise ValueError(f"Expected one standalone CPython installation in {stage}.")
+            raise ValueError(f"Expected one standalone CPython installation in {stage}; found {len(candidates)}.")
         candidate = candidates[0]
         install_runtime_dependencies(candidate, signature)
         previous = stage / "previous"
@@ -147,16 +151,22 @@ def release_files(with_resources: bool) -> Iterator[Path]:
     for entry in tracked.split(b"\0"):
         if entry:
             path = ROOT / os.fsdecode(entry)
-            if path.exists() or path.is_symlink():
+            if os.path.lexists(path):
                 yield path
 
     directories = [RUNTIME]
     if with_resources:
         directories.extend(ROOT / "deps" / name for name in ("tools", "ocr-models"))
     for directory in directories:
+        if directory.is_junction():
+            raise ValueError(f"Resource directory is a junction: {directory}")
         if directory.is_dir():
             for parent, folders, files in directory.walk():
                 folders[:] = sorted(name for name in folders if name != "__pycache__" and not name.startswith(".download-"))
+                for name in folders:
+                    path = parent / name
+                    if path.is_junction():
+                        raise ValueError(f"Resource directory is a junction: {path}")
                 for name in sorted(files):
                     yield parent / name
 
@@ -170,6 +180,8 @@ def write_archive(with_resources: bool) -> Path:
         if windows:
             with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=1, strict_timestamps=False) as out:
                 for path in release_files(with_resources):
+                    if path.is_junction():
+                        raise ValueError(f"Archive entry is a junction: {path}")
                     if not path.resolve().is_relative_to(ROOT):
                         raise ValueError(f"Resource link points outside the project: {path}")
                     out.write(path, path.relative_to(ROOT))

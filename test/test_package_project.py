@@ -76,9 +76,17 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(check)
             self.assertEqual(command[:3], ["uv", "python", "install"])
             stage = Path(command[command.index("--install-dir") + 1])
-            python = builder.interpreter(stage / "cpython-test")
+            install = stage / "cpython-3.13.16-test"
+            python = builder.interpreter(install)
             python.parent.mkdir(parents=True)
             python.touch()
+            alias = stage / "cpython-3.13-test"
+            if os.name == "nt":
+                import _winapi
+
+                _winapi.CreateJunction(str(install), str(alias))
+            else:
+                alias.symlink_to(install.name, target_is_directory=True)
 
         for existing_directory, answer in ((False, "y"), (True, "y"), (False, "n"), (True, "")):
             with self.subTest(existing_directory=existing_directory, answer=answer), tempfile.TemporaryDirectory() as folder:
@@ -102,6 +110,7 @@ class ReleaseTests(unittest.TestCase):
                     if answer == "y":
                         run.assert_called_once()
                         self.assertTrue(builder.interpreter(runtime).is_file())
+                        self.assertEqual(list(runtime.parent.iterdir()), [runtime])
                     else:
                         run.assert_not_called()
                         self.assertEqual(runtime.exists(), existing_directory)
@@ -251,3 +260,24 @@ class ReleaseTests(unittest.TestCase):
                 with self.assertRaises(FileNotFoundError):
                     builder.write_archive(True)
                 self.assertEqual(archive.read_bytes(), original)
+
+    @unittest.skipUnless(os.name == "nt", "Windows junctions")
+    def test_archive_rejects_resource_junctions(self) -> None:
+        import _winapi
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            target = root / "real-tools"
+            target.mkdir()
+            tools = root / "deps" / "tools"
+            tools.mkdir(parents=True)
+            _winapi.CreateJunction(str(target), str(tools / "alias"))
+            build = root / "BUILD"
+            build.mkdir()
+            with (
+                patch.multiple(builder, ROOT=root, ROOT_FILES=(), RUNTIME=root / "deps/python", BUILD=build),
+                patch.object(builder.subprocess, "check_output", return_value=b""),
+                self.assertRaisesRegex(ValueError, "is a junction"),
+            ):
+                builder.write_archive(with_resources=True)
+            self.assertEqual(list(build.iterdir()), [])
