@@ -65,6 +65,7 @@ class PageTree(QtWidgets.QTreeWidget):
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
         self.displayed_page = -1
         self._restore_focus = False
 
@@ -80,18 +81,16 @@ class PageTree(QtWidgets.QTreeWidget):
             self._restore_focus = False
             self.setFocus(QtCore.Qt.FocusReason.OtherFocusReason)
 
-    def select_page(self, index: int, *, preserve_selection: bool = False, whole_row: bool = False) -> None:
-        """Reveal a displayed page and select its first cell or entire row."""
+    def select_page(self, index: int, *, preserve_selection: bool = False) -> None:
+        """Reveal a displayed page and select its row unless keeping the existing selection."""
         item = self.topLevelItem(index)
         if item is None:
             return
         self.displayed_page = index
         selection = QtCore.QItemSelectionModel.SelectionFlag
-        flags = selection.ClearAndSelect
-        if preserve_selection and self.selectedItems():
+        flags = selection.ClearAndSelect | selection.Rows
+        if preserve_selection and self.selectionModel().hasSelection():
             flags = selection.NoUpdate
-        elif whole_row:
-            flags |= selection.Rows
         self.setCurrentItem(item, 0, flags)
         self.scrollToItem(item)
 
@@ -297,7 +296,7 @@ class NavigationPane(QtWidgets.QTabWidget):
 
     def select_page(self, index: int, *, preserve_selection: bool = False) -> None:
         """Highlight a host-selected page without emitting a navigation request."""
-        self.pages.select_page(index, preserve_selection=preserve_selection, whole_row=True)
+        self.pages.select_page(index, preserve_selection=preserve_selection)
         current = self.bookmarks.currentItem()
         if current is not None and current.data(0, PAGE_ROLE) == index and current.isSelected():
             return
