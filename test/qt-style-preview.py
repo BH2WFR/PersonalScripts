@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 HELP = """QT STYLE PREVIEW
 
-Compare both accent button tones, text colors and fonts in light and dark themes.
+Compare accent buttons, text colors, fluorescent highlighting and fonts in light and dark themes.
 
 Requirements:
   PySide6 6.5+.
@@ -35,7 +35,7 @@ def build_preview() -> QWidget:
     )
     from utils.gui_colors import BUTTON_COLORS, TEXT_COLORS, ButtonColor, ButtonTone
     from utils.qt_styles import (
-        is_dark_theme, on_theme_change, set_button_style, set_text_style, set_window_theme_palette,
+        fluorescent_highlight_format, is_dark_theme, on_theme_change, set_button_style, set_text_style, set_window_theme_palette,
         theme_text_color, theme_tint,
     )
     from utils.qt_widgets import monospace_ui_font, set_bold
@@ -84,6 +84,13 @@ def build_preview() -> QWidget:
         badge.setAutoFillBackground(True)
         text_grid.addWidget(badge, row, 2)
         badges.append(badge)
+
+    marker = fluorescent_highlight_format()
+    sample_label = QLabel(
+        f'Search <span style="color: {marker.foreground().color().name()}; '
+        f'background-color: {marker.background().color().name()}">match</span>'
+    )
+    text_grid.addWidget(sample_label, text_grid.rowCount(), 0, 1, 3)
 
     def update_badges() -> None:
         for badge, color in zip(badges, TEXT_COLORS):

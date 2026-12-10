@@ -36,9 +36,11 @@
     </layout></item>
    </layout>
   </widget>
-  <widget class="QMenuBar" name="menubar">
-   <widget class="QMenu" name="launcherMenu"><property name="title"><string>Launcher</string></property><addaction name="installShortcut"/><addaction name="terminal"/></widget>
-   <addaction name="launcherMenu"/>
+  <widget class="QToolBar" name="launcherToolbar">
+   <property name="windowTitle"><string>Launcher</string></property>
+   <property name="movable"><bool>false</bool></property>
+   <property name="floatable"><bool>false</bool></property>
+   <attribute name="toolBarArea"><enum>TopToolBarArea</enum></attribute>
   </widget>
   <action name="installShortcut"><property name="text"><string>Install Shortcut</string></property></action>
   <action name="terminal"><property name="text"><string>Prefer Windows Terminal</string></property><property name="checkable"><bool>true</bool></property></action>

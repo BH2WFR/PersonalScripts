@@ -39,6 +39,7 @@ object so callbacks retain their state when PySide recreates a Python wrapper.
 | Custom QSS | `text_stylesheet(color, bold=False)` and `button_stylesheet(color, tone="dark")` return a stylesheet for the current theme. The live setters above own the widget's local stylesheet and refresh it on light/dark transitions. |
 | Model or delegate colors | `theme_text_color(color)` returns a QColor. `theme_tint(color, selected=False)` provides a matching background. Use `on_theme_change(view, bound_method)` to update stored brushes in an open view. |
 | User-selected document or plot color | `color_swatch_icon(color)` displays the selected QColor on a button whose caption inherits the theme. |
+| Highlight a text span | `fluorescent_highlight_format()` returns a fresh `QTextCharFormat` with red text on a fluorescent yellow background in both themes. Assign it to `QTextLayout.FormatRange.format` in a delegate or apply it with `QTextCursor.mergeCharFormat()`. The caller chooses the spans and skips disabled items. |
 
 Native tools can import [gui_colors.py](../gui_colors.py) without loading Qt.
 `text_hex(color, dark=...)` and `button_fills(color, dark=..., tone="dark")` share the Qt color
@@ -46,7 +47,7 @@ choices. Windows Tk tools can call `windows_apps_use_dark_theme()`; Cocoa views
 use their effective appearance. Each toolkit owns its rendering and theme updates.
 
 Run `conda run -n base python test/qt-style-preview.py` from the repository root
-to compare all eight text colors, both tones of the five accent colors and inherited or monospaced
+to compare the text colors, fluorescent highlight, both button tones and inherited or monospaced
 fonts. The preview starts in the system theme. Use its switch to compare modes
 in place and compare accent styles with the Default and Bold button samples.
 

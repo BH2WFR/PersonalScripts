@@ -9,7 +9,8 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtUiTools import QUiLoader
 
 from utils import ConfigStore, Environment, FLYellow
-from utils.qt_styles import on_theme_change, set_button_style, theme_text_color
+from utils.gui_colors import TextColor
+from utils.qt_styles import fluorescent_highlight_format, on_theme_change, set_button_style, theme_text_color
 from utils.qt_widgets import monospace_ui_font, set_bold
 from launcher.catalog import LAUNCHER_CONFIG, Tool, _load_launcher_config, _resolve_additional_directories, discover_tools
 from launcher.process import ROOT, launch_tool, split_arguments
@@ -17,6 +18,7 @@ from launcher.shortcuts import install_shortcut
 
 
 PLATFORM_TAB = "platform-specified"
+CATEGORY_COLORS: tuple[TextColor, ...] = ("cyan", "magenta", "blue", "orange", "green", "brown")
 FOLDER_TITLES = {
     "windows": PLATFORM_TAB,
     "linux": PLATFORM_TAB,
@@ -102,19 +104,43 @@ class CategoryBar(QtWidgets.QWidget):
 
 
 class FilenameDelegate(QtWidgets.QStyledItemDelegate):
-    """Paint configured filename matches in blue over the native item background."""
+    """Paint filename accents and overlay search hits on enabled tools."""
 
     def __init__(self, table: QtWidgets.QTableWidget, patterns: tuple[re.Pattern[str], ...]) -> None:
         super().__init__(table)
         self.table = table
         self.patterns = patterns
+        self.marker = fluorescent_highlight_format()
+        self.search_pattern: re.Pattern[str] | None = None
+
+    def initStyleOption(self, option: QtWidgets.QStyleOptionViewItem,
+                        index: QtCore.QModelIndex | QtCore.QPersistentModelIndex) -> None:
+        super().initStyleOption(option, index)
+        foreground = index.data(QtCore.Qt.ItemDataRole.ForegroundRole)
+        if isinstance(foreground, QtGui.QBrush) and index.flags() & QtCore.Qt.ItemFlag.ItemIsEnabled:
+            option.palette.setBrush(QtGui.QPalette.ColorRole.HighlightedText, foreground)
+
+    @staticmethod
+    def _ranges(name: str, visible: int, matches: list[tuple[int, int]],
+                style: QtGui.QTextCharFormat) -> list[QtGui.QTextLayout.FormatRange]:
+        """Clip source spans to visible text and convert them to Qt UTF-16 offsets."""
+        ranges = []
+        for start, end in matches:
+            if start < visible and end > start:
+                span = QtGui.QTextLayout.FormatRange()
+                span.start = len(name[:start].encode("utf-16-le")) // 2
+                span.length = len(name[start:min(end, visible)].encode("utf-16-le")) // 2
+                span.format = style
+                ranges.append(span)
+        return ranges
 
     def paint(self, painter: QtGui.QPainter, option: QtWidgets.QStyleOptionViewItem,
               index: QtCore.QModelIndex | QtCore.QPersistentModelIndex) -> None:
         name = index.data()
         enabled = index.flags() & QtCore.Qt.ItemFlag.ItemIsEnabled
         matches = [m.span() for pattern in self.patterns for m in pattern.finditer(name)] if enabled else []
-        if not matches:
+        hits = [m.span() for m in self.search_pattern.finditer(name)] if enabled and self.search_pattern else []
+        if not matches and not hits:
             super().paint(painter, option, index)
             return
 
@@ -131,16 +157,8 @@ class FilenameDelegate(QtWidgets.QStyledItemDelegate):
         blue = QtGui.QTextCharFormat()
         blue.setForeground(theme_text_color("blue", self.table))
         visible = len(text) if text == name else max(0, len(text) - 1)
-        formats = []
-        for start, end in matches:
-            if start < visible and end > start:
-                span = QtGui.QTextLayout.FormatRange()
-                # Qt offsets count UTF-16 code units, including surrogate pairs.
-                span.start = len(name[:start].encode("utf-16-le")) // 2
-                span.length = len(name[start:min(end, visible)].encode("utf-16-le")) // 2
-                span.format = blue
-                formats.append(span)
-        layout.setFormats(formats)
+        layout.setFormats(self._ranges(name, visible, matches, blue))
+        highlights = self._ranges(name, visible, hits, self.marker)
         layout.beginLayout()
         line = layout.createLine()
         layout.endLayout()
@@ -151,7 +169,7 @@ class FilenameDelegate(QtWidgets.QStyledItemDelegate):
         painter.save()
         painter.setClipRect(rect, QtCore.Qt.ClipOperation.IntersectClip)
         painter.setPen(opt.palette.color(role))
-        layout.draw(painter, QtCore.QPointF(rect.x(), rect.y() + (rect.height() - line.height()) / 2))
+        layout.draw(painter, QtCore.QPointF(rect.x(), rect.y() + (rect.height() - line.height()) / 2), highlights)
         painter.restore()
 
 
@@ -166,11 +184,42 @@ class Launcher:
         self.table = self.window.findChild(QtWidgets.QTableWidget, "tools")
         self.tabs = self.window.findChild(QtWidgets.QTabWidget, "categories")
         self.tab_rows: dict[str, set[int]] = {}
+        toolbar = self.window.findChild(QtWidgets.QToolBar, "launcherToolbar")
+        self.terminal = self.window.findChild(QtGui.QAction, "terminal")
+        self.terminal.setVisible(os.name == "nt")
+        if os.name == "nt" or sys.platform == "darwin":
+            menu_button = QtWidgets.QToolButton(toolbar)
+            menu_button.setText("Launcher")
+            menu_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+            menu = QtWidgets.QMenu(menu_button)
+            install = self.window.findChild(QtGui.QAction, "installShortcut")
+            install.triggered.connect(self.install)
+            menu.addAction(install)
+            menu.addAction(self.terminal)
+            menu_button.setMenu(menu)
+            toolbar.addWidget(menu_button)
+        policy = QtWidgets.QSizePolicy.Policy
+        spacer = QtWidgets.QWidget(toolbar)
+        spacer.setSizePolicy(policy.Expanding, policy.Preferred)
+        toolbar.addWidget(spacer)
+        self.search_text = QtWidgets.QLineEdit(toolbar)
+        self.search_text.setFixedWidth(315)
+        self.search_text.setPlaceholderText("Search by tool name")
+        self.search_text.setAccessibleName("Search tools")
+        self.search_text.setClearButtonEnabled(True)
+        toolbar.addWidget(self.search_text)
+        self.search_button = QtWidgets.QPushButton("Search", toolbar)
+        self.search_button.setFixedWidth(60)
+        set_button_style(self.search_button, "yellow", tone="light")
+        toolbar.addWidget(self.search_button)
+        self.search_query = ""
+        self.search_text.editingFinished.connect(self.apply_search)
+        self.search_text.textChanged.connect(self.reset_search_if_empty)
+        self.search_button.clicked.connect(self.apply_search)
         self.arguments = self.window.findChild(QtWidgets.QLineEdit, "arguments")
         self.arguments.setFont(monospace_ui_font())
         self.run = self.window.findChild(QtWidgets.QPushButton, "run")
         self.unelevated = self.window.findChild(QtWidgets.QPushButton, "unelevated")
-        self.terminal = self.window.findChild(QtGui.QAction, "terminal")
         self.entries: list[tuple[Path, Tool]] = []
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
@@ -180,16 +229,12 @@ class Launcher:
         rows.setMinimumSectionSize(row_height)
         rows.setDefaultSectionSize(row_height)
         set_button_style(self.run, "blue")
-        self.terminal.setVisible(os.name == "nt")
         self.terminal.setChecked(self.store.load().get("prefer-windows-terminal", True) is True)
         self.terminal.toggled.connect(self.save_terminal)
         self.table.itemSelectionChanged.connect(self.selection_changed)
         self.table.itemDoubleClicked.connect(lambda _: self.start(False))
         self.run.clicked.connect(lambda: self.start(False))
         self.unelevated.clicked.connect(lambda: self.start(True))
-        action = self.window.findChild(QtGui.QAction, "installShortcut")
-        action.triggered.connect(self.install)
-        self.window.menuBar().setVisible(os.name == "nt" or sys.platform == "darwin")
         self.populate()
         for title in sorted(self.tab_rows, key=lambda name: (name == PLATFORM_TAB, name.casefold())):
             page = QtWidgets.QWidget()
@@ -207,7 +252,8 @@ class Launcher:
         """Load all configured public entries, marking unavailable items as disabled."""
         config = _load_launcher_config(str(ROOT))
         patterns = tuple(rule.pattern for rule in config.script_name_rules if rule.color == FLYellow)
-        self.table.setItemDelegateForColumn(1, FilenameDelegate(self.table, patterns))
+        self.filename_delegate = FilenameDelegate(self.table, patterns)
+        self.table.setItemDelegateForColumn(1, self.filename_delegate)
         Environment.prepend_path(config.extra_env_paths)
         roots = [("", config.script_root)]
         if config.test_enabled and config.test_root:
@@ -255,22 +301,52 @@ class Launcher:
         """Move the shared list into the active tab and show only its members."""
         self.table.clearSelection()
         self.tabs.widget(index).layout().addWidget(self.table)
-        members = self.tab_rows.get(self.tabs.tabText(index)) if index else None
-        for row in range(self.table.rowCount()):
-            self.table.setRowHidden(row, members is not None and row not in members)
+        self.filter_rows()
         self.table.scrollToTop()
         self.table.show()
 
+    def reset_search_if_empty(self, text: str) -> None:
+        if not text:
+            self.apply_search()
+
+    def apply_search(self) -> None:
+        """Commit the search box contents on Enter, focus loss, button click or clearing."""
+        query = self.search_text.text().strip()
+        if query != self.search_query:
+            self.search_query = query
+            self.filename_delegate.search_pattern = re.compile(re.escape(query), re.IGNORECASE) if query else None
+            self.filter_rows()
+            self.table.viewport().update()
+
+    def filter_rows(self) -> None:
+        """Show matches within the active tab and discard a selection that becomes hidden."""
+        index = self.tabs.currentIndex()
+        members = self.tab_rows.get(self.tabs.tabText(index)) if index else None
+        pattern = self.filename_delegate.search_pattern
+        for row, (path, _) in enumerate(self.entries):
+            in_tab = members is None or row in members
+            matches = pattern is None or pattern.search(path.name) is not None
+            hidden = not (in_tab and matches)
+            if hidden and self.table.item(row, 0).isSelected():
+                self.table.clearSelection()
+            self.table.setRowHidden(row, hidden)
+
     def refresh_colors(self) -> None:
         """Refresh available entries while leaving disabled rows to the native palette."""
-        category = theme_text_color("cyan", self.table)
+        palette = [theme_text_color(color, self.table) for color in CATEGORY_COLORS]
+        category_colors: dict[str, QtGui.QColor] = {}
         gui = theme_text_color("green", self.table)
         elevated = theme_text_color("red", self.table)
         for row, (_, tool) in enumerate(self.entries):
             if tool.unavailable:
                 continue
-            self.table.item(row, 0).setForeground(category)
+            item = self.table.item(row, 0)
+            category = item.text()
+            if category not in category_colors:
+                category_colors[category] = palette[len(category_colors) % len(palette)]
+            item.setForeground(category_colors[category])
             if tool.gui:
+                self.table.item(row, 1).setForeground(gui)
                 self.table.item(row, 2).setForeground(gui)
             if tool.elevated:
                 self.table.item(row, 3).setForeground(elevated)

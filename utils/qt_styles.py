@@ -36,6 +36,14 @@ def theme_text_color(color: TextColor, widget: QtWidgets.QWidget | None = None) 
     return QtGui.QColor(text_hex(color, dark=is_dark_theme(widget)))
 
 
+def fluorescent_highlight_format() -> QtGui.QTextCharFormat:
+    """Return a fresh red-on-yellow text format for highlighting a span in either theme."""
+    marker = QtGui.QTextCharFormat()
+    marker.setBackground(QtGui.QColor("#ffff66"))
+    marker.setForeground(QtGui.QColor(text_hex("red", dark=False)))
+    return marker
+
+
 def theme_tint(color: TextColor, widget: QtWidgets.QWidget | None = None, *, selected: bool = False) -> QtGui.QColor:
     """Blend a semantic foreground into the view background for status badges."""
     palette = widget.palette() if widget is not None else QtGui.QGuiApplication.palette()

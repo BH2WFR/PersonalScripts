@@ -11,11 +11,12 @@ import unittest
 from unittest.mock import patch
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtTest import QTest
 
 from launcher import gui, shortcuts
 from launcher.process import ROOT, split_arguments
 from utils import ConfigStore
-from utils.qt_styles import set_window_theme_palette, theme_text_color
+from utils.qt_styles import button_stylesheet, set_window_theme_palette, theme_text_color
 from utils.qt_widgets import configure_qt_application
 
 
@@ -39,6 +40,41 @@ class DesktopTests(unittest.TestCase):
                   patch("launcher.catalog._platform_key", return_value="windows")):
                 view = gui.Launcher()
                 self.addCleanup(view.window.close)
+                toolbar = view.window.findChild(QtWidgets.QToolBar, "launcherToolbar")
+                self.assertEqual(view.window.toolBarArea(toolbar), QtCore.Qt.ToolBarArea.TopToolBarArea)
+                controls = [toolbar.widgetForAction(action) for action in toolbar.actions()]
+                self.assertEqual(controls[-2:], [view.search_text, view.search_button])
+                view.window.show()
+                self.app.processEvents()
+                def check_search_widths() -> None:
+                    self.app.processEvents()
+                    self.assertEqual((view.search_text.width(), view.search_button.width()), (315, 60))
+
+                view.arguments.setFocus()
+                check_search_widths()
+                view.search_text.setFocus()
+                QTest.keyClicks(view.search_text, "example")
+                check_search_widths()
+                view.arguments.setFocus()
+                check_search_widths()
+                view.search_text.clear()
+                check_search_widths()
+                right_margin = toolbar.width() - view.search_button.geometry().right()
+                search_x = view.search_text.x()
+                self.assertGreater(controls[-3].width(), 0)
+                self.assertLess(right_margin, view.search_button.width())
+                view.window.resize(view.window.width() + 200, view.window.height())
+                check_search_widths()
+                self.assertEqual(view.search_text.x(), search_x + 200)
+                self.assertEqual(toolbar.width() - view.search_button.geometry().right(), right_margin)
+                if os.name == "nt" or sys.platform == "darwin":
+                    install, terminal = controls[0].menu().actions()
+                    self.assertIs(terminal, view.terminal)
+                    self.assertEqual(terminal.isVisible(), os.name == "nt")
+                    with patch.object(gui, "install_shortcut", return_value=root) as shortcut, \
+                            patch.object(QtWidgets.QMessageBox, "information"):
+                        install.trigger()
+                        shortcut.assert_called_once_with()
                 self.assertEqual(view.table.rowCount(), 2)
                 self.assertFalse(view.table.item(0, 0).flags() & QtCore.Qt.ItemFlag.ItemIsEnabled)
                 self.assertFalse(view.run.isEnabled())
@@ -69,7 +105,9 @@ class DesktopTests(unittest.TestCase):
                 self.assertFalse(reopened.arguments.text())
 
     def test_column_styles_follow_theme_and_skip_disabled_rows(self) -> None:
-        tools = [gui.Tool("active.py", True, True, ""), gui.Tool("inactive.py", True, True, "Unavailable")]
+        tools = [gui.Tool("first/active.py", True, True, ""), gui.Tool("disabled/inactive.py", True, True, "Unavailable")]
+        tools.extend(gui.Tool(f"category-{i}/active.py", False, False, "") for i in range(len(gui.CATEGORY_COLORS)))
+        tools.append(gui.Tool("first/another.py", False, False, ""))
         with (tempfile.TemporaryDirectory() as temp,
               patch.object(ConfigStore, "directory", return_value=Path(temp)),
               patch.object(gui, "discover_tools", return_value=tools),
@@ -85,8 +123,14 @@ class DesktopTests(unittest.TestCase):
                 palette.setColor(QtGui.QPalette.ColorRole.Window, QtGui.QColor(background))
                 set_window_theme_palette(view.window, palette)
                 self.app.processEvents()
-                for column, color in ((0, "cyan"), (2, "green"), (3, "red")):
+                self.assertEqual(view.search_button.styleSheet(), button_stylesheet("yellow", view.window, tone="light"))
+                for column, color in ((0, "cyan"), (1, "green"), (2, "green"), (3, "red")):
                     self.assertEqual(view.table.item(0, column).foreground().color(), theme_text_color(color, view.table))
+                colors = [theme_text_color(color, view.table) for color in gui.CATEGORY_COLORS]
+                active_rows = [0, *range(2, len(tools) - 1)]
+                self.assertEqual([view.table.item(row, 0).foreground().color() for row in active_rows],
+                                 [*colors, colors[0]])
+                self.assertEqual(view.table.item(len(tools) - 1, 0).foreground().color(), colors[0])
                 for column in range(4):
                     self.assertIsNone(view.table.item(1, column).data(QtCore.Qt.ItemDataRole.ForegroundRole))
                 for column in (1, 3):
@@ -121,6 +165,65 @@ class DesktopTests(unittest.TestCase):
                 self.assertFalse(view.run.isEnabled())
                 view.table.selectRow(0)
                 self.assertEqual(view.selected()[0], ROOT / "tools/windows/keyboard-remapper.py")
+
+    def test_search_commit_clear_and_category_scope(self) -> None:
+        tools = [gui.Tool("network/git-http-server.py", True, False, ""),
+                 gui.Tool("network/dns.py", False, False, "Unavailable"),
+                 gui.Tool("research/http-demo.py", False, False, "")]
+        with (tempfile.TemporaryDirectory() as temp,
+              patch.object(ConfigStore, "directory", return_value=Path(temp)),
+              patch.object(gui, "discover_tools", return_value=tools),
+              patch.object(gui, "_resolve_additional_directories", return_value=[])):
+            view = gui.Launcher()
+            self.addCleanup(view.window.close)
+            view.window.show()
+            view.search_text.setFocus()
+            self.app.processEvents()
+
+            def visible() -> list[int]:
+                return [i for i in range(len(tools)) if not view.table.isRowHidden(i)]
+
+            def filename_colors(row: int) -> set[int]:
+                rect = view.table.visualItemRect(view.table.item(row, 1))
+                image = view.table.viewport().grab(rect).toImage()
+                return {image.pixel(x, y) for y in range(image.height()) for x in range(image.width())}
+
+            yellow = QtGui.QColor("#ffff66").rgb()
+            green = theme_text_color("green", view.table).rgb()
+            blue = theme_text_color("blue", view.table).rgb()
+            QTest.keyClicks(view.search_text, "HTTP")
+            self.assertEqual(visible(), [0, 1, 2])
+            QTest.keyClick(view.search_text, QtCore.Qt.Key.Key_Return)
+            self.assertEqual(visible(), [0, 2])
+            self.assertTrue({green, blue, yellow} <= filename_colors(0))
+            view.category_bar.buttons[1].click()  # Network
+            self.assertEqual(visible(), [0])
+            view.table.selectRow(0)
+            view.search_text.setFocus()
+            view.search_text.selectAll()
+            QTest.keyClicks(view.search_text, "dns")
+            self.assertEqual(visible(), [0])
+            QTest.keyClick(view.search_text, QtCore.Qt.Key.Key_Tab)
+            self.assertEqual(visible(), [1])
+            self.assertNotIn(yellow, filename_colors(1))
+            self.assertFalse(view.run.isEnabled())
+            self.assertFalse(view.table.item(1, 0).flags() & QtCore.Qt.ItemFlag.ItemIsEnabled)
+            clear = view.search_text.findChild(QtWidgets.QToolButton)
+            QTest.mouseClick(clear, QtCore.Qt.MouseButton.LeftButton)
+            self.assertEqual(view.search_text.text(), "")
+            self.assertEqual(visible(), [0, 1])
+            view.search_text.setText("network")
+            view.search_button.click()
+            self.assertEqual(visible(), [])
+            view.search_text.selectAll()
+            QTest.keyClick(view.search_text, QtCore.Qt.Key.Key_Backspace)
+            self.assertEqual(visible(), [0, 1])
+            view.search_text.setText("GIT")
+            view.search_button.click()
+            view.table.selectRow(0)
+            self.assertTrue({green, yellow} <= filename_colors(0))
+            view.search_text.clear()
+            self.assertNotIn(yellow, filename_colors(0))
 
     def test_category_tabs_wrap_and_preserve_selection(self) -> None:
         pages = QtWidgets.QTabWidget()
