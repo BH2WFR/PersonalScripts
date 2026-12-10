@@ -109,11 +109,15 @@ def _terminal_command(command: list[str], elevated: bool) -> list[str]:
     raise FileNotFoundError("No supported desktop terminal was found.")
 
 
-def launch_tool(path: Path, args: list[str], *, gui: bool, unelevated: bool, prefer_terminal: bool) -> None:
+def launch_tool(path: Path, args: list[str], *, gui: bool, unelevated: bool, prefer_terminal: bool,
+                keep_terminal_after_exit: bool = False) -> None:
     """Launch an exact catalog entry in its own process under the chosen identity."""
     python = str(windows_python(gui)) if os.name == "nt" else sys.executable
     # The child applies project PATH settings even when started through Explorer or Terminal.
-    command = [python, str(ROOT / "launcher" / "execute.py"), str(path), *args]
+    command = [python, str(ROOT / "launcher" / "execute.py")]
+    if keep_terminal_after_exit and not gui:
+        command.append("--keep-terminal-after-exit")
+    command.extend([str(path), *args])
     if os.name == "nt":
         wt = shutil.which("wt.exe") if prefer_terminal and not gui else None
         # Terminal parses semicolons as commands and reconstructs its child's command line.

@@ -105,7 +105,6 @@ class BookmarkEditor(QtWidgets.QWidget):
         self.show_level = show_level
         self.page_column = 2 if show_level else 1
         self._current_page = current_page or (lambda: 1)
-        self._loading = False
         self._pending_page = 0
         self._navigation_timer = QtCore.QTimer(self)
         self._navigation_timer.setSingleShot(True)
@@ -173,20 +172,32 @@ class BookmarkEditor(QtWidgets.QWidget):
         selected = self.tree.currentItem()
         identity = selected.data(0, IDENTITY_ROLE) if selected else None
         selected_ids = self._selected_ids()
-        self._loading = True
         self._navigation_timer.stop()
-        self.tree.clear()
+        roots: list[QtWidgets.QTreeWidgetItem] = []
         parents: list[QtWidgets.QTreeWidgetItem] = []
+        selected_items: list[QtWidgets.QTreeWidgetItem] = []
+        current: QtWidgets.QTreeWidgetItem | None = None
         for row in rows:
             item = self._item(row)
-            parents = parents[:max(0, row.level - 1)]
-            (parents[-1].addChild(item) if parents else self.tree.addTopLevelItem(item))
+            del parents[max(0, row.level - 1):]
+            if parents:
+                parents[-1].addChild(item)
+            else:
+                roots.append(item)
             parents.append(item)
             if row.id == identity:
-                self.tree.setCurrentItem(item, 0, QtCore.QItemSelectionModel.SelectionFlag.NoUpdate)
-            item.setSelected(row.id in selected_ids)
-        self.tree.expandAll()
-        self._loading = False
+                current = item
+            if row.id in selected_ids:
+                selected_items.append(item)
+        with QtCore.QSignalBlocker(self.tree):
+            self.tree.clear()
+            self.tree.addTopLevelItems(roots)
+            if current is not None:
+                self.tree.setCurrentItem(current, 0, QtCore.QItemSelectionModel.SelectionFlag.NoUpdate)
+            for item in selected_items:
+                item.setSelected(True)
+            self.tree.expandAll()
+        self._update_edit_triggers()
 
     def _item(self, row: OutlineRow) -> QtWidgets.QTreeWidgetItem:
         values = [row.title, str(row.level), str(row.page)] if self.show_level else [row.title, str(row.page)]
@@ -197,7 +208,7 @@ class BookmarkEditor(QtWidgets.QWidget):
             item.setFlags(item.flags() | QtCore.Qt.ItemFlag.ItemIsEditable)
         return item
 
-    def rows(self) -> list[OutlineRow]:
+    def rows(self, *, edited_item: QtWidgets.QTreeWidgetItem | None = None) -> list[OutlineRow]:
         """Return depth-first rows and refresh derived level labels; reject invalid targets."""
         result: list[OutlineRow] = []
         def visit(parent: QtWidgets.QTreeWidgetItem, level: int) -> None:
@@ -210,19 +221,20 @@ class BookmarkEditor(QtWidgets.QWidget):
                 if not title:
                     raise ValueError("Bookmark titles cannot be empty.")
                 result.append(OutlineRow(str(item.data(0, IDENTITY_ROLE)), title, page, level))
-                with QtCore.QSignalBlocker(self.tree):
+                if edited_item is None or item is edited_item:
                     set_bookmark_tooltip(item, title, level, page)
                     if self.show_level and item.text(LEVEL_COLUMN) != str(level):
                         item.setText(LEVEL_COLUMN, str(level))
                 visit(item, level + 1)
-        visit(self.tree.invisibleRootItem(), 1)
+        with QtCore.QSignalBlocker(self.tree):
+            visit(self.tree.invisibleRootItem(), 1)
         return result
 
-    def _edited(self, *_args: object) -> None:
-        if self._loading or not self._editing_enabled:
+    def _edited(self, item: QtWidgets.QTreeWidgetItem | None = None, _column: int = 0) -> None:
+        if not self._editing_enabled:
             return
         try:
-            rows = self.rows()
+            rows = self.rows(edited_item=item)
         except ValueError:
             self.tree.setToolTip("Enter a nonempty title and an integer physical PDF page.")
             return
@@ -265,32 +277,34 @@ class BookmarkEditor(QtWidgets.QWidget):
         self._navigation_timer.stop()
         rows = self.rows()
         selected = self._selected_ids()
-        identities = [row.id for row in rows if row.id in selected]
+        multiple = len(selected) > 1
         apply_to_all: _DeletionChoice | None = None
-        for identity in identities:
-            start = next((index for index, row in enumerate(rows) if row.id == identity), None)
-            if start is None:  # Already removed with a selected ancestor.
+        retained: list[OutlineRow] = []
+        promoted_ancestors: list[int] = []
+        skipped_level: int | None = None
+        for index, row in enumerate(rows):
+            if skipped_level is not None and row.level > skipped_level:
                 continue
-            end = start + 1
-            while end < len(rows) and rows[end].level > rows[start].level:
-                end += 1
-            policy = _DeletionChoice()
-            if end > start + 1:
-                if apply_to_all is None:
-                    choice = self._confirm_bookmark_deletion(rows[start], len(identities) > 1)
-                    if choice is None:
-                        return  # Cancel the entire batch, including earlier choices.
-                    policy = choice
-                    if choice.apply_to_all:
-                        apply_to_all = choice
-                else:
-                    policy = apply_to_all
+            skipped_level = None
+            while promoted_ancestors and promoted_ancestors[-1] >= row.level:
+                promoted_ancestors.pop()
+            level = row.level - len(promoted_ancestors)
+            adjusted_row = replace(row, level=level) if level != row.level else row
+            if row.id not in selected:
+                retained.append(adjusted_row)
+                continue
+            if index + 1 == len(rows) or rows[index + 1].level <= row.level:
+                continue
+            policy = apply_to_all or self._confirm_bookmark_deletion(adjusted_row, multiple)
+            if policy is None:
+                return  # Cancel the entire batch, including earlier choices.
+            if policy.apply_to_all:
+                apply_to_all = policy
             if policy.include_descendants:
-                del rows[start:end]
-            else:
-                rows[start:end] = [replace(row, level=row.level - int(policy.promote_children))
-                                   for row in rows[start + 1:end]]
-        self._apply_rows(rows)
+                skipped_level = row.level
+            elif policy.promote_children:
+                promoted_ancestors.append(row.level)
+        self._apply_rows(retained)
 
     def _confirm_bookmark_deletion(self, row: OutlineRow, multiple: bool) -> _DeletionChoice | None:
         """Ask deletion scope and optional promotion; cancel leaves the batch intact."""

@@ -9,7 +9,7 @@ import sys
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from utils import Console, Environment, FLRed, CRst
+from utils import Console, Environment, Input, FLRed, CRst
 from launcher.catalog import _LauncherConfig, _get_project_dir, _load_launcher_config
 
 
@@ -91,9 +91,35 @@ def execute(script_path: str, args: list[str], config: _LauncherConfig) -> int:
     return 1
 
 
+def _run_with_terminal_open(args: list[str]) -> int:
+    """Wait in the GUI-opened terminal even if the tool exits, crashes or replaces its process."""
+    try:
+        with subprocess.Popen([sys.executable, __file__, *args]) as child:
+            while True:
+                try:
+                    status = child.wait()
+                    break
+                except KeyboardInterrupt:
+                    # The foreground tool receives Ctrl+C in the same terminal.
+                    continue
+    except OSError as exc:
+        print(f"{FLRed}Cannot start tool:{CRst} {exc}", file=sys.stderr)
+        status = 1
+    if status < 0 and os.name != "nt":
+        status = 128 - status
+    if Console.has_interactive_input():
+        try:
+            Input.prompt(f"\nProcess exited with code {status}. Press Enter to close this terminal...")
+        except (EOFError, KeyboardInterrupt):
+            pass
+    return status
+
+
 if __name__ == "__main__":
     try:
         Console.initialize_ansi_output()
+        if sys.argv[1:2] == ["--keep-terminal-after-exit"]:
+            sys.exit(_run_with_terminal_open(sys.argv[2:]))
         config = _load_launcher_config(_get_project_dir())
         Environment.prepend_path(config.extra_env_paths)
         sys.exit(execute(sys.argv[1], sys.argv[2:], config))

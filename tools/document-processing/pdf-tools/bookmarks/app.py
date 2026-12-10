@@ -6,6 +6,8 @@ Problems pause the queue on the current page; Information collects clarification
 before an explicit retry resumes the remaining pages.
 """
 
+from collections import deque
+from collections.abc import Sequence
 from dataclasses import asdict, replace
 import datetime
 from pathlib import Path
@@ -60,7 +62,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         self._recognition_paused = False
         self._problem_page: int | None = None
         self._after_export: Callable[[], object] | None = None
-        self._queue: list[int] = []
+        self._queue: deque[int] = deque()
         self._queue_total = 0
         self._queue_done = 0
         self._active: int | None = None
@@ -461,32 +463,45 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         with QtCore.QSignalBlocker(self.pages):
             selected = {int(item.text(0)) for item in self.pages.selectedItems()}
             self.pages.clear()
-            for page, label in enumerate(self.session.labels, 1):
-                item = QtWidgets.QTreeWidgetItem([str(page), label, ""])
-                self.pages.addTopLevelItem(item)
-                item.setSelected(page in selected)
+            items = [QtWidgets.QTreeWidgetItem([str(page), label, ""])
+                     for page, label in enumerate(self.session.labels, 1)]
+            self.pages.addTopLevelItems(items)
+            for page in selected:
+                if 1 <= page <= len(items):
+                    items[page - 1].setSelected(True)
             self._refresh_toc_rows()
             self.pages.select_page(self.session.current_page - 1, preserve_selection=True)
         self._enabled()
 
     def _refresh_toc_rows(self) -> None:
         if self.session is not None:
-            for task in self.session.toc.values():
-                self._refresh_task_row(task)
+            for page in self.session.toc:
+                self._refresh_task_row(page)
 
-    def _refresh_task_row(self, task: TocPage) -> None:
-        """Update recognition status without replacing any selected page items."""
-        item = self.pages.topLevelItem(task.page - 1)
-        if item is None:
+    def _refresh_task_row(self, page: int) -> None:
+        """Update or clear one page's TOC status and coloring."""
+        item = self.pages.topLevelItem(page - 1)
+        if self.session is None or item is None:
             return
-        item.setText(2, task.status.value)
-        item.setToolTip(2, task.error)
+        task = self.session.toc.get(page)
+        status = task.status if task else None
+        item.setText(2, status.value if status else "")
+        item.setToolTip(2, task.error if task else "")
         font = item.font(2)
-        font.setBold(task.status in (Status.DONE, Status.MODIFIED, Status.ERROR, Status.NEEDS_INFO))
+        font.setBold(status in (Status.DONE, Status.MODIFIED, Status.ERROR, Status.NEEDS_INFO))
         item.setFont(2, font)
-        item.setForeground(0, QtGui.QBrush(theme_text_color("red", self.pages)))
-        color = STATUS_COLORS.get(task.status)
+        item.setForeground(0, QtGui.QBrush(theme_text_color("red", self.pages)) if task else QtGui.QBrush())
+        color = STATUS_COLORS.get(status) if status else None
         item.setForeground(2, QtGui.QBrush(theme_text_color(color, self.pages)) if color else QtGui.QBrush())
+
+    def _refresh_page_labels(self, indexes: Sequence[int]) -> None:
+        """Apply changed zero-based label indexes to their existing page rows."""
+        assert self.session is not None
+        for index in indexes:
+            item = self.pages.topLevelItem(index)
+            label = self.session.labels[index]
+            if item is not None and item.text(1) != label:
+                item.setText(1, label)
 
     def _load_page(self) -> None:
         if self.session is None:
@@ -701,18 +716,23 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         self.draft_timer.stop()
         self._active = None
         self._pending_turn = None
-        changed = {page for page, task in self.session.toc.items() if tasks.get(page) is not task}
+        previous = self.session.toc
+        changed = {page for page, task in previous.items() if tasks.get(page) is not task}
+        added = tasks.keys() - previous.keys()
+        removed = previous.keys() - tasks.keys()
         self.session.toc = tasks
         self.session.conversation = [turn for turn in self.session.conversation if turn.page not in changed]
         if changed:
             self._last_image_count = 0
             self.usage.setText("Context: updated; applies to next request")
-        for item in self.session.bookmarks:
-            if item.source_page is not None and item.source_page not in tasks:
-                item.source_page = None
-                item.logical_page = None
+        if removed:
+            for item in self.session.bookmarks:
+                if item.source_page in removed:
+                    item.source_page = None
+                    item.logical_page = None
         self._undo.clear()
-        self._refresh_pages()
+        for page in changed | added:
+            self._refresh_task_row(page)
         # Reload before navigation can store the old editor into a fresh task.
         self._load_page()
         self._mark_dirty()
@@ -859,7 +879,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         try:
             self._accept_draft(page, task.draft)
             task.status = Status.MODIFIED
-            self._refresh_task_row(task)
+            self._refresh_task_row(page)
             set_text_style(self.yaml_status, None)
             self.yaml_status.setText("YAML applied. Comments retained; tree targets are physical PDF pages.")
             self._load_information()
@@ -872,7 +892,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
             self.yaml_status.setText(str(exc))
             self.yaml_status.setToolTip(str(exc))
             set_text_style(self.yaml_status, "red")
-            self._refresh_task_row(task)
+            self._refresh_task_row(page)
             self._load_information()
             return False
 
@@ -899,11 +919,14 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         entries: list[Bookmark] = []
         for row in rows:
             before = existing.get(row.id)
+            if before is not None and (before.title, before.page, before.level) == (row.title, row.page, row.level):
+                entries.append(before)
+                continue
             item = replace(before) if before else Bookmark(row.title, row.page, row.level, id=row.id)
             if item.page != row.page:
                 item.logical_page = None
             item.title, item.page, item.level = row.title, row.page, row.level
-            if item.source_page and before != item:
+            if item.source_page:
                 self.session.toc[item.source_page].edited = True
             entries.append(item)
         self.session.bookmarks = entries
@@ -950,10 +973,11 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         pages = sorted(int(item.text(0)) for item in self.pages.selectedItems())
         if not pages:
             return
+        indexes = [page - 1 for page in pages]
         if clear:
-            Pdf.clear_page_labels(session.labels, [page - 1 for page in pages])
+            Pdf.clear_page_labels(session.labels, indexes)
         elif len(pages) == 1:
-            index = pages[0] - 1
+            index = indexes[0]
             label, accepted = QtWidgets.QInputDialog.getText(
                 self, "Edit page label", f"Label for page {pages[0]}:", text=session.labels[index])
             if not accepted or label == session.labels[index]:
@@ -968,7 +992,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
                 "Edit labels for the selected pages in Page labels, then click Apply numbered labels.",
                 self.label_range)
             return
-        self._refresh_pages()
+        self._refresh_page_labels(indexes)
         self._mark_dirty()
 
     def _selected_label_pages(self) -> tuple[int, ...]:
@@ -981,8 +1005,9 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
     def _label_numbered(self) -> None:
         if self.session:
             try:
-                Pdf.number_page_labels(self.session.labels, self._selected_label_pages(), self.label_first.value(), self.label_prefix.text())
-                self._refresh_pages()
+                indexes = self._selected_label_pages()
+                Pdf.number_page_labels(self.session.labels, indexes, self.label_first.value(), self.label_prefix.text())
+                self._refresh_page_labels(indexes)
                 self._mark_dirty()
             except ValueError as exc:
                 self._error(str(exc))
@@ -990,8 +1015,9 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
     def _label_clear(self, all_pages: bool = False) -> None:
         if self.session:
             try:
-                Pdf.clear_page_labels(self.session.labels, list(range(self.session.page_count)) if all_pages else self._selected_label_pages())
-                self._refresh_pages()
+                indexes = range(self.session.page_count) if all_pages else self._selected_label_pages()
+                Pdf.clear_page_labels(self.session.labels, indexes)
+                self._refresh_page_labels(indexes)
                 self._mark_dirty()
             except ValueError as exc:
                 self._error(str(exc))
@@ -1005,12 +1031,9 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         for index in range(session.body_pdf - 1, session.page_count):
             if index + 1 not in session.toc:
                 labels[index] = str(session.body_book + session.source_pages[index] - anchor)
-        for index, (old, new) in enumerate(zip(session.labels, labels)):
-            if old != new:
-                item = self.pages.topLevelItem(index)
-                if item is not None:
-                    item.setText(1, new)
+        changed = [index for index, (old, new) in enumerate(zip(session.labels, labels)) if old != new]
         session.labels[:] = labels
+        self._refresh_page_labels(changed)
 
     def _image(self) -> QtGui.QImage:
         if self.session is None or self.session.current_page not in self.session.toc:
@@ -1094,7 +1117,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
             self.session.context_start = min(pages)
         self._retry_run = retry
         self._pending_turn = None
-        self._queue = sorted(set(pages))
+        self._queue = deque(sorted(set(pages)))
         self._queue_total = len(self._queue)
         self._queue_done = 0
         self._queue_pause_requested = self._recognition_paused = False
@@ -1158,7 +1181,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
             self.status.setText("Waiting for information" if self._problem_page is not None else "Paused")
             self._enabled()
             return
-        self._active = self._queue.pop(0)
+        self._active = self._queue.popleft()
         self._pending_turn = None
         self._last_image_count = 0
         self.session.current_page = self._active
@@ -1170,7 +1193,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
                                             "book_requirements": self.session.requirements,
                                             "page_requirements": task.requirements}, ensure_ascii=False, indent=2))
         self._load_page()
-        self._refresh_task_row(task)
+        self._refresh_task_row(task.page)
         self.status.setText(f"Preparing page {self._active}...")
         self._render("recognize")
 
@@ -1243,7 +1266,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         task.request_trace = ""
         blocked = self._running and task.status in (Status.ERROR, Status.NEEDS_INFO)
         if blocked:
-            self._queue.insert(0, task.page)
+            self._queue.appendleft(task.page)
             self._problem_page = task.page
             self._queue_pause_requested = self._recognition_paused = True
             self.status.setText(f"Paused · page {task.page} needs attention")
@@ -1251,7 +1274,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
             self._queue_done += 1
         self._mark_dirty()
         self._load_page()
-        self._refresh_task_row(task)
+        self._refresh_task_row(task.page)
         self._enabled()
         if blocked:
             self._show_recognition_warning(task.page, task.status.value, task.error)
@@ -1280,7 +1303,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         if self.session and self._active is not None and self.session.toc[self._active].status == Status.RUNNING:
             self.session.toc[self._active].status = Status.INTERRUPTED
             self._mark_dirty()
-            self._refresh_task_row(self.session.toc[self._active])
+            self._refresh_task_row(self._active)
         self.client.cancel()
         self.status.setText("Stopped")
         self._load_information()

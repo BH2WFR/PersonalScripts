@@ -939,7 +939,8 @@ class GuiTests(unittest.TestCase):
         tree = window.navigation.pages
         window.navigation.select_page(0)
         def click_page(index: int, modifier: QtCore.Qt.KeyboardModifier) -> None:
-            point = tree.visualItemRect(window.navigation.page_items[index]).center()
+            cell = tree.model().index(index, 1)
+            point = tree.visualRect(cell).intersected(tree.viewport().rect()).center()
             QtTest.QTest.mouseClick(tree.viewport(), QtCore.Qt.MouseButton.LeftButton, modifier, point)
         with patch.object(window.runner, "start", return_value=True) as start:
             click_page(2, QtCore.Qt.KeyboardModifier.ControlModifier)
@@ -962,9 +963,11 @@ class GuiTests(unittest.TestCase):
             self.assertFalse(window.settings.widget(0).isEnabled())
             self.assertEqual(window.navigation.selected_pages(), (0, 1, 2))
             start.assert_not_called()
-        window.go_page(1)
+        click_page(1, QtCore.Qt.KeyboardModifier.NoModifier)
         window.preview_timer.stop()
+        self.assertEqual(window.project.current_page, 1)
         self.assertEqual(window.navigation.selected_pages(), (1,))
+        self.assertTrue(tree.selectionModel().isRowSelected(1, QtCore.QModelIndex()))
 
     def test_preview_cache_bounds_replacement_and_region_matching(self) -> None:
         pixmap = QtGui.QPixmap(10, 10)

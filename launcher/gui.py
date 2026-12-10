@@ -396,7 +396,8 @@ class Launcher:
         path, tool = entry
         try:
             launch_tool(path, split_arguments(self.arguments.text()), gui=tool.gui,
-                        unelevated=unelevated, prefer_terminal=self.terminal.isChecked())
+                        unelevated=unelevated, prefer_terminal=self.terminal.isChecked(),
+                        keep_terminal_after_exit=tool.keep_terminal_after_exit)
         except Exception as exc:
             # Qt slots have no caller to report native shell or process errors to.
             QtWidgets.QMessageBox.warning(self.window, "Cannot launch tool", str(exc))

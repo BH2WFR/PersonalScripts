@@ -212,6 +212,8 @@ Windows 用户可以在 **Launcher → Prefer Windows Terminal** 中选择是否
 
 两个启动器从 [launcher-config.yaml](./launcher-config.yaml) 读取工具目录、平台过滤规则及 GUI、提权标记。个人覆盖项写入 `~/.config/PersonalScripts/launcher-config.patch.yaml`。其中 `category-aliases` 可让一个工具同时出现在 GUI 的其他已有目录分类下。
 
+从 GUI 启动 `keep-terminal-after-exit` 列出的命令行工具时，终端会保留最终输出，直到按下回车。清单使用相对于脚本根目录的路径，例如 `filesystem/disk-inventory.py`。
+
 在 `~/.config/PersonalScripts/launcher.yaml` 的 `additional-paths` 列表中可以添加自己的脚本目录，相对路径以项目根目录为准。附加目录显示为 **Additional [N]**。测试分组默认关闭，在个人覆盖配置中将 `launcher.test.enabled` 设为 `true` 即可显示 **Test**。
 
 ### 其他特性

@@ -212,6 +212,8 @@ You can omit directories and file extensions. For example, `http-server` and `ne
 
 Both launchers read tool directories, platform filters, and GUI and elevation markers from [launcher-config.yaml](./launcher-config.yaml). Put personal overrides in `~/.config/PersonalScripts/launcher-config.patch.yaml`. Use `category-aliases` to list a tool under additional GUI tabs that correspond to existing directory categories.
 
+For command-line tools listed in `keep-terminal-after-exit`, the GUI launcher keeps the final output visible until you press Enter. List each tool by its path relative to the script root, for example `filesystem/disk-inventory.py`.
+
 To include your own script directories, add them to the `additional-paths` list in `~/.config/PersonalScripts/launcher.yaml`. Relative paths are resolved from the project root. Each additional directory appears as **Additional [N]**. The test group is disabled by default. Set `launcher.test.enabled` to `true` in your personal overrides to show **Test**.
 
 ### Other Features

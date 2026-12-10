@@ -28,6 +28,9 @@ launcher = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = launcher
 SPEC.loader.exec_module(launcher)
 
+from launcher import execute as dispatcher
+from launcher.catalog import discover_tools
+
 
 class ScratchCase(unittest.TestCase):
     """Provide an isolated project directory with deterministic launcher config."""
@@ -59,6 +62,29 @@ class ScratchCase(unittest.TestCase):
 
 class PathTests(ScratchCase):
     """Retain the launcher's permissive expansion and lexical path behavior."""
+
+    def test_keep_terminal_matches_only_configured_cli_paths(self) -> None:
+        (self.root / "launcher-config.yaml").write_bytes((ROOT / "launcher-config.yaml").read_bytes())
+        tools = self.root / "tools"
+        names = ["filesystem/disk-inventory.py", "others/disk-inventory.py", "filesystem/link-utils.py"]
+        for name in names:
+            path = tools / name
+            path.parent.mkdir(exist_ok=True)
+            path.touch()
+
+        def selected() -> set[str]:
+            config = launcher._load_launcher_config(str(self.root))
+            return {Path(t.relative_path).as_posix() for t in discover_tools(str(tools), config)
+                    if t.keep_terminal_after_exit}
+
+        self.assertEqual(selected(), {names[0]})
+        override = self.root / "user-config/launcher-config.patch.yaml"
+        override.parent.mkdir(exist_ok=True)
+        override.write_text("keep-terminal-after-exit: [others/disk-inventory.py, filesystem/link-utils.py]",
+                            encoding="utf-8")
+        self.assertEqual(selected(), {names[1]})
+        override.write_text("keep-terminal-after-exit: []", encoding="utf-8")
+        self.assertEqual(selected(), set())
 
     def test_native_expansion_preserves_undefined_variables_and_literal_placeholders(self) -> None:
         with patch.dict(os.environ, {"LAUNCHER_TEST_ROOT": str(self.root), "LAUNCHER_TEST_HOME": "~"}):
@@ -236,6 +262,32 @@ class CondaTests(ScratchCase):
 
 class LauncherTests(ScratchCase):
     """Protect pass-through arguments, shell policy, stdin support, and exit codes."""
+
+    def test_pause_follows_tool_exit_and_preserves_arguments_and_status(self) -> None:
+        script = self.root / "exit probe.py"
+        result = self.root / "arguments.json"
+        script.write_text(
+            "import sys, json\nfrom pathlib import Path\n"
+            "def main():\n    Path(sys.argv[1]).write_text(json.dumps(sys.argv[2:]), encoding='utf-8')\n"
+            "    raise SystemExit(17)\n", encoding="utf-8",
+        )
+        args = ["", "with space", "a;b", "--keep-terminal-after-exit"]
+
+        def close_terminal(message: str) -> str:
+            self.assertIn("code 17", message)
+            self.assertEqual(json.loads(result.read_text(encoding="utf-8")), args)
+            return ""
+
+        with (patch.object(dispatcher.Console, "has_interactive_input", return_value=True),
+              patch.object(dispatcher.Input, "prompt", side_effect=close_terminal) as prompt):
+            self.assertEqual(dispatcher._run_with_terminal_open([str(script), str(result), *args]), 17)
+            prompt.assert_called_once()
+        reply = subprocess.run(
+            [sys.executable, dispatcher.__file__, "--keep-terminal-after-exit", str(script), str(result), *args],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=15,
+        )
+        self.assertEqual(reply.returncode, 17, reply.stderr)
+        self.assertNotIn(b"Press Enter", reply.stdout)
 
     def test_select_by_displayed_number_or_bare_name_with_arguments(self) -> None:
         config_path = self.root / "launcher-config.yaml"

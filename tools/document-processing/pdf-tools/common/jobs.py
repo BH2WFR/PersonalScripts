@@ -30,7 +30,7 @@ class JobRunner(QtCore.QObject):
         completed: Terminal result/error object; busy is already false.
         progress: Intermediate progress object; busy remains true.
         busyChanged: True on submission, False on terminal reply or process failure.
-        controlChanged: Pause acknowledgement or user control state changed.
+        controlChanged: Pause acknowledgement or user control state changed during a job.
         controlStatus: Pending/acknowledged control status for the window footer.
     """
 
@@ -138,7 +138,6 @@ class JobRunner(QtCore.QObject):
         if self._controls is not None:
             self._controls.cleanup()
             self._controls = None
-        self.controlChanged.emit()
         self._request = None
         self.busyChanged.emit(False)
         self.completed.emit(message)

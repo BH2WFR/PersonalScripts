@@ -16,6 +16,16 @@ After context compaction, reread this file before project work.
 - Windows support starts at Windows 10; do not add legacy Windows fallbacks.
 - Avoid creating many temporary files or writing large volumes of temporary data.
   Prefer streaming or bounded in-memory buffers for intermediate results.
+- Treat performance as a completion requirement for additions, deletions, and
+  edits in arrays, lists, and GUI lists, tables, and trees. Choose the fastest
+  practical algorithm and data structures for the supported workload, with
+  correctness and required behavior preserved. For bulk changes, minimize passes
+  and use bulk APIs where appropriate. For small changes in large collections,
+  locate and update affected items directly whenever possible. Eliminate avoidable
+  scans, lookups, writes, and rebuilds. Update only affected GUI rows or subtrees
+  and coalesce model notifications, layout work, and repainting for each batch.
+  Compare viable approaches and verify performance on representative large datasets
+  before treating the implementation as complete.
 
 ## Directory layout
 

@@ -13,7 +13,7 @@ from unittest.mock import patch
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtTest import QTest
 
-from launcher import gui, shortcuts
+from launcher import gui, process, shortcuts
 from launcher.process import ROOT, split_arguments
 from utils import ConfigStore
 from utils.qt_styles import button_stylesheet, set_window_theme_palette, theme_text_color
@@ -31,12 +31,17 @@ class DesktopTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             shutil.copyfile(ROOT / "launcher-config.yaml", root / "launcher-config.yaml")
+            settings = root / "settings"
+            settings.mkdir()
+            (settings / "launcher-config.patch.yaml").write_text(
+                "keep-terminal-after-exit: [windows/example.py]", encoding="utf-8",
+            )
             for rel in ("macos/example.py", "windows/example.py", "windows/locale_launcher/private.py"):
                 p = root / "tools" / rel
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.touch()
             with (patch.object(gui, "ROOT", root),
-                  patch.object(ConfigStore, "directory", return_value=root / "settings"),
+                  patch.object(ConfigStore, "directory", return_value=settings),
                   patch("launcher.catalog._platform_key", return_value="windows")):
                 view = gui.Launcher()
                 self.addCleanup(view.window.close)
@@ -93,7 +98,8 @@ class DesktopTests(unittest.TestCase):
                 with patch.object(gui, "launch_tool") as launch:
                     view.unelevated.click()
                     launch.assert_called_once_with(root / "tools/windows/example.py", ["--dir", "space here", ""],
-                                                   gui=False, unelevated=True, prefer_terminal=False)
+                                                   gui=False, unelevated=True, prefer_terminal=False,
+                                                   keep_terminal_after_exit=True)
                     self.assertFalse(view.arguments.text())
                     view.arguments.setText("--help")
                     view.table.itemDoubleClicked.emit(view.table.item(1, 1))
@@ -293,6 +299,36 @@ class DesktopTests(unittest.TestCase):
     def test_windows_argument_round_trip(self) -> None:
         args = ["", "a b", 'embedded"quote', "D:\\data files\\", "semi;colon"]
         self.assertEqual(split_arguments(subprocess.list2cmdline(args)), args)
+
+    @unittest.skipUnless(os.name == "nt", "Windows console launch")
+    def test_keep_terminal_in_windows_terminal_and_console(self) -> None:
+        path = ROOT / "tools/filesystem/disk-inventory.py"
+        dispatcher = str(ROOT / "launcher/execute.py")
+        flag = "--keep-terminal-after-exit"
+        for prefer, wt, fail, args, terminal in (
+            (True, "wt.exe", False, ["with space"], True),
+            (True, "wt.exe", True, ["--help"], False),
+            (True, "wt.exe", False, ["", "a;b"], False),
+            (True, None, False, [], False),
+            (False, None, False, ["--help"], False),
+        ):
+            with (self.subTest(prefer=prefer, wt=wt, fail=fail, args=args),
+                  patch.object(process.shutil, "which", return_value=wt),
+                  patch.object(process, "_start_windows", side_effect=[OSError(), None] if fail else None) as start):
+                process.launch_tool(path, args, gui=False, unelevated=True, prefer_terminal=prefer,
+                                    keep_terminal_after_exit=True)
+                child = [str(process.windows_python(False)), dispatcher, flag, str(path), *args]
+                if terminal:
+                    start.assert_called_once_with(["wt.exe", "-w", "new", "new-tab", "-d", str(ROOT), *child],
+                                                  False, True)
+                else:
+                    self.assertEqual(start.call_args.args, (child, True, True))
+        for is_gui, keep in ((False, False), (True, True)):
+            with self.subTest(gui=is_gui, keep=keep), patch.object(process, "_start_windows") as start:
+                process.launch_tool(path, [flag], gui=is_gui, unelevated=False, prefer_terminal=False,
+                                    keep_terminal_after_exit=keep)
+                start.assert_called_once_with([str(process.windows_python(is_gui)), dispatcher, str(path), flag],
+                                              not is_gui, False)
 
     @unittest.skipUnless(os.name == "nt", "Windows Shell Link")
     def test_windows_shortcut_target_and_refresh(self) -> None:

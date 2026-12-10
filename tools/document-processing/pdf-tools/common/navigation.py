@@ -13,6 +13,8 @@ COLLAPSED_VISIBLE_LEVELS = 3
 def set_bookmark_tooltip(item: QtWidgets.QTreeWidgetItem, title: str, level: int, page: int) -> None:
     """Show the complete title, hierarchy level and target on every column."""
     tooltip = f"Title: {title}\nPage: {page}\nLevel: {level}"
+    if item.toolTip(0) == tooltip:
+        return
     for column in range(item.columnCount()):
         item.setToolTip(column, tooltip)
 
@@ -78,14 +80,18 @@ class PageTree(QtWidgets.QTreeWidget):
             self._restore_focus = False
             self.setFocus(QtCore.Qt.FocusReason.OtherFocusReason)
 
-    def select_page(self, index: int, *, preserve_selection: bool = False) -> None:
-        """Select and reveal a displayed page without requesting another render."""
-        if not 0 <= index < self.topLevelItemCount():
+    def select_page(self, index: int, *, preserve_selection: bool = False, whole_row: bool = False) -> None:
+        """Reveal a displayed page and select its first cell or entire row."""
+        item = self.topLevelItem(index)
+        if item is None:
             return
         self.displayed_page = index
-        flags = (QtCore.QItemSelectionModel.SelectionFlag.NoUpdate if preserve_selection and self.selectedItems()
-                 else QtCore.QItemSelectionModel.SelectionFlag.ClearAndSelect)
-        item = self.topLevelItem(index)
+        selection = QtCore.QItemSelectionModel.SelectionFlag
+        flags = selection.ClearAndSelect
+        if preserve_selection and self.selectedItems():
+            flags = selection.NoUpdate
+        elif whole_row:
+            flags |= selection.Rows
         self.setCurrentItem(item, 0, flags)
         self.scrollToItem(item)
 
@@ -150,7 +156,7 @@ class NavigationPane(QtWidgets.QTabWidget):
         self.addTab(self.bookmarks, "Bookmarks")
         self.addTab(self.image_tab, "Images")
         self.page_items: list[QtWidgets.QTreeWidgetItem] = []
-        self.bookmark_items: list[tuple[int, QtWidgets.QTreeWidgetItem]] = []
+        self._first_bookmark_by_page: dict[int, QtWidgets.QTreeWidgetItem] = {}
         for tree in (self.pages, self.bookmarks):
             tree.setAlternatingRowColors(True)
             tree.setUniformRowHeights(True)
@@ -168,33 +174,36 @@ class NavigationPane(QtWidgets.QTabWidget):
 
     def load(self, labels: list[str], bookmarks: list[tuple[int, str, int]]) -> None:
         """Replace navigation data; bookmark page numbers are one-based, as in PDFs."""
+        self.pages.displayed_page = -1
         self.pages.clear()
+        self._first_bookmark_by_page.clear()
         self.bookmarks.clear()
         self.load_images(())
         self.page_items.clear()
-        self.bookmark_items.clear()
         titles: dict[int, list[str]] = {}
+        roots: list[QtWidgets.QTreeWidgetItem] = []
         parents: list[QtWidgets.QTreeWidgetItem] = []
         for level, title, number in bookmarks:
-            if 1 <= number <= len(labels):
-                titles.setdefault(number - 1, []).append(title)
             item = QtWidgets.QTreeWidgetItem([title, str(number) if number > 0 else ""])
             set_bookmark_tooltip(item, title, level, number)
             if 1 <= number <= len(labels):
-                item.setData(0, PAGE_ROLE, number - 1)
-                self.bookmark_items.append((number - 1, item))
-            parents = parents[:max(0, level - 1)]
+                page = number - 1
+                item.setData(0, PAGE_ROLE, page)
+                self._first_bookmark_by_page.setdefault(page, item)
+                titles.setdefault(page, []).append(title)
+            del parents[max(0, level - 1):]
             if parents:
                 parents[-1].addChild(item)
             else:
-                self.bookmarks.addTopLevelItem(item)
+                roots.append(item)
             parents.append(item)
+        self.bookmarks.addTopLevelItems(roots)
         for index, label in enumerate(labels):
             number = str(index + 1) if label == str(index + 1) or not label else f"{index + 1} [{label}]"
             item = QtWidgets.QTreeWidgetItem([number, " / ".join(titles.get(index, [])), ""])
             item.setData(0, PAGE_ROLE, index)
-            self.pages.addTopLevelItem(item)
             self.page_items.append(item)
+        self.pages.addTopLevelItems(self.page_items)
         self.bookmarks.expandToDepth(1)
         self.pages.resizeColumnToContents(0)
 
@@ -288,11 +297,14 @@ class NavigationPane(QtWidgets.QTabWidget):
 
     def select_page(self, index: int, *, preserve_selection: bool = False) -> None:
         """Highlight a host-selected page without emitting a navigation request."""
-        self.pages.select_page(index, preserve_selection=preserve_selection)
-        matching = [item for page, item in self.bookmark_items if page == index]
-        if matching:
-            self.bookmarks.setCurrentItem(matching[0])
-        else:
+        self.pages.select_page(index, preserve_selection=preserve_selection, whole_row=True)
+        current = self.bookmarks.currentItem()
+        if current is not None and current.data(0, PAGE_ROLE) == index and current.isSelected():
+            return
+        bookmark = self._first_bookmark_by_page.get(index)
+        if bookmark is not None:
+            self.bookmarks.setCurrentItem(bookmark)
+        elif self.bookmarks.selectionModel().hasSelection():
             self.bookmarks.clearSelection()
 
     def _activate(self, item: QtWidgets.QTreeWidgetItem, column: int) -> None:
@@ -302,5 +314,5 @@ class NavigationPane(QtWidgets.QTabWidget):
                 QtCore.Qt.KeyboardModifier.ControlModifier | QtCore.Qt.KeyboardModifier.ShiftModifier):
             return  # Multi-selection never starts PDF work or locks the next click.
         number = item.data(0, PAGE_ROLE)
-        if isinstance(number, int):
+        if isinstance(number, int) and (tree is not self.bookmarks or number != self.pages.displayed_page):
             self.pageRequested.emit(number)

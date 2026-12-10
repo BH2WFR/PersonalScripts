@@ -97,6 +97,7 @@ class _LauncherConfig:
     ignore_spec: IgnoreSpec
     availability_rules: tuple[tuple[str, IgnoreSpec], ...]
     gui_spec: IgnoreSpec
+    keep_terminal_spec: IgnoreSpec
     elevation_spec: IgnoreSpec
 
     @property
@@ -368,6 +369,7 @@ def _load_launcher_config(project_dir: str) -> _LauncherConfig:
         root.get("gui-tools-list"),
         "gui-tools-list",
     )
+    keep_terminal_patterns = _read_pattern_list(root.get("keep-terminal-after-exit"), "keep-terminal-after-exit")
 
     platform_key = _platform_key()
     elevation = root.get("elevation-needed-list")
@@ -413,6 +415,7 @@ def _load_launcher_config(project_dir: str) -> _LauncherConfig:
         combined = patterns + [pattern for _, rules in restrictions for pattern in rules]
         ignore_spec = PathSpec.from_lines("gitwildmatch", combined)
         gui_spec = PathSpec.from_lines("gitwildmatch", gui_patterns)
+        keep_terminal_spec = PathSpec.from_lines("gitwildmatch", keep_terminal_patterns)
         elevation_spec = PathSpec.from_lines("gitwildmatch", elevation_patterns)
     except Exception as exc:
         raise ValueError(f"invalid Gitignore pattern: {exc}") from exc
@@ -453,6 +456,7 @@ def _load_launcher_config(project_dir: str) -> _LauncherConfig:
         availability_rules=availability_rules,
         ignore_spec=ignore_spec,
         gui_spec=gui_spec,
+        keep_terminal_spec=keep_terminal_spec,
         elevation_spec=elevation_spec,
     )
 
@@ -480,6 +484,7 @@ class Tool:
     gui: bool
     elevated: bool
     unavailable: str
+    keep_terminal_after_exit: bool = False
 
 
 def discover_tools(script_dir: str, config: _LauncherConfig, *, include_unavailable: bool = True) -> list[Tool]:
@@ -509,8 +514,9 @@ def discover_tools(script_dir: str, config: _LauncherConfig, *, include_unavaila
                               "Excluded by the launcher configuration.")
             if reason and not include_unavailable:
                 continue
-            entries.append(Tool(path, config.gui_spec.match_file(normalized),
-                                config.elevation_spec.match_file(normalized), reason))
+            gui = config.gui_spec.match_file(normalized)
+            entries.append(Tool(path, gui, config.elevation_spec.match_file(normalized), reason,
+                                not gui and config.keep_terminal_spec.match_file(normalized)))
     return sorted(entries, key=lambda tool: tool.relative_path)
 
 

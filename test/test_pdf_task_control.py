@@ -30,6 +30,7 @@ from personal_pdf_tools.common.viewer import PageViewer
 from personal_pdf_tools.common.preferences import remember_directory
 from personal_pdf_tools.common.file_actions import show_pdf_output
 from personal_pdf_tools.common.jobs import JobRunner
+from personal_pdf_tools.common.navigation import NavigationPane
 from personal_pdf_tools.common.task_control import Cancelled, TaskControl
 from personal_pdf_tools.bookmarks.app import BookmarksWindow
 from personal_pdf_tools.font_replace.app import FontReplaceWindow
@@ -101,6 +102,45 @@ class TaskControlTests(unittest.TestCase):
         window.close()
         window.deleteLater()
         self.application.processEvents()
+
+    def test_bookmark_click_keeps_the_exact_row_for_shared_destinations(self) -> None:
+        navigation = NavigationPane()
+        self.addCleanup(navigation.close)
+        navigation.load(["1", "2", "3", "4"], [(1, "2.3", 4), (1, "3.2", 4), (1, "Other bookmark", 2)])
+        navigation.select_page(0)
+        tree = navigation.bookmarks
+        navigation.setCurrentWidget(tree)
+        navigation.resize(400, 240)
+        navigation.show()
+        self.application.processEvents()
+
+        requested: list[int] = []
+        navigation.pageRequested.connect(requested.append)
+        navigation.pageRequested.connect(navigation.select_page)
+
+        def click(row: int) -> None:
+            item = tree.topLevelItem(row)
+            assert item is not None
+            QtTest.QTest.mouseClick(tree.viewport(), QtCore.Qt.MouseButton.LeftButton,
+                                   pos=tree.visualItemRect(item).center())
+            self.assertIs(tree.currentItem(), item)
+            self.assertEqual(tree.selectedItems(), [item])
+
+        click(1)  # Arrive from another page through the second bookmark.
+        self.assertEqual(requested, [3])
+        navigation.select_page(3)
+        self.assertIs(tree.currentItem(), tree.topLevelItem(1))
+        click(0)
+        click(1)
+        self.assertEqual(requested, [3])  # Same-page bookmarks need no preview work.
+        self.assertEqual(navigation.selected_pages(), (3,))
+
+        navigation.select_page(1)
+        self.assertIs(tree.currentItem(), tree.topLevelItem(2))
+        navigation.select_page(3)
+        self.assertIs(tree.currentItem(), tree.topLevelItem(0))
+        navigation.select_page(2)
+        self.assertFalse(tree.selectedItems())
 
     def test_gui_export_pause_stop_resume_and_reuse(self) -> None:
         """All migrated windows use the same controls and keep edits after Stop."""

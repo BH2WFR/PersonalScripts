@@ -196,3 +196,12 @@ category-aliases:
     macos/run-pdf2zh.sh: [Document Processing]
     others/disk-smart-info-viewer.py: [Filesystem]
     research/image-cropper.py: [Multimedia]
+
+# GUI 启动器中，命令行工具退出后仍然保留命令行窗口
+# 仅存放那种「一闪而过就退出」的工具，通过命令行菜单交互退出的工具不放到里面
+keep-terminal-after-exit:
+    - filesystem/disk-inventory.py
+    - network/network-info-uploader.py
+    - network/tailscale-refresh-routes.py
+    - windows/device-ejection-history.py
+    - windows/display-info-viewer.py
