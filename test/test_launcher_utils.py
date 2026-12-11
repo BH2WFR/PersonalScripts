@@ -66,7 +66,7 @@ class PathTests(ScratchCase):
     def test_keep_terminal_matches_only_configured_cli_paths(self) -> None:
         (self.root / "launcher-config.yaml").write_bytes((ROOT / "launcher-config.yaml").read_bytes())
         tools = self.root / "tools"
-        names = ["filesystem/disk-inventory.py", "others/disk-inventory.py", "filesystem/link-utils.py"]
+        names = ["filesystem/disk-inventory.py", "others/disk-inventory.py", "filesystem/link-utils-gui.py"]
         for name in names:
             path = tools / name
             path.parent.mkdir(exist_ok=True)
@@ -80,7 +80,7 @@ class PathTests(ScratchCase):
         self.assertEqual(selected(), {names[0]})
         override = self.root / "user-config/launcher-config.patch.yaml"
         override.parent.mkdir(exist_ok=True)
-        override.write_text("keep-terminal-after-exit: [others/disk-inventory.py, filesystem/link-utils.py]",
+        override.write_text("keep-terminal-after-exit: [others/disk-inventory.py, filesystem/link-utils-gui.py]",
                             encoding="utf-8")
         self.assertEqual(selected(), {names[1]})
         override.write_text("keep-terminal-after-exit: []", encoding="utf-8")

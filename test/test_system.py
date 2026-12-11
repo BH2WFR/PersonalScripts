@@ -32,6 +32,26 @@ def decode_windows_gsudo_restart_command(
     return json.loads(base64.b64decode(match.group(1)).decode("utf-8"))
 
 
+class FileManagerTests(unittest.TestCase):
+    def test_linux_selection_requires_available_file_manager_service(self) -> None:
+        with patch.object(sys, "platform", "linux"), patch("utils.system.shutil.which", return_value="dbus-send"), \
+                patch("utils.system.subprocess.run") as run:
+            run.return_value.stdout = b'array [ string "org.freedesktop.FileManager1" ]'
+            self.assertTrue(System.can_reveal_file())
+            run.return_value.stdout = b'array [ string "org.freedesktop.DBus" ]'
+            self.assertFalse(System.can_reveal_file())
+            run.side_effect = subprocess.TimeoutExpired("dbus-send", 1)
+            self.assertFalse(System.can_reveal_file())
+
+    def test_linux_reveal_requests_selection_of_one_encoded_uri(self) -> None:
+        path = ROOT / "a,b #文.txt"
+        with patch.object(sys, "platform", "linux"), patch("utils.system.subprocess.run") as run:
+            System.reveal_file(path, require_selection=True)
+        args = run.call_args.args[0]
+        self.assertEqual(args[-3:], ["org.freedesktop.FileManager1.ShowItems", "array:string:" + path.as_uri(), "string:"])
+        self.assertTrue(run.call_args.kwargs["check"])
+
+
 class RestartCommandTests(unittest.TestCase):
     """Build correct source and bundled application restart commands."""
 

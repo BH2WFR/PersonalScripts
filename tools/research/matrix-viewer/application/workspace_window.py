@@ -110,6 +110,8 @@ from typing import TYPE_CHECKING, cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from utils.qt_file_drops import FileDropTarget
+
 from .app import FILE_FILTER
 from .jobs import JobKind
 from ..formats.bundle_export import BUNDLE_FORMATS, prepare_bundle, serialize_bundle
@@ -141,6 +143,7 @@ from .channel_window import ChannelWindow
 if TYPE_CHECKING:
     from .comparison_window import ComparisonSnapshot, ComparisonWindow
 
+DROP_SUFFIXES = IMAGE_EXTENSIONS | TEXT_EXTENSIONS | EXCEL_EXTENSIONS | {".npy", ".npz", ".mat", ".ply", ".step", ".stp"}
 MATRIX_COLUMN_WIDTHS: tuple[int, ...] = (320, 140, 60, 90)
 
 
@@ -324,7 +327,10 @@ class WorkspaceWindow(ChannelWindow):
         super().closeEvent(event)
 
     def _build_workspace(self) -> None:
-        self.setAcceptDrops(True)
+        self.file_drops = FileDropTarget(
+            self, lambda paths: self._open_dropped_paths(tuple(map(Path, paths))),
+            accepts=lambda paths: any(Path(path).suffix.lower() in DROP_SUFFIXES for path in paths),
+        )
         self.open_file_button.clicked.connect(self._choose_file)
         self.archive_key.currentIndexChanged.connect(self._key_changed)
         self.matrix_box.show()
@@ -836,29 +842,6 @@ class WorkspaceWindow(ChannelWindow):
         self._refresh_list()
         self._clear_views()
         self.statusBar().showMessage("All matrices closed.")
-
-    def dragEnterEvent(self, event: QtGui.QDragEnterEvent) -> None:
-        """Accept a batch containing supported local numeric/image files.
-
-        Args:
-            event: Native Qt drag-enter event.
-        """
-        urls = event.mimeData().urls()
-        if any(url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in
-               IMAGE_EXTENSIONS | TEXT_EXTENSIONS | EXCEL_EXTENSIONS | {".npy", ".npz", ".mat", ".ply", ".step", ".stp"} for url in urls):
-            event.acceptProposedAction()
-
-    def dropEvent(self, event: QtGui.QDropEvent) -> None:
-        """Pass every local file in a drop to the asynchronous import queue.
-
-        Args:
-            event: Native Qt drop event.
-        """
-        urls = event.mimeData().urls()
-        paths = tuple(Path(url.toLocalFile()) for url in urls if url.isLocalFile())
-        if paths:
-            self._open_dropped_paths(paths)
-            event.acceptProposedAction()
 
     def _key_changed(self) -> None:
         document = self.document

@@ -5,12 +5,12 @@ from functools import partial
 import re
 import sys
 
-from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtGui import QDropEvent, QTextCursor
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox, QPlainTextEdit, QStyle, QWidget
 
 from utils import ConfigStore, path_text as paths, text_transforms as transforms
-from utils.qt_clipboard import local_file_paths, original_mime_text, read_clipboard_paths
+from utils.qt_clipboard import original_mime_text, read_clipboard_paths
+from utils.qt_file_drops import FileDropTarget
 from utils.qt_styles import set_button_style
 from utils.qt_widgets import configure_qt_application, monospace_ui_font
 from .ui_mainwindow import Ui_TextProcessor
@@ -60,8 +60,7 @@ class TextProcessor(QWidget, Ui_TextProcessor):
         self.setupUi(self)
         self.regex = RegexDialog(self)
         self.source.pasted.connect(self._sync_result_from_input)
-        for target in (self, self.source.viewport(), self.result.viewport()):
-            target.installEventFilter(self)
+        self.file_drops = FileDropTarget(self, self._append_paths, whole_window=True)
         font = monospace_ui_font()
         for editor in (self.source, self.result):
             editor.setFont(font)
@@ -110,26 +109,13 @@ class TextProcessor(QWidget, Ui_TextProcessor):
                     QMessageBox.warning(self, "Load from clipboard", "No text or file paths found on the clipboard.")
         self.source.setFocus()
 
-    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        """Route file drops on the window and its editors to the end of Input."""
-        if not isinstance(event, QDropEvent) or not event.mimeData().hasUrls():
-            return super().eventFilter(watched, event)
-        urls = event.mimeData().urls()
-        if not any(url.isLocalFile() for url in urls):
-            return super().eventFilter(watched, event)
-        if not (event.possibleActions() & Qt.DropAction.CopyAction):
-            event.ignore()
-            return True
-        event.setDropAction(Qt.DropAction.CopyAction)
-        event.accept()
-        if event.type() == QEvent.Type.Drop:
-            cursor = self.source.textCursor()
-            cursor.movePosition(QTextCursor.MoveOperation.End)
-            separator = "" if cursor.atBlockStart() else "\n"
-            cursor.insertText(separator + "\n".join(local_file_paths(urls)))
-            self.source.setTextCursor(cursor)
-            self._sync_result_from_input()
-        return True
+    def _append_paths(self, paths: list[str]) -> None:
+        cursor = self.source.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        separator = "" if cursor.atBlockStart() else "\n"
+        cursor.insertText(separator + "\n".join(paths))
+        self.source.setTextCursor(cursor)
+        self._sync_result_from_input()
 
     def _restore_preferences(self) -> None:
         try:

@@ -24,7 +24,8 @@ fonttools
 rapidocr>=3.10,<4
 onnxruntime
 pynput
-PySide6>=6.5
+PySide6>=6.8
+PyAudioWPatch; sys_platform == "win32"
 pywin32; sys_platform == "win32"
 pyobjc-framework-Cocoa; sys_platform == "darwin"
 pyobjc-framework-Quartz; sys_platform == "darwin"

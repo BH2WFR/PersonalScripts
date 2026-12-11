@@ -5,9 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import cast
 
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QStyle, QWidget
-from utils.qt_clipboard import clipboard_file_paths, local_file_paths
+from utils.qt_clipboard import clipboard_file_paths
+from utils.qt_file_drops import FileDropTarget
 from utils.path_text import remove_quotes
 from utils.qt_widgets import configure_qt_application
 from .settings import CODE_PAGES, EXECUTABLE_SUFFIXES, Selection, code_pages, host_settings, launch, locales, time_zones
@@ -20,7 +21,9 @@ class Launcher(QWidget, Ui_Launcher):
     def __init__(self) -> None:
         super().__init__()
         self.setupUi(self)
-        self.setAcceptDrops(True)
+        self.file_drops = FileDropTarget(
+            self, self.select, accepts=lambda paths: len(paths) == 1 and Path(paths[0]).suffix.lower() in EXECUTABLE_SUFFIXES,
+        )
         self.path.setReadOnly(True)
         self.path.setAcceptDrops(False)
         self.startup_directory = Path.cwd()
@@ -97,15 +100,6 @@ class Launcher(QWidget, Ui_Launcher):
         folder = QFileDialog.getExistingDirectory(self, "Open folder", str(initial))
         if folder:
             self.directory.setText(str(Path(folder)))
-
-    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
-        paths = local_file_paths(event.mimeData().urls())
-        if len(paths) == 1 and Path(paths[0]).suffix.lower() in EXECUTABLE_SUFFIXES:
-            event.acceptProposedAction()
-
-    def dropEvent(self, event: QDropEvent) -> None:
-        self.select(local_file_paths(event.mimeData().urls()))
-        event.acceptProposedAction()
 
     def start(self, administrator: bool) -> None:
         """Launch with the currently selected options and report errors in the window."""

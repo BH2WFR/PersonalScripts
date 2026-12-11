@@ -23,7 +23,7 @@ from utils.qt_widgets import configure_qt_application, monospace_ui_font
 from utils import *
 from ..common.bookmark_editor import BookmarkEditor, OutlineRow
 from ..common.crop_viewer import Rectangle
-from ..common.file_drop import FileDropFilter
+from utils.qt_file_drops import FileDropFilter
 from ..common.file_actions import choose_pdf_output, show_pdf_output
 from ..common.tooltips import TooltipFilter
 from ..common.jobs import JobRunner

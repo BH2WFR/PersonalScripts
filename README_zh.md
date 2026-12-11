@@ -53,10 +53,11 @@
 > - **网络工具**
 >   - 带同步 profile 读取功能的 **rclone 交互式手动同步工具**
 >   - 将本地带 `index.html` 的网页项目**部署为网页服务**的工具
-> - **视频工具**
+> - **多媒体工具**
 >   - 基于 BBDown 的 B 站视频下载工具
 >   - 基于 yt-dlp 的网页视频下载工具（包括 m3u8）
 >   - 基于 ffmpeg 的视频时间裁剪工具
+>   - 麦克风/系统声音录制工具
 > - **符号/键盘工具**
 >     - **通过模拟键盘事件自动打字的工具**（适用于向不支持粘贴文本的网页版 VNC 会话中，通过发送自动打字键盘事件的方法变相输入文本的场景）
 >     - 屏幕键盘
@@ -263,11 +264,12 @@ Windows 用户可以在 **Launcher → Prefer Windows Terminal** 中选择是否
 | [`tools/download/yt-dlp-video-downloader.py`](tools/download/yt-dlp-video-downloader.py)       | **基于 yt-dlp 的视频下载工具**：<br />（画质/音频/字幕/Cookies/播放列表） | `yt-dlp`、`ffmpeg`、`deno`（可选） |
 | [`tools/download/yt-dlp-m3u8-downloader.py`](tools/download/yt-dlp-m3u8-downloader.py) | **基于 yt-dlp 的 m3u8/HLS 流媒体下载器**                     | `yt-dlp`、`ffmpeg`                  |
 
-### 视频/图片编辑
+### 多媒体
 
 | 脚本 | 描述 | 依赖 |
 |------|------|------|
 | [`tools/multimedia/ffmpeg-video-trimmer.py`](tools/multimedia/ffmpeg-video-trimmer.py) | **基于 FFmpeg 的视频裁剪工具**：<br />注意：并非画面裁剪，而是**按时间裁剪** | `ffmpeg`                                |
+| [`tools/multimedia/audio-recorder.py`](tools/multimedia/audio-recorder.py) | **(GUI) 麦克风录制/系统声音内录工具：**<br />将麦克风或立体声系统音频直接录制为 WAV/MP3。支持先在内存中录制、试听后再保存。 | **Python 库**：`PySide6 ≥ 6.8`、`NumPy`、`PyAudioPatch  (Windows)`<br />支持 `fd` 的 FFmpeg（MP3 需 `libmp3lame`）。<br />系统内录在 Windows 需 PyAudioWPatch，Linux 需兼容 PulseAudio 的 `pactl` 和 `parec`，macOS 需 13 或以上版本及 Swift。 |
 | [`tools/research/image-cropper.py`](tools/research/image-cropper.py) | **基于 OpenCV 的批量图片裁剪工具**：<br />按画面 ROI 区域裁剪 | **Python 库**：`opencv-python`、`numpy` |
 
 ### 文件系统/磁盘挂载
@@ -285,9 +287,10 @@ Windows 用户可以在 **Launcher → Prefer Windows Terminal** 中选择是否
 
 | 脚本                                        | 描述                                                         | 依赖           |
 | ------------------------------------------- | ------------------------------------------------------------ | -------------- |
-| [`tools/filesystem/link-creator.py`](tools/filesystem/link-creator.py)          | **符号链接/硬链接创建工具**（Windows 下还支持生成目录软链接 SYMLINKD 和 JUNCTION）：<br />支持相对路径、镜像模式、冲突处理 | **需要提权** |
-| [`tools/filesystem/link-scanner.py`](tools/filesystem/link-scanner.py)          | **递归检测并打印目录中所有符号链接、硬链接的工具**<br />可自动检测死链（目标不存在），并提供自动修复或删除功能；<br />Windows 下还会打印目录软链接 SYMLINKD 和 JUNCTION，还可将错误指向目录的文件软链接修复回 SYMLINKD。<br /> |                |
+| [`tools/filesystem/link-creator.py`](tools/filesystem/link-creator.py)          | **符号链接/硬链接创建工具**：<br />将输入的路径指向的文件/文件夹，批量在指定目录下创建链接。支持相对路径、镜像模式、冲突处理。（Windows 下还支持生成目录软链接 SYMLINKD 和 JUNCTION） | **需要提权** |
+| [`tools/filesystem/link-scanner.py`](tools/filesystem/link-scanner.py)          | **递归检测并打印目录中所有符号链接、硬链接的工具**<br />可自动检测目标已不存在的错误链接（死链），或循环回指的链接，并提供自动修复或删除功能；<br />Windows 下还会打印目录软链接 SYMLINKD 和 JUNCTION，还可将错误指向目录的文件软链接修复回 SYMLINKD。<br /> |                |
 | [`tools/windows/directory-symlink-repair.py`](tools/windows/directory-symlink-repair.py) | **仅 Windows**，将指向目录的文件软链接（SYMLINK）**修复**为正确的**目录软链接**（SYMLINKD）：<br />用于修复某些文件同步工具错误地按照 Linux 上的方法，不区分文件软链接和目录软链接，将目录软链接错误地弄成文件软链接，导致无法访问的问题。 | 仅 **Windows** |
+| [`tools/filesystem/link-utils-gui.py`](tools/filesystem/link-utils-gui.py) | **(GUI)：符号链接实用工具**：（以上三个工具的 GUI 集成）<br />功能：1. 批量创建链接到指定目录下；2. 查找已失效或循环回指的链接（死链）；3. 更改失效链接的链接目标，在 Windows 中修复错误地指向文件的文件夹软链接。 | **Python 库**：`PySide6`<br />Windows 下，软件本题无需提权，但创建/扫描链接时需要提权。 |
 
 ### 文件系统/权限工具
 
@@ -323,8 +326,8 @@ Windows 用户可以在 **Launcher → Prefer Windows Terminal** 中选择是否
 | [`tools/input-and-text/keyboard-hook-viewer.py`](tools/input-and-text/keyboard-hook-viewer.py) | **全局键盘鼠标钩子监控器**：<br />鼠标滚动事件可显示 delta 值；macOS 下可还显示触控板的按压力度、捏合缩放和旋转事件；Linux 下使用 X11 XRecord。<br />仅限键盘测试、特殊热键、自动化操作等正当用途，否则本项目不负任何任何因异常用途产生的后果。 | 仅 **Windows/macOS/Linux X11**；不支持 Wayland<br />macOS：`pip install pyobjc-framework-Quartz`<br />Linux：`pip install python-xlib`|
 | [`tools/input-and-text/text-path-processor.py`](tools/input-and-text/text-path-processor.py) | **(GUI) 文本与路径处理工具**：<br />**1.** 可从 Explorer、Finder 或 Linux 文件管理器复制或拖入文件和文件夹，提取完整路径并按行转换，支持处理路径中的环境变量，windows 中支持处理路径中的斜杠，支持转换为 MSYS 路径，支持加入/删除 `file://` 前缀。<br />**2.** 支持对从 PDF 复制的文本进行换行转空格、拆解连字等处理。<br />**3.** 支持对数字和字母转换为 Unicode 花体字，对文本调整空格和缩进，或进行全角/半角转换。 | **Python 库**：`PySide6`。<br />macOS 中可选 `pyobjc-framework-Cocoa` 以读取 Finder 原生文件名列表。 |
 | [`tools/input-and-text/unicode-inspector.py`](tools/input-and-text/unicode-inspector.py) | **(GUI) Unicode 文本查看器**：显示码点、UTF-8 字节、名称与分类，标注不可见字符，并提供文本统计与可复制报告。 | **Python 库**：`PySide6` |
-| [`tools/windows/keyboard-remapper.py`](tools/windows/keyboard-remapper.py) | **Windows 中，基于注册表设置的键盘映射编辑工具**：<br />支持按键重映射或禁用，并支持可选备份及恢复映射。 | 仅 **Windows**<br />**Python 库**：`PySide6`<br />**需要提权**；保存后需重启 Windows 生效 |
-| [`tools/windows/locale-launcher.py`](tools/windows/locale-launcher.py) | Windows 中，**为单个程序按指定地区、代码页（编码）**、界面语言、时区、启动路径和参数启动。<br />用于启动老旧的按本地编码显示文本的外国游戏 | 仅 **Windows**<br />**Python 库**：`PySide6`<br />启动程序时可选 UAC 提权 |
+| [`tools/windows/keyboard-remapper.py`](tools/windows/keyboard-remapper.py) | **(GUI)** 仅 Windows，**基于注册表设置的键盘映射编辑工具：**<br />支持按键重映射或禁用，并支持可选备份及恢复映射。 | 仅 **Windows**<br />**Python 库**：`PySide6`<br />**需要提权**；保存后需重启 Windows 生效 |
+| [`tools/windows/locale-launcher.py`](tools/windows/locale-launcher.py) | **(GUI)** 仅 Windows，**为单个程序按指定地区、代码页（编码）**、界面语言、时区、启动路径和参数启动的工具：<br />用于启动老旧的按本地编码显示文本的外国游戏 | 仅 **Windows**<br />**Python 库**：`PySide6`<br />启动程序时可选 UAC 提权 |
 
 ### 输入法工具
 
@@ -392,4 +395,5 @@ Windows 用户可以在 **Launcher → Prefer Windows Terminal** 中选择是否
 
 | 脚本 | 描述 | 依赖 |
 |------|------|------|
+| [`test/link-fixture-generator.py`](test/link-fixture-generator.py) | 在指定目录重建包含有效链接、失效链接和循环链接的测试样例。Windows 样例还包含目录联接和链接类型错误。 | 文件系统须支持软链接和硬链接。Windows 需要 NTFS 和管理员权限。 |
 | [`test/print-argv.py`](test/print-argv.py)<br>[`test/print-argv.sh`](test/print-argv.sh)<br>[`test/print-argv.ps1`](test/print-argv.ps1) | **命令行参数打印工具**：<br />可打印出所有传入脚本的 argv 参数，用于判断脚本传入参数是否正确 |  |

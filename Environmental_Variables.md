@@ -13,6 +13,7 @@ YAML files and lock files belong to that user. A direct root session without
 
 | User file | Settings |
 | --- | --- |
+| `audio-recorder.yaml` | Audio Recorder remembers the selected output directory and WAV/MP3 format. |
 | `matrix-viewer.yaml` | Matrix Viewer records `open_directory` when a file is chosen in either Open dialog. Selecting Auto or All saves `grid_sampling` or `cloud_sampling` immediately. Each accepts `auto` (initial default) or `all` and applies to newly opened matrices or point clouds. Numeric sampling limits apply to the current entry. Closing the viewer saves changes to splitter proportions, plot background, navigation limits, endpoint ticks, and appearance and range lock switches. Each launch starts in single matrix mode at the default window size. |
 | `config.yaml` | General tool settings; empty initially. `rclone-sync.config-password` stores an optional encrypted rclone password. `network-info-uploader` retains the `upload-ipaddress` section, which contains `bucket`, `endpoint`, `access-id`, `secret`. |
 | `text-processor.yaml` | Text and Path Processor saves each preference when changed. `use_result_for_next_operation` defaults to true. `variable_syntax` accepts `cmd`, `Bash` or `PowerShell` and defaults to `cmd` on Windows and `Bash` elsewhere. |

@@ -1,0 +1,3 @@
+{
+    "extraPaths": ["tools/filesystem/link-utils", "tools/filesystem"]
+}

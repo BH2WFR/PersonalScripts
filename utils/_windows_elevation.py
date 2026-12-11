@@ -40,11 +40,12 @@ def _shell_execute(info: _ShellExecuteInfo) -> None:
         raise ctypes.WinError(ctypes.get_last_error())
 
 
-def start_elevated_executable(program: str, arguments: str, directory: str) -> None:
+def start_elevated_executable(program: str, arguments: str, directory: str, *, hidden: bool = False) -> None:
     """Request UAC for a native Windows executable and return once it starts.
 
     Pass the Windows command-line tail as supplied. The explicit executable
     class also supplies the runas verb for PE files with a .com extension.
+    Use hidden=True for a background worker whose caller owns the interface.
     Raises OSError if Windows refuses the launch or the user cancels UAC.
     """
     info = _ShellExecuteInfo()
@@ -55,7 +56,7 @@ def start_elevated_executable(program: str, arguments: str, directory: str) -> N
     info.lpFile = program
     info.lpParameters = arguments
     info.lpDirectory = directory
-    info.nShow = 1
+    info.nShow = 0 if hidden else 1
     _shell_execute(info)
 
 

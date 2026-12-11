@@ -8,7 +8,7 @@ from utils import *
 from utils.qt_styles import set_button_style
 from utils.qt_widgets import configure_qt_application, monospace_ui_font
 from ..common.file_actions import choose_pdf_output
-from ..common.file_drop import FileDropFilter
+from utils.qt_file_drops import FileDropFilter
 from ..common.jobs import JobRunner
 from ..common.preferences import choose_open_file, remember_directory
 from ..common.protocol import Json

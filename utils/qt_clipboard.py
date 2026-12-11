@@ -118,16 +118,20 @@ def _local_path(url: QUrl, windows: bool) -> str:
     return path.replace("/", "\\") if windows else path
 
 
-def _linux_file_urls(mime: QMimeData, plain: str | None) -> list[QUrl]:
-    """Read desktop-specific URI lists when the standard list is unavailable."""
+def file_selection_urls(mime: QMimeData) -> list[QUrl]:
+    """Read ordered file-manager URLs from a clipboard or drag payload, including Linux formats."""
+    urls = mime.urls()
+    if urls or sys.platform != "linux":
+        return urls
     kde_kind = "application/x-kde4-urilist"
     if mime.hasFormat(kde_kind):
-        entries = bytes(mime.data(kde_kind).data()).splitlines()
-        return [QUrl.fromEncoded(line) for line in entries if line]
+        entries = bytes(mime.data(kde_kind).data()).rstrip(b"\0").splitlines()
+        return [QUrl.fromEncoded(line) for line in entries if line and not line.startswith(b"#")]
     kind = "x-special/gnome-copied-files"
     if mime.hasFormat(kind):
         lines = bytes(mime.data(kind).data()).rstrip(b"\0").splitlines()
-    elif plain and plain.startswith(("x-special/nautilus-clipboard\n", "x-special/nautilus-clipboard\r\n")):
+    elif (mime.hasFormat("text/plain") and
+          (plain := mime.text()).startswith(("x-special/nautilus-clipboard\n", "x-special/nautilus-clipboard\r\n"))):
         lines = plain.encode("utf-8").splitlines()[1:]
     else:
         return []
@@ -159,9 +163,7 @@ def read_clipboard_paths(*, preserve_text_separators: bool = False, parse_text_p
     if mime is None:
         return "", []
     windows = sys.platform == "win32"
-    urls = mime.urls()
-    if not urls and sys.platform == "linux":
-        urls = _linux_file_urls(mime, plain)
+    urls = file_selection_urls(mime)
     if urls:
         source = plain if plain is not None else "\n".join(
             url.toString(QUrl.ComponentFormattingOption.FullyEncoded) for url in urls

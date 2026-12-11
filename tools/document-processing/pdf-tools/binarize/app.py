@@ -19,7 +19,7 @@ from utils import *
 from ..common.page_toolbar import TOOLBAR_STYLE, set_preview_tab_order
 from ..common.jobs import JobRunner
 from ..common.task_buttons import TaskButtons
-from ..common.file_drop import FileDropFilter
+from utils.qt_file_drops import FileDropFilter
 from ..common.file_actions import choose_pdf_output, show_pdf_output
 from ..common.preferences import choose_open_file, choose_save_file, remember_directory
 from ..common.tooltips import TooltipFilter
@@ -100,7 +100,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self.setAcceptDrops(True)
         self._build()
         self.tooltips = TooltipFilter(self)
-        self.file_drops = FileDropFilter(self, self.open_path, lambda: not self.runner.busy)
+        self.file_drops = FileDropFilter(self, self.open_path, lambda: not self.runner.busy, suffixes=(".pdf", ".json"))
         self._refresh_enabled()
 
     def _button(self, label: str, handler: Callable[[], object], *, compact: bool = False) -> QtWidgets.QAbstractButton:

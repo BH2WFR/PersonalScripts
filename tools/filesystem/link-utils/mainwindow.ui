@@ -6,26 +6,248 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>800</width>
-    <height>600</height>
+    <width>850</width>
+    <height>650</height>
    </rect>
   </property>
   <property name="windowTitle">
-   <string>MainWindow</string>
+   <string>Link Utilities</string>
   </property>
-  <widget class="QWidget" name="centralwidget"/>
-  <widget class="QMenuBar" name="menubar">
-   <property name="geometry">
-    <rect>
-     <x>0</x>
-     <y>0</y>
-     <width>800</width>
-     <height>22</height>
-    </rect>
-   </property>
+  <widget class="QWidget" name="centralwidget">
+   <layout class="QVBoxLayout" name="mainLayout">
+    <item>
+     <widget class="QTabWidget" name="tabs">
+      <widget class="QWidget" name="createPage">
+       <attribute name="title">
+        <string>Create Links</string>
+       </attribute>
+       <layout class="QVBoxLayout" name="createLayout">
+        <item>
+         <layout class="QHBoxLayout" name="sourcesBar">
+          <item>
+           <widget class="QPushButton" name="addFolders">
+            <property name="text">
+             <string>Add folder…</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="addFiles">
+            <property name="text">
+             <string>Add files…</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="pastePaths">
+            <property name="text">
+             <string>Paste paths</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="enterPaths">
+            <property name="text">
+             <string>Enter paths…</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="removeSources">
+            <property name="text">
+             <string>Remove selected</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="sourcesRow">
+          <item>
+           <widget class="QGroupBox" name="folderGroup">
+            <property name="title">
+             <string>Folders</string>
+            </property>
+            <layout class="QVBoxLayout" name="folderLayout">
+             <item>
+              <widget class="PathList" name="folderList">
+              </widget>
+             </item>
+             <item>
+              <layout class="QHBoxLayout" name="folderTypeRow">
+               <item>
+                <widget class="QLabel" name="folderTypeLabel">
+                 <property name="text">
+                  <string>Link type</string>
+                 </property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QComboBox" name="folderType">
+                </widget>
+               </item>
+              </layout>
+             </item>
+             <item>
+              <layout class="QHBoxLayout" name="folderNameRow">
+               <item>
+                <widget class="QLabel" name="folderNameLabel">
+                 <property name="text">
+                  <string>Link name</string>
+                 </property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QLineEdit" name="folderName">
+                 <property name="placeholderText">
+                  <string>Use source name</string>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <widget class="QGroupBox" name="fileGroup">
+            <property name="title">
+             <string>Files</string>
+            </property>
+            <layout class="QVBoxLayout" name="fileLayout">
+             <item>
+              <widget class="PathList" name="fileList">
+              </widget>
+             </item>
+             <item>
+              <layout class="QHBoxLayout" name="fileTypeRow">
+               <item>
+                <widget class="QLabel" name="fileTypeLabel">
+                 <property name="text">
+                  <string>Link type</string>
+                 </property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QComboBox" name="fileType">
+                </widget>
+               </item>
+              </layout>
+             </item>
+             <item>
+              <layout class="QHBoxLayout" name="fileNameRow">
+               <item>
+                <widget class="QLabel" name="fileNameLabel">
+                 <property name="text">
+                  <string>Link name</string>
+                 </property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QLineEdit" name="fileName">
+                 <property name="placeholderText">
+                  <string>Use source name</string>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </item>
+            </layout>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="modeRow">
+          <item>
+           <widget class="QLabel" name="modeLabel">
+            <property name="text">
+             <string>Directory mode</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QComboBox" name="mode">
+           </widget>
+          </item>
+          <item>
+           <widget class="QLabel" name="pathModeLabel">
+            <property name="text">
+             <string>Target path</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QComboBox" name="pathMode">
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="destinationRow">
+          <item>
+           <widget class="QLabel" name="destLabel">
+            <property name="text">
+             <string>Create links in</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="DirectoryPicker" name="destination">
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="createActions">
+          <item>
+           <widget class="QPushButton" name="create">
+            <property name="text">
+             <string>Create links…</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QCheckBox" name="openOutput">
+            <property name="text">
+             <string>Open output folder after creation</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <widget class="QTableView" name="creationResults">
+         </widget>
+        </item>
+       </layout>
+      </widget>
+     </widget>
+    </item>
+    <item>
+     <widget class="QProgressBar" name="progress">
+      <property name="value">
+       <number>0</number>
+      </property>
+     </widget>
+    </item>
+   </layout>
   </widget>
-  <widget class="QStatusBar" name="statusbar"/>
+  <widget class="QStatusBar" name="statusbar">
+  </widget>
  </widget>
+ <customwidgets>
+  <customwidget>
+   <class>DirectoryPicker</class>
+   <extends>QWidget</extends>
+   <header>filesystem_widgets.paths</header>
+  </customwidget>
+  <customwidget>
+   <class>PathList</class>
+   <extends>QListView</extends>
+   <header>filesystem_widgets.paths</header>
+  </customwidget>
+ </customwidgets>
  <resources/>
  <connections/>
 </ui>

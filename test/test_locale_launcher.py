@@ -16,8 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RAW_ARGUMENTS = '  --file "C:\\目录 with spaces\\a.txt"\t""  "a\\\\"  --literal=%PATH%&  '
 if sys.platform == "win32":
     sys.path.insert(0, str(ROOT / "tools/windows"))
-    from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
-    from PySide6.QtGui import QDropEvent
+    from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+    from PySide6.QtGui import QDragEnterEvent, QDropEvent
     from PySide6.QtWidgets import QApplication
     from locale_launcher import settings, ui
 
@@ -48,7 +48,10 @@ class LauncherTests(unittest.TestCase):
         event = QDropEvent(QPointF(), Qt.DropAction.CopyAction, mime, Qt.MouseButton.LeftButton,
                            Qt.KeyboardModifier.NoModifier)
         window.path.clear()
-        window.dropEvent(event)
+        enter = QDragEnterEvent(QPoint(), Qt.DropAction.CopyAction, mime, Qt.MouseButton.LeftButton,
+                                Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(window, enter)
+        QApplication.sendEvent(window, event)
         self.assertEqual(window.path.text(), str(target))
         self.assertTrue(event.isAccepted())
         for copied_file in (True, False):

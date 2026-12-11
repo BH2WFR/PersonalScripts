@@ -9,7 +9,7 @@ from utils import *
 from utils.qt_styles import set_button_style, set_text_style
 from utils.qt_widgets import configure_qt_application
 from ..common.file_actions import choose_pdf_output, show_pdf_output
-from ..common.file_drop import FileDropFilter
+from utils.qt_file_drops import FileDropFilter
 from ..common.jobs import JobRunner
 from ..common.page_toolbar import set_preview_tab_order
 from ..common.navigation import PAGE_ROLE

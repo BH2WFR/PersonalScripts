@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
-"""Implementation notes.
+"""Terminal interface for link scanning and cleanup.
 
-Distinguish reparse points and hard-link counts from ordinary paths. Operate
-on the link itself during cleanup/repair, without recursively modifying its target.
+When adding or changing a scanning, cleanup or repair feature, update the
+corresponding feature in link-utils-gui.py in the same change. Keep shared
+link inspection and cleanup logic in link-utils/link_inspection.py.
 """
 
-import os
 import sys
-import stat
-from typing import Optional
+from pathlib import Path
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tools/filesystem/link-utils"))
 from utils import *  # noqa: E402
+from link_inspection import LinkType, remove_broken_link, repair_directory_link, scan_links
+
 
 HELP = f"""{FLYellow}LINK SCANNER{CRst}
 
-Find symbolic links, junctions and hard links in a directory tree. Detect broken
-targets, optionally remove broken links, and repair directory symlinks on Windows.
+Scan each link's immediate target and flag cycles among scanned entries.
+Remove broken links or repair directory symlinks on Windows.
 
 {FLYellow}Requirements:{CRst}
   Project runtime only; repairs require permission to modify the links.
@@ -25,164 +28,66 @@ targets, optionally remove broken links, and repair directory symlinks on Window
   python link-scanner.py [PATH]
 """
 
-if __name__ == "__main__" and sys.argv[1:] in (["--help"], ["-h"]):
-    Console.print_help_and_exit(HELP)
-
 
 def main() -> int:
     Console.initialize_ansi_output()
-    #* 交互输入或 argv[1] 读取
+    parser = Console.argument_parser(HELP)
+    parser.add_argument("path", nargs="?")
+    args = parser.parse_args()
     Console.print_banner("LINK SCANNER")
-
-
-    if "--help" in sys.argv or "-h" in sys.argv:
-        print(HELP)
+    root = args.path or Input.resolve_input_path("/volumeUSB1/usbshare1-2", prompt="Enter path to check", path_type="dir")
+    infos = list(scan_links(root))
+    if not infos:
+        kinds = "symlinks/junctions/hardlinks" if os.name == "nt" else "symlinks/hardlinks"
+        print(f"{FLGreen}No {kinds} found under the specified path.{CRst}")
         return 0
 
-    if len(sys.argv) > 1:
-        ROOT = sys.argv[1]
-    else:
-        ROOT = "/volumeUSB1/usbshare1-2"   # ← 改成要检查的目录
-        ROOT = Input.resolve_input_path(ROOT, prompt="Enter path to check", path_type="dir")
-
-    # enum
-    class EType(enum.Enum):
-        SYMLINK = 1
-        SYMLINKD = 2 # Windows only
-        JUNCTION = 3 # Windows only
-        HARDLINK = 4
-
-    class Info:
-        path: str
-        type: EType # symlink/symlinkd/junction/hardlink
-        dest: str
-        hardlink_count: int = 0
-        is_broken: bool = False
-        is_symlink_to_dir_win32: bool = False # windows 下，symlink 指向的是否是一个目录，导致链接失效，此时可以转换为 symlinkd
-        def __init__(self, path, type, dest):
-            self.path = path
-            self.type = type
-            self.dest = dest
-
-
-    def inspect_link(filepath: str) -> Optional[Info]:
-        if os.path.isjunction(filepath):
-            try:
-                dest = os.readlink(filepath)
-            except OSError:
-                dest = ""
-            info = Info(filepath, EType.JUNCTION, dest)
-            info.is_broken = not os.path.exists(filepath)
-            return info
-
-        if os.path.islink(filepath):
-            try:
-                dest = os.readlink(filepath) # 仅解析软链接指向，与 os.path.realpath 不同(会递归解析到最终的绝对路径)
-            except OSError:
-                dest = ""
-            realpath = os.path.realpath(filepath) # 解析到最终的绝对路径
-            if(os.name == "nt"):
-                if Paths.is_windows_directory_symlink(filepath):
-                    ret = Info(filepath, EType.SYMLINKD, dest)
-                else:
-                    ret = Info(filepath, EType.SYMLINK, dest)
-                    ret.is_symlink_to_dir_win32 = bool(dest) and os.path.isdir(realpath)
-            else: # linux 中，不存在 symlinkd，文件/文件夹软链接统一处理
-                ret = Info(filepath, EType.SYMLINK, dest)
-            ret.is_broken = not os.path.exists(realpath) # 检测是否指向不可用的地址
-            return ret
-
-        #* Hard link: link count > 1
-        try:
-            st = os.lstat(filepath)
-            # On Unix, directories naturally have st_nlink >= 2, so only treat regular files as hardlinks.
-            if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
-                ret = Info(filepath, EType.HARDLINK, "")
-                ret.hardlink_count = st.st_nlink
-                return ret
-        except OSError:
-            return None
-
-        return None
-
-    infos : list[Info] = []
-    brokenInfos : list[Info] = []
-    symlink2DirInfos : list[Info] = []
-
-    # 递归遍历目录，查找每个文件和文件夹
-    for dirpath, dirnames, filenames in Paths.walk_without_links(ROOT):
-        for name in dirnames + filenames:
-            fullpath =  os.path.join(dirpath, name)
-            info = inspect_link(fullpath)
-            if info:
-                infos.append(info)
-                if info.is_broken:
-                    brokenInfos.append(info)
-                if info.type == EType.SYMLINK and info.is_symlink_to_dir_win32:
-                    symlink2DirInfos.append(info)
-
-
-    # 输出结果
-    if len(infos) == 0:
-        if os.name == "nt":
-            print(f"{FLGreen}No symlinks/junctions/hardlinks found under the specified path.{CRst}\n")
+    print(f"{FLYellow}Found {len(infos)} link(s):{CRst}\n")
+    broken = []
+    repairable = []
+    markers = {
+        LinkType.SYMLINK: f"{FLYellow}S{CRst}",
+        LinkType.SYMLINKD: f"{FLGreen}D{CRst}",
+        LinkType.JUNCTION: f"{FBlue}J{CRst}",
+        LinkType.HARDLINK: f"{FLMagenta}H{CRst}",
+    }
+    for link in infos:
+        status = ""
+        if link.broken:
+            broken.append(link)
+            reason = ""
+            if link.link_cycle:
+                reason = ": LINK CYCLE"
+            elif link.directory_link_to_file:
+                reason = ": DIRECTORY LINK TO FILE"
+            status = f" {CBold}{FLRed}[BROKEN{reason}]{CRst}"
+        if link.needs_directory_repair:
+            repairable.append(link)
+            status += f" {FLRed}[SYMLINK TO DIR]{CRst}"
+        print(f"  {markers[link.kind]}{status}: {link.path}")
+        if link.kind is LinkType.HARDLINK:
+            print(f"      COUNT={FLYellow}{link.hardlink_count}{CRst}")
         else:
-            print(f"{FLGreen}No symlinks/hardlinks found under the specified path.{CRst}\n")
-    else:
-        if os.name == "nt":
-            print(f"{FLYellow}Found{CRst} {FLGreen}{len(infos)}{CRst} {FLCyan}symlinks({FLYellow}S{FLCyan})/symlinkd({FLYellow}D{FLCyan})/junctions({FLYellow}J{FLCyan})/hardlinks({FLYellow}H{FLCyan}):{CRst}\n")
-        else:
-            print(f"{FLYellow}Found{CRst} {FLGreen}{len(infos)}{CRst} {FLCyan}symlinks({FLYellow}S{FLCyan})/hardlinks({FLYellow}H{FLCyan}):{CRst}\n")
+            print(f"  {FGray}->{CRst} {FBlue}{link.target}{CRst}")
 
-        for info in infos:
-            is_broken_str = f" {FLRed}[BROKEN]{CRst}" if info.is_broken else ""
-            if info.type == EType.SYMLINK:
-                if(info.is_symlink_to_dir_win32):
-                    is_broken_str += f" {FLRed}[SYMLINK TO DIR]{CRst}"
-                print(f"  {FLYellow}S{CRst}{is_broken_str}: `{CRst}{info.path}{CRst}`\n  {FGray}->{CRst} `{FBlue}{info.dest}{CRst}`")
-            elif info.type == EType.SYMLINKD:
-                print(f"  {FLGreen}D{CRst}{is_broken_str}: `{CRst}{info.path}{CRst}`\n  {FGray}->{CRst} `{FBlue}{info.dest}{CRst}`")
-            elif info.type == EType.JUNCTION:
-                print(f"  {FLBlue}J{CRst}{is_broken_str}: `{CRst}{info.path}{CRst}`\n  {FGray}->{CRst} `{FBlue}{info.dest}{CRst}`")
-            elif info.type == EType.HARDLINK:
-                print(f"  {FLMagenta}H{CRst}{is_broken_str}: `{CRst}{info.path}{CRst}`\n      {FBlue}COUNT{CRst}=`{FLYellow}{info.hardlink_count}{CRst}`")
-        print("")
-
-
-    # 修复
-    if(len(brokenInfos) > 0):
-        print(f"{FLYellow}Found {len(brokenInfos)} broken symlinks/junctions/hardlinks. Delete them? {CRst}(y/n): ", end="")
-        IS_FIX = input().strip().lower() == 'y'
-        if IS_FIX:
-            for info in brokenInfos:
+    if broken:
+        answer = input(f"{FLYellow}Found {len(broken)} broken links. Delete them? (y/n): {CRst}")
+        if answer.strip().lower() == "y":
+            for link in broken:
                 try:
-                    if info.type in (EType.SYMLINKD, EType.JUNCTION):
-                        os.rmdir(info.path)
-                    else:
-                        os.unlink(info.path)
-                    print(f"  {FLGreen}Removed broken link:{CRst} `{FLCyan}{info.path}{CRst}`")
-                except Exception as e:
-                    print(f"  {FLRed}Failed to remove:{CRst} `{FLCyan}{info.path}{CRst}`. Error: {e}")
-            print("")
-        else:
-            print("skipped.")
-
-    if(os.name == "nt" and len(symlink2DirInfos) > 0):
-        print(f"{FLYellow}Found {len(symlink2DirInfos)} symlinks pointing to directories. Convert them to symlinkd? {CRst}(y/n): ", end="")
-        IS_CONVERT = input().strip().lower() == 'y'
-        if IS_CONVERT:
-            for info in symlink2DirInfos:
+                    remove_broken_link(link)
+                    print(f"  {FLGreen}Removed broken link:{CRst} {link.path}")
+                except OSError as exc:
+                    print(f"  {FLRed}Failed to remove:{CRst} {link.path}. Error: {exc}")
+    if repairable:
+        answer = input(f"{FLYellow}Found {len(repairable)} symlinks pointing to directories. Convert them to symlinkd? (y/n): {CRst}")
+        if answer.strip().lower() == "y":
+            for link in repairable:
                 try:
-                    dest = info.dest
-                    os.unlink(info.path)
-                    os.symlink(dest, info.path, target_is_directory=True)
-                    print(f"  {FLGreen}Fixed to symlinkd:{CRst} `{FLCyan}{info.path}{CRst}` -> `{FLGreen}{dest}{CRst}`")
-                except Exception as e:
-                    print(f"  {FLRed}Failed to convert:{CRst} `{FLCyan}{info.path}{CRst}`. Error: {e}")
-            print("")
-        else:
-            print("skipped.")
-
+                    repair_directory_link(link)
+                    print(f"  {FLGreen}Fixed to symlinkd:{CRst} {link.path} -> {link.target}")
+                except OSError as exc:
+                    print(f"  {FLRed}Failed to convert:{CRst} {link.path}. Error: {exc}")
     return 0
 
 

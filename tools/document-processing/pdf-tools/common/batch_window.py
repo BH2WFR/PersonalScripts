@@ -15,7 +15,7 @@ from utils.qt_styles import on_theme_change, set_button_style, theme_text_color
 from utils.qt_widgets import configure_qt_application
 from .batch_destinations import ConflictAction, ask_conflict, choose_destinations, renamed_output
 from .file_actions import select_pdf_path
-from .file_drop import FileDropFilter
+from utils.qt_file_drops import FileDropFilter
 from .jobs import JobRunner
 from .preferences import dialog_directory, remember_directory
 from .protocol import Json, Overwrite, REPLACE_SOURCE

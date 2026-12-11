@@ -53,10 +53,11 @@ Most tools run on the command line. Some have a graphical interface.
 > - **Network tools**
 >   - **Interactive manual rclone synchronization tool** with reusable profile support
 >   - Tool for serving a local website project containing `index.html` as a web service
-> - **Video tools**
+> - **Multimedia tools**
 >   - Bilibili video downloader based on BBDown
 >   - Web video downloader based on yt-dlp, including m3u8 streams
 >   - Video time-trimming tool based on FFmpeg
+>   - Audio recorder for system sound and microphone
 > - **Symbol and keyboard tools**
 >   - **Auto Typer** simulates keystrokes to enter text in web VNC sessions that do not support pasting
 >   - On-screen keyboard
@@ -264,11 +265,12 @@ editing restrictions, or PDF/A identification. Source files are retained.
 | [`tools/download/yt-dlp-video-downloader.py`](tools/download/yt-dlp-video-downloader.py) | **Video downloader based on yt-dlp:**<br />(quality/audio/subtitles/cookies/playlists) | `yt-dlp`, `ffmpeg`, `deno` (optional) |
 | [`tools/download/yt-dlp-m3u8-downloader.py`](tools/download/yt-dlp-m3u8-downloader.py) | **m3u8/HLS stream downloader based on yt-dlp** | `yt-dlp`, `ffmpeg` |
 
-### Video/Image Editing
+### Multimedia
 
 | Script | Description | Requirements |
 |------|------|------|
 | [`tools/multimedia/ffmpeg-video-trimmer.py`](tools/multimedia/ffmpeg-video-trimmer.py) | **Video trimming tool based on FFmpeg:**<br />Note: this trims **by time**; it does not crop the picture. | `ffmpeg` |
+| [`tools/multimedia/audio-recorder.py`](tools/multimedia/audio-recorder.py) | **(GUI) Microphone and system audio recorder:**<br />Record a microphone or stereo system audio directly to WAV or MP3, or record in memory and listen before saving. | **Python packages:** PySide6 ≥ 6.8, NumPy. FFmpeg with `fd` support (`libmp3lame` for MP3). System audio requires PyAudioWPatch on Windows, PulseAudio-compatible `pactl` and `parec` on Linux, or macOS 13+ with Swift. |
 | [`tools/research/image-cropper.py`](tools/research/image-cropper.py) | **Batch image-cropping tool based on OpenCV:**<br />Crops images to a selected ROI. | **Python pkgs:** `opencv-python`, `numpy` |
 
 ### File System/Disk Mounting
@@ -286,9 +288,10 @@ editing restrictions, or PDF/A identification. Source files are retained.
 
 | Script | Description | Requirements |
 | ------ | ----------- | ------------ |
-| [`tools/filesystem/link-creator.py`](tools/filesystem/link-creator.py) | **Symbolic-link/hard-link creation tool** (also supports directory symlinks, or SYMLINKD, and JUNCTION links on Windows):<br />Supports relative paths, mirror mode, and conflict handling. | **Elevation required** |
-| [`tools/filesystem/link-scanner.py`](tools/filesystem/link-scanner.py) | **Recursive symbolic-link and hard-link scanner**<br />List links in a directory and repair or remove links whose targets no longer exist. On Windows, also list directory symlinks (SYMLINKD) and junctions, and convert file symlinks pointing to directories into directory symlinks. | |
+| [`tools/filesystem/link-creator.py`](tools/filesystem/link-creator.py) | **Symbolic and hard link creator:**<br />Batch-create links to selected files and folders in a destination directory. Supports relative targets, mirroring and conflict handling, plus directory symlinks (SYMLINKD) and junctions on Windows. | **Elevation required** |
+| [`tools/filesystem/link-scanner.py`](tools/filesystem/link-scanner.py) | **Recursive symbolic and hard link scanner:**<br />List links, detect missing targets and cycles, and repair or remove broken links. On Windows, also list directory symlinks and junctions and repair file symlinks that point to directories. |  |
 | [`tools/windows/directory-symlink-repair.py`](tools/windows/directory-symlink-repair.py) | **Windows only.** Convert file symlinks (SYMLINK) that point to directories into **directory symlinks** (SYMLINKD). This repairs inaccessible links created by sync tools that handle file and directory symlinks alike on Linux and Windows. | **Windows only** |
+| [`tools/filesystem/link-utils-gui.py`](tools/filesystem/link-utils-gui.py) | **(GUI) Filesystem link utilities:**<br />Combines the three tools above to create links in batches, find missing targets and cycles, and retarget broken links. On Windows it can also repair directory symlinks that point to files. | **Python package:** `PySide6`. The Windows GUI runs as a standard user and can request elevation for creation and scanning. |
 
 ### File System/Permission Tools
 
@@ -324,8 +327,8 @@ editing restrictions, or PDF/A identification. Source files are retained.
 | [`tools/input-and-text/keyboard-hook-viewer.py`](tools/input-and-text/keyboard-hook-viewer.py) | **Global keyboard and mouse hook monitor**<br />Displays mouse scroll deltas. On macOS, it also shows trackpad pressure, pinch-to-zoom and rotation events. On Linux, it uses X11 XRecord.<br />For legitimate keyboard testing, custom hotkeys and authorized automation only. The project accepts no responsibility for misuse. | **Windows/macOS/Linux X11** only. Wayland is unsupported.<br />macOS: `pip install pyobjc-framework-Quartz`<br />Linux: `pip install python-xlib` |
 | [`tools/input-and-text/text-path-processor.py`](tools/input-and-text/text-path-processor.py) | **(GUI) Text and Path Processor**<br />**1.** Extract full paths from files and folders copied or dragged from Explorer, Finder or a Linux file manager, then convert them line by line. Handle environment variables, change Windows path separators, convert to MSYS paths, or add and remove the `file://` prefix.<br />**2.** Replace line breaks with spaces and expand ligatures in text copied from PDFs.<br />**3.** Convert letters and digits to styled Unicode characters, adjust spacing and indentation, or switch between full-width and half-width characters. | **Python package:** `PySide6`.<br />On macOS, `pyobjc-framework-Cocoa` is optional for reading native Finder filename lists. |
 | [`tools/input-and-text/unicode-inspector.py`](tools/input-and-text/unicode-inspector.py) | **(GUI) Unicode text inspector** displays code points, UTF-8 bytes, names and categories, highlights invisible characters, and provides text statistics and copyable reports. | **Python pkg:** `PySide6` |
-| [`tools/windows/keyboard-remapper.py`](tools/windows/keyboard-remapper.py) | **Registry-based keyboard mapping editor for Windows**<br />Remap or disable keys, with optional backup and restore of the mappings. | **Windows** only<br />**Python package:** `PySide6`<br />**Elevation required**. Changes take effect after a Windows restart. |
-| [`tools/windows/locale-launcher.py`](tools/windows/locale-launcher.py) | Launch a program with a specific **region and code page (encoding)**, UI language, time zone, working directory and command-line arguments. Use it to run older foreign-language games that rely on a local code page to display text. | **Windows 10+ only**<br />**Python package:** `PySide6`<br />Native x86/x64 targets for locale overrides. Optional UAC elevation at launch. |
+| [`tools/windows/keyboard-remapper.py`](tools/windows/keyboard-remapper.py) | **(GUI) Registry-based keyboard mapping editor for Windows:**<br />Remap or disable keys, with optional backup and restore of mappings. | **Windows only**<br />**Python package:** `PySide6`<br />**Elevation required**. Changes take effect after a Windows restart. |
+| [`tools/windows/locale-launcher.py`](tools/windows/locale-launcher.py) | **(GUI) Per-program locale launcher for Windows:**<br />Run a program with a specific region, code page, UI language, time zone, working directory and arguments. Useful for older games that display text using a regional code page. | **Windows 10+ only**<br />**Python package:** `PySide6`<br />Optional UAC elevation at launch. |
 
 ### Input Method Tools
 
@@ -393,4 +396,5 @@ editing restrictions, or PDF/A identification. Source files are retained.
 
 | Script | Description | Requirements |
 |------|------|------|
+| [`test/link-fixture-generator.py`](test/link-fixture-generator.py) | Rebuild a sample tree of valid, broken and cyclic links in a chosen directory. Windows samples also cover junctions and link type mismatches. | A filesystem supporting symbolic links and hard links. Windows requires NTFS and elevation. |
 | [`test/print-argv.py`](test/print-argv.py)<br>[`test/print-argv.sh`](test/print-argv.sh)<br>[`test/print-argv.ps1`](test/print-argv.ps1) | **Command-line argument printer:**<br />Prints every `argv` argument passed to the script, for checking whether arguments are being forwarded correctly. | |

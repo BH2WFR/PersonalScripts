@@ -767,10 +767,35 @@ class System:
             subprocess.run(["xdg-open", abs_path], check=False)
 
     @staticmethod
-    def reveal_file(path: str | os.PathLike[str]) -> None:
+    def can_reveal_file() -> bool:
+        """Check whether the desktop can select a file in its file manager."""
+        if sys.platform == "win32":
+            return True
+        if sys.platform == "darwin":
+            return os.path.isfile("/usr/bin/open")
+        command = shutil.which("dbus-send")
+        if not command:
+            return False
+        for method in ("ListActivatableNames", "ListNames"):
+            try:
+                reply = subprocess.run(
+                    [command, "--session", "--print-reply", "--reply-timeout=500",
+                     "--dest=org.freedesktop.DBus", "/org/freedesktop/DBus", f"org.freedesktop.DBus.{method}"],
+                    capture_output=True, check=True, timeout=1,
+                )
+            except (OSError, subprocess.SubprocessError):
+                return False
+            if b'"org.freedesktop.FileManager1"' in reply.stdout:
+                return True
+        return False
+
+    @staticmethod
+    def reveal_file(path: str | os.PathLike[str], *, require_selection: bool = False) -> None:
         """Show a file in Explorer or Finder, or open its parent on other desktops.
 
         On Windows, call from a COM-initialized thread, such as the Qt GUI thread.
+        On Linux, require_selection requests FileManager1.ShowItems via the session
+        bus and propagates an error if selection is unavailable.
         """
         filename = os.path.abspath(path)
         if sys.platform == "win32":
@@ -784,6 +809,13 @@ class System:
                 ctypes.windll.ole32.CoTaskMemFree(item)
         elif sys.platform == "darwin":
             subprocess.run(["/usr/bin/open", "-R", filename], check=True, timeout=5)
+        elif require_selection:
+            from pathlib import Path
+            subprocess.run([
+                "dbus-send", "--session", "--print-reply", "--reply-timeout=4000",
+                "--dest=org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+                "org.freedesktop.FileManager1.ShowItems", f"array:string:{Path(filename).as_uri()}", "string:",
+            ], check=True, capture_output=True, timeout=5)
         else:
             System.open_with_default_app(os.path.dirname(filename))
 

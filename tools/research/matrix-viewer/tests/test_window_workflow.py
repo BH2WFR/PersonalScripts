@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
-from PySide6 import QtCore, QtTest, QtWidgets
+from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
 from fixture_store import fixture_directory
 from test_data_model import PACKAGE  # Register the private viewer package for source-mode imports.
@@ -42,7 +42,13 @@ class WindowWorkflowTests(unittest.TestCase):
                 def main_ready() -> bool:
                     return window.frame is not None and not window._jobs and not window._rebuild.isActive()
 
-                window.open_paths((first_path, second_path))
+                mime = QtCore.QMimeData()
+                mime.setUrls([QtCore.QUrl.fromLocalFile(str(path)) for path in (first_path, second_path)])
+                args = (QtCore.Qt.DropAction.CopyAction, mime, QtCore.Qt.MouseButton.LeftButton,
+                        QtCore.Qt.KeyboardModifier.NoModifier)
+                for event in (QtGui.QDragEnterEvent(QtCore.QPoint(), *args), QtGui.QDropEvent(QtCore.QPointF(), *args)):
+                    QtWidgets.QApplication.sendEvent(window.matrix_list.viewport(), event)
+                    self.assertTrue(event.isAccepted())
                 self._wait_until(main_ready)
                 first, second = window.entries
                 window._show_only(first)
@@ -119,6 +125,8 @@ class WindowWorkflowTests(unittest.TestCase):
                 self.assertIs(window._entry(), first)
             finally:
                 window.close()
+                window.deleteLater()
+                QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
                 app.processEvents()
 
     def _wait_until(self, ready: Callable[[], bool]) -> None:

@@ -77,15 +77,34 @@ KDE file managers can also supply `application/x-kde4-urilist` as a fallback.
 KDE cut flags and the GNOME `copy` or `cut` line are metadata. Only local file URLs contribute
 paths. Reading the list leaves the clipboard and files untouched.
 
-For file-manager drops, pass the event's `mimeData().urls()` to
-`local_file_paths(urls)`. It preserves the order of local file URLs and uses
-the same native path decoding as the clipboard reader without accessing the clipboard.
-
 For verbatim text inspection, `original_mime_text(mime)` returns plain text or
 `None` for missing data or formats without explicit plain text (including
 file-only selections). Empty strings and whitespace are preserved. On the Windows
 Qt platform it reads external clipboard Unicode text directly to preserve CRLF.
 Drag data and application-owned MIME data use the supplied Qt payload.
+
+## File-manager drops
+
+Attach `FileDropTarget(widget, receive)` from [qt_file_drops.py](../qt_file_drops.py)
+to a control or a scroll area's viewport. Use `whole_window=True` on a top-level
+window to include its child controls and exclude separate dialogs. The callback
+receives one ordered list of native file and folder paths per drop. It may
+return `False` to reject the result. Use `accepts=predicate` for type and count checks
+and `enabled=predicate` for busy-state checks during hover and drop. Use `all_local=True` to require
+every URL in a batch to represent a local file.
+
+For windows that open files by extension, `FileDropFilter(window, open_path,
+enabled, suffixes=...)` applies the same routing across children, checks the
+entire selection and passes `Path` objects to the opener. Use `multiple=True`
+for one call per file or `open_batch=callback` to import the selection at once.
+
+Explorer, Finder and Linux file managers share the clipboard's
+`file_selection_urls(mime)` and `local_file_paths(urls)` decoding, including
+GNOME, Nautilus and KDE payloads. Drops read the event's MIME data directly
+and negotiate a copy action. Ordinary text editing and internal item drags
+continue through the widget's own handlers. On Windows, windows that opt in
+to the elevated Explorer bridge in [qt_windows_drops.py](../qt_windows_drops.py)
+dispatch native shell drops to the registered target under the pointer.
 
 ## Image operations
 

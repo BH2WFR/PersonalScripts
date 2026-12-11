@@ -11,7 +11,7 @@ from utils.qt_widgets import configure_qt_application
 from utils import *
 from ..common.file_actions import choose_pdf_output, show_pdf_output
 from ..common.preferences import choose_open_file, remember_directory
-from ..common.file_drop import FileDropFilter
+from utils.qt_file_drops import FileDropFilter
 from ..common.jobs import JobRunner
 from ..common.page_toolbar import set_preview_tab_order
 from ..common.task_buttons import TaskButtons

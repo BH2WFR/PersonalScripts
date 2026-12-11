@@ -6,12 +6,13 @@ import tempfile
 from PIL import Image
 from PySide6 import QtCore, QtGui, QtWidgets
 from utils import Console, System, Llm
+from utils.qt_clipboard import read_clipboard_paths
+from utils.qt_file_drops import FileDropFilter
 from utils.qt_images import copy_image_to_clipboard, qimage_from_pillow, save_png
 from utils.qt_styles import on_theme_change, set_button_style, theme_text_color
 from utils.qt_widgets import configure_qt_application
 from ..common.llm_window import LlmWindow
 from .vision import OUTPUTS, SYSTEM_PROMPT, VisionTask, batch_results, document_source, vision_request
-from ..common.file_drop import FileDropFilter
 from ..common.jobs import JobRunner
 from ..common.preferences import read_preferences, save_preferences, choose_save_file, dialog_directory, remember_directory
 from ..common.viewer import install_preview_menu
@@ -275,12 +276,11 @@ class ImageWindow(LlmWindow, Ui_ImageWindow):
         clipboard = QtWidgets.QApplication.clipboard()
         image = clipboard.image()
         if image.isNull():
-            urls = clipboard.mimeData().urls() if clipboard.mimeData() else []
-            paths = [Path(url.toLocalFile()) for url in urls if url.isLocalFile()]
+            _, paths = read_clipboard_paths(parse_text_paths=False)
             if not paths:
                 self.status.setText("The clipboard contains no image.")
             for path in paths:
-                self.add_file(path)
+                self.add_file(Path(path))
             return
         self.pastes += 1
         path = Path(self.scratch.name) / f"clipboard-{self.pastes}.png"

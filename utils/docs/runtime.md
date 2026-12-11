@@ -9,6 +9,7 @@ Implementation: [environment.py](../environment.py), [system.py](../system.py), 
 | Need | Use |
 | --- | --- |
 | Admin / root detection | `System.is_elevated() -> bool` |
+| Launch a separate Windows task | The internal `_windows_elevation.start_elevated_executable(program, arguments, directory, *, hidden=False)` requests UAC and returns after launch. Link Utilities uses a hidden child for the selected filesystem batch while the desktop window retains its original privileges. |
 | Re-execute as admin (force) | `System.restart_elevated()` — supports source and bundled apps, preserves arguments and keeps interactive Windows tools in the caller's console. |
 | Legacy elevation entry | `System.try_restart_elevated()` delegates to `restart_elevated()` and returns `True` only when already elevated. |
 | Check if a CLI tool is in PATH | `Environment.check_commands(*CmdCheck)` or `Environment.which(name)` |
@@ -17,7 +18,8 @@ Implementation: [environment.py](../environment.py), [system.py](../system.py), 
 | Print env info (conda, python, shell) | `Environment.print_env_info(probe_versions=..., show_elevation=...)`. The launcher enables `show_elevation` to display process elevation below Arch. Disabling version probes avoids starting external tools. Conda details appear only for a Conda interpreter. |
 | Desktop notification | `System.notify(title, body)` |
 | Open a file in the default app | `System.open_with_default_app(path)` |
-| Reveal a file in its folder | `System.reveal_file(path)` selects the file in Explorer or Finder and opens its parent on other desktops. Shared by the PDF completion dialog and Window Inspector. On Windows the GUI thread provides COM initialization. |
+| Reveal a file in its folder | `System.reveal_file(path, *, require_selection=False)` selects the entry in Explorer or Finder. On Linux the default opens its parent. Link Utilities passes `require_selection=True` to select the entry using `dbus-send` and the desktop file manager’s `org.freedesktop.FileManager1.ShowItems` service. A missing command or unavailable service raises an error. Windows callers use a COM-initialized thread such as the Qt GUI thread. |
+| Check file manager selection support | `System.can_reveal_file()` checks for Explorer, Finder’s open command, or a running or activatable FileManager1 service accessible over the Linux session bus. |
 | Open a URL safely (headless-safe) | `System.open_browser_safe(url)` |
 | Resolve `$VAR` / `{{placeholders}}` in paths | `Paths.resolve_vars(path, schema_dir=..., script_dir=...)` |
 | Locate downloaded resource packs | `Paths.dependencies_directory() -> Path` returns `deps/` under the source project root or beside a standalone executable. Callers select the resource subdirectory and create it when writing. |
@@ -27,7 +29,7 @@ Implementation: [environment.py](../environment.py), [system.py](../system.py), 
 | Resolve a path against an explicit base directory | `Paths.resolve_path(path, base_dir, expand_environment=True, resolve_symlinks=False) -> str`; native variable expansion preserves undefined references, False avoids re-expanding literal/template results |
 | Detect a symbolic link or Windows junction | `Paths.is_symlink_or_junction(path) -> bool` checks the final path entry, including dangling links. Use the standard library predicates when the two types need different handling. |
 | Distinguish Windows directory symlinks from file symlinks | `Paths.is_windows_directory_symlink(path) -> bool` reads the link's own directory attribute, even when its target is missing. |
-| Traverse a tree without entering descendant links | `Paths.walk_without_links(directory)` yields `(root, dirs, files)` like top-down `os.walk()`. Descendant directory symlinks and junctions appear in `files`. The supplied root is used as given. |
+| Traverse a tree without entering descendant links | `Paths.walk_without_links(directory)` yields `(root, dirs, files)` in top-down order. It classifies descendant entries without resolving their targets, listing directory symlinks and junctions in `files`. Callers can prune `dirs` before traversal resumes. The supplied root may itself be a link. |
 | Resolve and deduplicate existing directories | `Paths.resolve_directories(paths, base_dir, on_missing=None) -> tuple[str, ...]`; first occurrence wins, optional callback reports each distinct missing directory once |
 | DPI awareness (Windows) | `System.enable_dpi_awareness()` before creating windows; requests per-monitor V2 awareness, but does not resize existing widgets. Tk tools also use [TkDpi](tk_dpi.md); Qt retains its native DPI handling. |
 | Find bash / pwsh / conda | `Environment.find_bash()`, `Environment.find_pwsh()`, `Environment.find_conda()` |

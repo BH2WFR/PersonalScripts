@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""Implementation notes.
+"""Terminal interface for Windows directory symlink repair.
 
-Inspect native reparse metadata before recreating a link. Preserve its target
-and do not recurse into that target during the directory walk.
+When adding or changing a repair feature, update the corresponding feature
+in ../filesystem/link-utils-gui.py in the same change. Keep shared repair
+logic in ../filesystem/link-utils/link_inspection.py.
 """
 
-
 import sys
-import os
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
-from utils import *
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tools/filesystem/link-utils"))
+from utils import *  # noqa: E402
+from link_inspection import repair_directory_link, scan_links
+
 
 HELP = f"""{FLYellow}DIRECTORY SYMLINK REPAIR{CRst}
 
@@ -23,104 +28,35 @@ traverse them correctly.
   python directory-symlink-repair.py [PATH]
 """
 
-if __name__ == "__main__" and sys.argv[1:] in (["--help"], ["-h"]):
-    Console.print_help_and_exit(HELP)
-
-from typing import Optional
-
 
 def main() -> int:
     Console.initialize_ansi_output()
-    #* Windows only
-    if(os.name != "nt"):
-        print(f"{FLRed}ERROR: This script only runs on Windows. Current platform: {sys.platform}{CRst}\n")
+    parser = Console.argument_parser(HELP)
+    parser.add_argument("path", nargs="?")
+    args = parser.parse_args()
+    if sys.platform != "win32":
+        print(f"{FLRed}ERROR: This script only runs on Windows. Current platform: {sys.platform}{CRst}")
         return 1
-
-    #* 交互输入
     Console.print_banner("DIRECTORY SYMLINK REPAIR")
-
-    if "--help" in sys.argv or "-h" in sys.argv:
-
-        print(HELP)
+    root = args.path or Input.resolve_input_path("D:/test", prompt="Enter path to check", path_type="dir")
+    candidates = [link for link in scan_links(root) if link.needs_directory_repair]
+    if not candidates:
+        print(f"{FLGreen}No symlink linked to a directory found under the specified path.{CRst}")
         return 0
 
-    ROOT = "D:/test"   # ← 改成要检查的目录
-    if len(sys.argv) > 1:
-        ROOT = sys.argv[1]
-    else:
-        ROOT = Input.resolve_input_path(ROOT, prompt="Enter path to check", path_type="dir")
-
-    # enum
-    class EType(enum.Enum):
-        SYMLINK = 1
-        SYMLINKD = 2
-
-    class Info:
-        path: str
-        type: EType # symlink/symlinkd/junction/hardlink
-        dest: str
-        def __init__(self, path, type, dest):
-            self.path = path
-            self.type = type
-            self.dest = dest
-
-    symlinkInfos : list[Info] = []
-    symlinkdInfos : list[Info] = []
-
-    def check_file_is_symlink(filepath: str) -> Optional[Info]:
-        if os.path.islink(filepath):
-            try:
-                dest = os.readlink(filepath)
-            except OSError:
-                return None
-            if Paths.is_windows_directory_symlink(filepath):
-                return Info(filepath, EType.SYMLINKD, dest)
-            else:
-                return Info(filepath, EType.SYMLINK, dest)
-        return None
-
-    # 递归遍历目录，查找每个文件和文件夹
-    for dirpath, dirnames, filenames in Paths.walk_without_links(ROOT):
-        for name in dirnames + filenames:
-            fullpath =  os.path.join(dirpath, name)
-            info = check_file_is_symlink(fullpath)
-            if info:
-                if info.type == EType.SYMLINK:
-                    symlinkInfos.append(info)
-                elif info.type == EType.SYMLINKD:
-                    symlinkdInfos.append(info)
-
-    # 对 symlinkInfos 检查dest，如果 dest 指向的是一个目录，则保留，否则丢弃
-    validSymlinkInfos : list[Info] = []
-    for info in symlinkInfos:
-        targetPath = os.path.realpath(info.path)
-        if os.path.isdir(targetPath):
-            print(f"{FLRed}FOUND: {FLCyan}{info.path}{CRst} -> {FLGreen}{info.dest}{CRst}")
-            validSymlinkInfos.append(info)
-
-    # 输出结果
-    if len(validSymlinkInfos) == 0:
-        print(f"{FLGreen}No symlink linked to a directory found under the specified path.{CRst}\n")
+    for link in candidates:
+        print(f"{FLRed}FOUND:{CRst} {link.path} -> {link.target}")
+    answer = input(f"{FLYellow}Found {len(candidates)} symlink(s) linked to a directory. Fix them? (y/n): {CRst}")
+    if answer.strip().lower() != "y":
+        print(f"{FLYellow}Cancelled by user.{CRst}")
         return 0
 
-    # 转换 symlink -> symlinkd
-    print(f"{FLCyan}Found {len(validSymlinkInfos)} symlink(s) linked to a directory:{CRst}. {FLYellow}Fix them? (y/n): {CRst}", end="")
-    IS_CONVERT = input().strip().lower() == 'y'
-    if not IS_CONVERT:
-        print(f"{FLRed}Cancelled by user. EXIT...{CRst}\n")
-        return 0
-
-    print(f"{FLYellow}Converting...{CRst}\n")
-    for info in validSymlinkInfos:
-        print(f"  {FLYellow}L{CRst}: `{FLCyan}{info.path}{CRst}`	-> `{FLGreen}{info.dest}{CRst}`")
+    for link in candidates:
         try:
-            # 删除原有的 symlink
-            os.unlink(info.path)
-            # 创建 symlinkd
-            os.symlink(info.dest, info.path, target_is_directory=True)
-        except Exception as e:
-            print(f"{FLRed}    ERROR: {str(e)}{CRst}")
-
+            repair_directory_link(link)
+            print(f"  {FLGreen}Fixed:{CRst} {link.path} -> {link.target}")
+        except OSError as exc:
+            print(f"  {FLRed}Failed to convert:{CRst} {link.path}. Error: {exc}")
     return 0
 
 

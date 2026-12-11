@@ -33,15 +33,10 @@ class Paths:
         reported as entries without recursing into them. Callers can further
         prune the mutable directory list, as with os.walk().
         """
-        for root, dirs, files in os.walk(directory):
-            subdirectories: list[str] = []
-            for name in dirs:
-                if Paths.is_symlink_or_junction(os.path.join(root, name)):
-                    files.append(name)
-                else:
-                    subdirectories.append(name)
-            dirs[:] = subdirectories
-            yield root, dirs, files
+        for root, dirs, files in Path(directory).walk(follow_symlinks=False):
+            yield os.fspath(root), dirs, files
+            # A caller may have replaced a directory with a link while suspended.
+            dirs[:] = [name for name in dirs if not Paths.is_symlink_or_junction(root / name)]
 
     @staticmethod
     def fit_filename(stem: str, tail: str, *, byte_limit: int | None = None,

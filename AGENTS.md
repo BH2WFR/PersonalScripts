@@ -243,6 +243,12 @@ can print `HELP` directly. Private implementation modules do not need a CLI.
   `utils.qt_widgets` before creating widgets, including with a reused application.
   It configures Fusion Style, the default UI font, glyph fallbacks and wheel guards.
   Use the shared [no-wheel form controls](utils/docs/qt.md) for Qt inputs.
+- All GUI tools that open dropped files or collect file and folder paths from a
+  file manager must use the shared drop implementation in `utils/`. For Qt, use
+  [FileDropTarget or FileDropFilter](utils/docs/qt.md#file-manager-drops).
+  On Windows, the main GUI process must run without elevation to receive standard
+  Explorer drops. Keep its entry out of the Windows `elevation-needed-list`
+  and run any operation that requires administrator rights in a separate elevated process.
 - Qt handlers for plain arrow, Page Up and Page Down keys must accept both
   `Qt.KeyboardModifier.NoModifier` and `Qt.KeyboardModifier.KeypadModifier`
   alone, since macOS can mark navigation keys as keypad input. Preserve the

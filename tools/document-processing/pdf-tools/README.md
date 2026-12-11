@@ -353,7 +353,7 @@ be overwritten. These shared save-dialog rules live in `common/file_actions.py`.
 | `common/pdf_images.py` | Read displayed image placements, encoding and effective DPI |
 | `common/bookmark_editor.py` | Optional batch outline editing, hierarchy modes and subtree dragging; `show_level=True` adds a derived middle Level column; `set_editing_enabled(False)` locks mutations while preserving scrolling, selection and navigation |
 | `common/tooltips.py` | Window-scoped tooltips with strict width and long-token wrapping |
-| `common/file_drop.py` | Route PDF/project drops from child controls to the owning window |
+| [`utils/qt_file_drops.py`](../../../utils/qt_file_drops.py) | Route PDF/project drops from child controls to the owning window |
 | `common/jobs.py` | Single-request subprocess transport, task-private control markers, progress and failure recovery |
 | `common/task_buttons.py` | Reusable Pause/Resume and Stop controls bound to a job runner |
 | `common/task_control.py` | Worker checkpoints, cancellation exception and staged PDF publication without Qt |

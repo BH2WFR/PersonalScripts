@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>ScanPage</class>
+ <widget class="QWidget" name="ScanPage">
+  <layout class="QVBoxLayout" name="pageLayout">
+   <item>
+    <layout class="QHBoxLayout" name="scanRow">
+     <item>
+      <widget class="QLabel" name="rootLabel">
+       <property name="text">
+        <string>Scan directory</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="DirectoryPicker" name="root">
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="scan">
+       <property name="text">
+        <string>Scan</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="filterRow">
+     <item>
+      <widget class="QLabel" name="filterLabel">
+       <property name="text">
+        <string>Show</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QComboBox" name="filter">
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="removeBroken">
+       <property name="text">
+        <string>Remove broken…</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="repair">
+       <property name="text">
+        <string>Repair link types…</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QTableView" name="results">
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>DirectoryPicker</class>
+   <extends>QWidget</extends>
+   <header>filesystem_widgets.paths</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>
