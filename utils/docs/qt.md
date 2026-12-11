@@ -100,6 +100,10 @@ return `False` to reject the result. Use `accepts=predicate` for type and count 
 and `enabled=predicate` for busy-state checks during hover and drop. Use `all_local=True` to require
 every URL in a batch to represent a local file.
 
+Drop callbacks receive the selected paths in order, including repeats. Link Utilities
+appends them directly by default. Its optional **Deduplicate sources** setting uses
+the [path comparison helper](runtime.md#api-reference) for existing and incoming rows.
+
 For windows that open files by extension, `FileDropFilter(window, open_path,
 enabled, suffixes=...)` applies the same routing across children, checks the
 entire selection and passes `Path` objects to the opener. Use `multiple=True`

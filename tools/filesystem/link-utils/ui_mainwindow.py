@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'mainwindow.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.8.3
+## Created by: Qt User Interface Compiler version 6.11.2
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -64,6 +64,11 @@ class Ui_MainWindow(object):
         self.removeSources.setObjectName(u"removeSources")
 
         self.sourcesBar.addWidget(self.removeSources)
+
+        self.deduplicateSources = QCheckBox(self.createPage)
+        self.deduplicateSources.setObjectName(u"deduplicateSources")
+
+        self.sourcesBar.addWidget(self.deduplicateSources)
 
 
         self.createLayout.addLayout(self.sourcesBar)
@@ -244,6 +249,10 @@ class Ui_MainWindow(object):
         self.pastePaths.setText(QCoreApplication.translate("MainWindow", u"Paste paths", None))
         self.enterPaths.setText(QCoreApplication.translate("MainWindow", u"Enter paths\u2026", None))
         self.removeSources.setText(QCoreApplication.translate("MainWindow", u"Remove selected", None))
+        self.deduplicateSources.setText(QCoreApplication.translate("MainWindow", u"Deduplicate sources", None))
+#if QT_CONFIG(tooltip)
+        self.deduplicateSources.setToolTip(QCoreApplication.translate("MainWindow", u"Keep the first occurrence of each path in the current lists and future additions.", None))
+#endif // QT_CONFIG(tooltip)
         self.folderGroup.setTitle(QCoreApplication.translate("MainWindow", u"Folders", None))
         self.folderTypeLabel.setText(QCoreApplication.translate("MainWindow", u"Link type", None))
         self.folderNameLabel.setText(QCoreApplication.translate("MainWindow", u"Link name", None))

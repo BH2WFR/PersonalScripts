@@ -2,8 +2,8 @@
 
 import os
 import stat
-from collections.abc import Iterable
-from itertools import groupby
+from collections.abc import Iterable, Sequence
+from itertools import groupby, pairwise
 
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
@@ -60,12 +60,13 @@ class DirectoryPicker(W.QWidget):
 
 
 class PathModel(C.QAbstractListModel):
-    """Ordered, deduplicated paths with batched insertion and removal signals."""
+    """Ordered source rows with batched insertion and removal signals."""
 
     def __init__(self, parent: C.QObject) -> None:
         super().__init__(parent)
         self.paths: list[str] = []
-        self._keys: set[str] = set()
+        self._key_by_path: dict[str, str] = {}
+        self._seen_keys: set[str] = set()
 
     def rowCount(self, parent: C.QModelIndex | C.QPersistentModelIndex = C.QModelIndex()) -> int:
         return 0 if parent.isValid() else len(self.paths)
@@ -75,19 +76,45 @@ class PathModel(C.QAbstractListModel):
             return self.paths[index.row()]
         return None
 
-    def append_paths(self, paths: Iterable[str]) -> None:
-        """Append new paths in input order, emitting a single insertion."""
-        added = []
-        for path in paths:
-            key = os.path.normcase(path)
-            if key not in self._keys:
-                self._keys.add(key)
-                added.append(path)
-        if added:
+    def append_paths(self, paths: Sequence[str]) -> None:
+        """Append the entire batch in input order, including repeated paths."""
+        if paths:
             start = len(self.paths)
-            self.beginInsertRows(C.QModelIndex(), start, start + len(added) - 1)
-            self.paths.extend(added)
+            self.beginInsertRows(C.QModelIndex(), start, start + len(paths) - 1)
+            self.paths.extend(paths)
             self.endInsertRows()
+
+    def clear_comparison_keys(self) -> None:
+        """Release the index when the user switches off duplicate filtering."""
+        self._key_by_path.clear()
+        self._seen_keys.clear()
+
+    def apply_unique_paths(self, entries: Sequence[tuple[str, str]], *, existing: bool = False) -> None:
+        """Filter a keyed batch, or index the current rows when enabling the option."""
+        by_path = {} if existing else self._key_by_path
+        seen = set() if existing else self._seen_keys
+        additions: list[str] = []
+        duplicates: list[int] = []
+        for row, (path, key) in enumerate(entries):
+            if key in seen or path in by_path:
+                if existing:
+                    duplicates.append(row)
+                continue
+            by_path[path] = key
+            seen.add(key)
+            if not existing:
+                additions.append(path)
+        if existing:
+            # Many scattered deletions would repeatedly shift a large list.
+            if len(duplicates) > 64 and sum(b != a + 1 for a, b in pairwise(duplicates)) >= 64:
+                self.beginResetModel()
+                self.paths = list(by_path)
+                self.endResetModel()
+            else:
+                self.remove_rows(duplicates)
+            self._key_by_path, self._seen_keys = by_path, seen
+        else:
+            self.append_paths(additions)
 
     def remove_rows(self, rows: Iterable[int]) -> None:
         """Remove selected rows, coalescing consecutive indexes."""
@@ -97,7 +124,8 @@ class PathModel(C.QAbstractListModel):
         for run in reversed(runs):
             first, last = run[0], run[-1]
             self.beginRemoveRows(C.QModelIndex(), first, last)
-            self._keys.difference_update(os.path.normcase(path) for path in self.paths[first:last + 1])
+            if self._seen_keys:
+                self._seen_keys.difference_update(self._key_by_path.pop(path) for path in self.paths[first:last + 1])
             del self.paths[first:last + 1]
             self.endRemoveRows()
 

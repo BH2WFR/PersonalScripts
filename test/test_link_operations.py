@@ -90,6 +90,34 @@ class LinkOperationTests(unittest.TestCase):
         self.assertTrue(result.error)
         self.assertEqual(existing.read_bytes(), b"keep")
 
+    def test_case_alias_cannot_overwrite_source(self) -> None:
+        source = self.source / "sample.txt"
+        source.write_bytes(b"keep")
+        alias = self.source / "SAMPLE.txt"
+        if not alias.exists():
+            self.skipTest("Requires a case-insensitive directory")
+        for extra_name in (False, True):
+            if extra_name:
+                (self.source / "another-name").hardlink_to(source)
+            result, = create_links(classify_sources([str(source)]), str(self.source), LinkType.SYMLINK, None,
+                                   link_names={str(source): alias.name}, on_conflict=lambda _: ConflictAction.OVERWRITE)
+            self.assertIn("same entry", result.error)
+            self.assertFalse(source.is_symlink())
+            self.assertEqual(source.read_bytes(), b"keep")
+
+    def test_overwrite_distinct_hardlink_name_with_symlink(self) -> None:
+        source = self.source / "original"
+        source.write_bytes(b"keep")
+        alias = self.source / "other"
+        alias.hardlink_to(source)
+        # Check that the test environment permits symbolic links.
+        self.make_symlink(self.source / "existing-link", source.name)
+        result, = create_links(classify_sources([str(source)]), str(self.source), LinkType.SYMLINK, None,
+                               link_names={str(source): alias.name}, on_conflict=lambda _: ConflictAction.OVERWRITE)
+        self.assertFalse(result.error)
+        self.assertTrue(alias.is_symlink())
+        self.assertEqual(source.read_bytes(), b"keep")
+
     def test_broken_removal_rechecks_target(self) -> None:
         path = self.source / "alias"
         self.make_symlink(path, "missing")

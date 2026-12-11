@@ -6,10 +6,33 @@ import re
 import stat
 import sys
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from functools import cache
 from pathlib import Path
 
 
 class Paths:
+    @staticmethod
+    def entry_comparison_keys(
+        paths: Iterable[str], *, cancelled: Callable[[], bool] | None = None,
+    ) -> list[tuple[str, str]]:
+        """Pair normalized absolute paths with comparison keys, preserving input order and spelling.
+
+        POSIX keys resolve parent directories and preserve the final entry name. Windows
+        keys use native case normalization. Cancellation returns the processed prefix.
+        """
+        resolve_parent = cache(os.path.realpath)
+        result: list[tuple[str, str]] = []
+        for path in paths:
+            if cancelled and cancelled():
+                break
+            if os.name == "posix":
+                parent, name = os.path.split(path)
+                key = os.path.join(resolve_parent(parent), name)
+            else:
+                key = os.path.normcase(path)
+            result.append((path, key))
+        return result
+
     @staticmethod
     def is_symlink_or_junction(path: str | os.PathLike[str]) -> bool:
         """Check the final path entry for a symlink or junction, even if its target is missing."""

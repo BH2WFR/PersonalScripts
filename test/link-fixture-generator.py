@@ -15,6 +15,7 @@ HELP = """LINK FIXTURE GENERATOR
 Generate valid, dangling, nested and cyclic links for testing filesystem tools.
 The chosen output directory's link-utils-cases entry is replaced on each run.
 Windows samples also include junctions and mismatched symbolic link types.
+On macOS, one broken link targets a regular file with a trailing slash.
 
 Requirements:
   A filesystem supporting symbolic links and hard links. On Windows, use NTFS
@@ -83,6 +84,9 @@ def _populate(root: Path) -> None:
         (root / name).symlink_to(target, target_is_directory=True)
     if sys.platform == "win32":
         _windows_samples(root)
+    elif sys.platform == "darwin":
+        # POSIX requires a directory when resolving a target ending in "/".
+        (root / "broken/file-target-with-trailing-slash").symlink_to("../targets/sample.txt/")
 
 
 def _remove_entry(path: Path) -> None:

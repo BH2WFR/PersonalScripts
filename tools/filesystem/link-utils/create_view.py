@@ -2,6 +2,7 @@
 
 import os
 from functools import partial
+from itertools import islice
 from typing import TYPE_CHECKING
 
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
@@ -29,6 +30,13 @@ TYPE_LABELS = {
 
 
 RELATIVE_PREFIX = "Relative:"
+type _SourceKeys = tuple[list[tuple[str, str]], list[tuple[str, str]]]
+
+
+def _source_keys(sources: LinkSources, job: Job) -> _SourceKeys:
+    """Resolve comparison keys off the GUI thread only when filtering is enabled."""
+    return (Paths.entry_comparison_keys(sources.files, cancelled=job.isInterruptionRequested),
+            Paths.entry_comparison_keys(sources.directories, cancelled=job.isInterruptionRequested))
 
 
 class CreationResultDelegate(W.QStyledItemDelegate):
@@ -107,6 +115,7 @@ class CreatePage:
         ui.enterPaths.clicked.connect(self.enter_paths)
         ui.pastePaths.clicked.connect(self.paste)
         ui.removeSources.clicked.connect(self.remove)
+        ui.deduplicateSources.toggled.connect(self.toggle_deduplication)
         set_button_style(ui.create, "blue")
         ui.pastePaths.setToolTip("Import files, folders or path text from the clipboard.")
         for view in (ui.fileList, ui.folderList):
@@ -148,17 +157,49 @@ class CreatePage:
         else:
             self.owner.warn("The clipboard contains no file paths.")
 
+    def toggle_deduplication(self, enabled: bool) -> None:
+        """Index current sources once on enable and release the index on disable."""
+        ui = self.ui
+        files, folders = ui.fileList.items, ui.folderList.items
+        if not enabled:
+            files.clear_comparison_keys()
+            folders.clear_comparison_keys()
+            return
+        if not (files.paths or folders.paths):
+            return
+        # Commit the switch only after both lists have been indexed successfully.
+        with C.QSignalBlocker(ui.deduplicateSources):
+            ui.deduplicateSources.setChecked(False)
+        sources = LinkSources(files=files.paths, directories=folders.paths)
+
+        def indexed(keys: _SourceKeys) -> None:
+            files.apply_unique_paths(keys[0], existing=True)
+            folders.apply_unique_paths(keys[1], existing=True)
+            with C.QSignalBlocker(ui.deduplicateSources):
+                ui.deduplicateSources.setChecked(True)
+            self.prepare()
+
+        self.owner.start_job("Checking existing sources…", lambda job: _source_keys(sources, job), indexed)
+
     def add(self, paths: list[str], *, patterns: bool = False) -> None:
         if not paths:
             return
+        deduplicate = self.ui.deduplicateSources.isChecked()
 
-        def collect(job: Job) -> LinkSources:
+        def collect(job: Job) -> tuple[LinkSources, _SourceKeys | None]:
             inputs = Paths.expand_input_patterns(paths) if patterns else paths
-            return classify_sources(inputs, cancelled=job.isInterruptionRequested)
+            sources = classify_sources(inputs, cancelled=job.isInterruptionRequested)
+            return sources, _source_keys(sources, job) if deduplicate else None
 
-        def loaded(sources: LinkSources) -> None:
-            self.ui.fileList.items.append_paths(sources.files)
-            self.ui.folderList.items.append_paths(sources.directories)
+        def loaded(result: tuple[LinkSources, _SourceKeys | None]) -> None:
+            sources, keys = result
+            files, folders = self.ui.fileList.items, self.ui.folderList.items
+            if keys is None:
+                files.append_paths(sources.files)
+                folders.append_paths(sources.directories)
+            else:
+                files.apply_unique_paths(keys[0])
+                folders.apply_unique_paths(keys[1])
             self.prepare()
             if sources.skipped:
                 self.owner.warn(f"Skipped {len(sources.skipped)} missing or special path(s).", "\n".join(sources.skipped))
@@ -306,22 +347,24 @@ class CreatePage:
 
         def done(results: list[CreationResult]) -> None:
             rows = []
-            failed = set()
+            failed = 0
             skipped = 0
             for r in results:
                 status = "Failed" if r.error else "Skipped" if r.skipped else "Created"
                 target = f"{RELATIVE_PREFIX} {r.relative_target}" if r.relative_target else ""
                 rows.append((status, r.path, "\n".join(filter(None, (target, r.warning, r.error)))))
-                if r.error or r.skipped:
-                    failed.add(r.source)
+                failed += bool(r.error)
                 skipped += int(r.skipped)
             self.results.replace(rows)
-            if (failed or len(results) < total) and mode is CreationMode.DIRECT:
-                completed = {r.source for r in results if not r.error and not r.skipped}
+            created = len(results) - failed - skipped
+            if created < total and mode is CreationMode.DIRECT:
+                # Direct creation yields one result per row, files before folders.
+                outcomes = iter(results)
                 for view in (self.ui.fileList, self.ui.folderList):
-                    view.items.remove_rows(i for i, path in enumerate(view.items.paths) if path in completed)
+                    batch = islice(outcomes, len(view.items.paths))
+                    view.items.remove_rows(i for i, result in enumerate(batch) if not result.error and not result.skipped)
                 self.prepare()
-            self.owner.status(f"Creation complete. Created: {len(results) - len(failed)}. Skipped: {skipped}. Failed: {len(failed) - skipped}.")
+            self.owner.status(f"Creation complete. Created: {created}. Skipped: {skipped}. Failed: {failed}.")
             if open_output:
                 G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(destination))
 

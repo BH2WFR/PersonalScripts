@@ -59,6 +59,12 @@
             </property>
            </widget>
           </item>
+          <item>
+           <widget class="QCheckBox" name="deduplicateSources">
+            <property name="text"><string>Deduplicate sources</string></property>
+            <property name="toolTip"><string>Keep the first occurrence of each path in the current lists and future additions.</string></property>
+           </widget>
+          </item>
          </layout>
         </item>
         <item>

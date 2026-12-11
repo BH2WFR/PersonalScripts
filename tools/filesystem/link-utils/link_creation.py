@@ -170,10 +170,32 @@ def _create(target: str, path: str, kind: LinkType) -> None:
         os.symlink(target, path, target_is_directory=kind is LinkType.SYMLINKD)
 
 
+def _same_entry(source: str, destination: str) -> bool:
+    """Identify the entry itself, including alternate spellings on the mounted filesystem."""
+    info = os.lstat(source)
+    if not os.path.samestat(info, os.lstat(destination)):
+        return False
+    if info.st_nlink == 1 or stat.S_ISDIR(info.st_mode):
+        return True
+    parent, source_name = os.path.split(source)
+    other_parent, other_name = os.path.split(destination)
+    if not os.path.samefile(parent, other_parent):
+        return False
+    if source_name == other_name:
+        return True
+    # Distinct hard-link names in one directory may share an inode. Only replace
+    # one if both names can be identified as separate directory entries.
+    names = {source_name, other_name}
+    with os.scandir(parent) as entries:
+        for entry in entries:
+            names.discard(entry.name)
+            if not names:
+                return False
+    return True
+
+
 def _overwrite(source: str, target: str, path: str, kind: LinkType) -> None:
-    # Compare parent directories without resolving the destination link itself.
-    if (os.path.normcase(os.path.basename(source)) == os.path.normcase(os.path.basename(path))
-            and os.path.samefile(os.path.dirname(source), os.path.dirname(path))):
+    if _same_entry(source, path):
         raise OSError(f"Source and destination are the same entry: {source}")
     replace_with_link(path, lambda staged: _create(target, staged, kind))
 

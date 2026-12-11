@@ -15,6 +15,23 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PathLinkTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "POSIX directory aliases")
+    def test_comparison_keys_preserve_the_selected_symlink(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            real = root / "real"
+            real.mkdir()
+            alias = root / "alias"
+            alias.symlink_to(real, target_is_directory=True)
+            target = real / "target"
+            target.touch()
+            (real / "link").symlink_to(target.name)
+            paths = [str(alias / "link"), str(real / "link"), str(target)]
+            pairs = Paths.entry_comparison_keys(paths)
+            self.assertEqual([path for path, _ in pairs], paths)
+            self.assertEqual(pairs[0][1], pairs[1][1])
+            self.assertNotEqual(pairs[1][1], pairs[2][1])
+
     def test_symlink_is_reported_without_entering_its_target(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

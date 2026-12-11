@@ -270,10 +270,93 @@ class GuiTests(unittest.TestCase):
         self.wait()
         self.assertEqual(self.ui.fileList.items.paths, [])
         with chdir(self.root), patch.dict(os.environ, LINK_TEST_DIR=str(self.root)):
+            first_match = os.path.abspath(file.name)
             clipboard.setText('"source-[12].txt"\n${LINK_TEST_DIR}/source-1.txt')
             self.ui.pastePaths.click()
             self.wait()
+        self.assertEqual(self.ui.fileList.items.paths, [first_match, str(file)])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX directory aliases")
+    def test_drop_and_paste_preserve_repeats_and_parent_aliases(self) -> None:
+        folder = self.root / "folder"
+        folder.mkdir()
+        alias = self.root / "alias"
+        alias.symlink_to(folder, target_is_directory=True)
+        source = folder / "file"
+        source.touch()
+        other = folder / "hardlink"
+        other.hardlink_to(source)
+        first = str(alias / source.name)
+        self.assertTrue(self.drop_urls(self.ui.fileList.viewport(), [Path(first)]))
+        self.application.clipboard().setText(f"{source}\n{first}\n{other}")
+        self.ui.pastePaths.click()
+        self.wait()
+        self.assertEqual(self.ui.fileList.items.paths, [first, str(source), first, str(other)])
+        self.ui.fileList.setCurrentIndex(self.ui.fileList.items.index(2))
+        self.ui.removeSources.click()
+        self.assertEqual(self.ui.fileList.items.paths, [first, str(source), str(other)])
+
+    def test_duplicate_sources_are_counted_and_retried_by_row(self) -> None:
+        source = self.root / "sample.txt"
+        source.touch()
+        self.assertFalse(self.ui.deduplicateSources.isChecked())
+        with patch("create_view.Paths.entry_comparison_keys", side_effect=AssertionError("Unexpected path comparison")):
+            self.window.creation.add([str(source)] * 3)
+            self.wait()
+        out = self.root / "out"
+        self.ui.destination.edit.setText(str(out))
+        self.ui.fileType.setCurrentIndex(self.ui.fileType.findData(LinkType.HARDLINK))
+        with patch.object(Job, "choose_conflict", return_value=ConflictAction.SKIP_ALL):
+            self.ui.create.click()
+            self.wait()
+        self.assertTrue((out / source.name).samefile(source))
+        self.assertEqual([row[0] for row in self.window.creation.results.rows], ["Created", "Skipped", "Skipped"])
+        self.assertEqual(self.ui.fileList.items.paths, [str(source)] * 2)
+        self.assertIn("Created: 1. Skipped: 2. Failed: 0.", self.ui.statusbar.currentMessage())
+
+    def test_deduplication_switch_updates_current_and_future_batches(self) -> None:
+        folder = self.root / "folder"
+        folder.mkdir()
+        file = folder / "sample.txt"
+        file.touch()
+        batch = [str(folder), str(file)] * 2
+        self.window.creation.add(batch)
+        self.wait()
+        switch = self.ui.deduplicateSources
+        switch.click()
+        self.wait()
+        self.assertTrue(switch.isChecked())
+        self.window.creation.add(batch)
+        self.wait()
+        self.assertEqual(self.ui.folderList.items.paths, [str(folder)])
         self.assertEqual(self.ui.fileList.items.paths, [str(file)])
+        self.ui.fileList.selectAll()
+        self.ui.removeSources.click()
+        self.window.creation.add(batch)
+        self.wait()
+        self.assertEqual(self.ui.fileList.items.paths, [str(file)])
+        switch.click()
+        self.window.creation.add(batch)
+        self.wait()
+        self.assertEqual(self.ui.fileList.items.paths, [str(file)] * 3)
+        self.assertEqual(self.ui.folderList.items.paths, [str(folder)] * 3)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX directory aliases")
+    def test_deduplication_keeps_first_parent_spelling_and_separate_hardlink_names(self) -> None:
+        folder = self.root / "folder"
+        folder.mkdir()
+        alias = self.root / "alias"
+        alias.symlink_to(folder, target_is_directory=True)
+        file = folder / "source"
+        file.touch()
+        hardlink = folder / "other"
+        hardlink.hardlink_to(file)
+        self.ui.deduplicateSources.click()
+        first = alias / file.name
+        self.assertTrue(self.drop_urls(self.ui.fileList.viewport(), [first]))
+        self.window.creation.add([str(file), str(hardlink)])
+        self.wait()
+        self.assertEqual(self.ui.fileList.items.paths, [str(first), str(hardlink)])
 
     def test_paste_custom_name_and_conflict_dialog(self) -> None:
         source = self.root / "原始.txt"
