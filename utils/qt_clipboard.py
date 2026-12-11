@@ -1,6 +1,7 @@
 """Read clipboard text and copied file paths on the Qt GUI thread."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 import ntpath
 import plistlib
 import re
@@ -50,10 +51,14 @@ def _windows_unicode_text() -> str | None:
         user.CloseClipboard()
 
 
+def _has_plain_text(mime: QMimeData) -> bool:
+    # Qt also synthesizes text for URL lists, including copied files.
+    return any(fmt.partition(";")[0] == "text/plain" for fmt in mime.formats())
+
+
 def original_mime_text(mime: QMimeData | None) -> str | None:
     """Read plain text, retaining native Windows clipboard line endings when available."""
-    # Qt also synthesizes text for URL lists, including copied files.
-    if mime is None or not any(fmt.partition(";")[0] == "text/plain" for fmt in mime.formats()):
+    if mime is None or not _has_plain_text(mime):
         return None
     if sys.platform == "win32" and QGuiApplication.platformName() == "windows":
         clipboard = QGuiApplication.clipboard()
@@ -130,7 +135,7 @@ def file_selection_urls(mime: QMimeData) -> list[QUrl]:
     kind = "x-special/gnome-copied-files"
     if mime.hasFormat(kind):
         lines = bytes(mime.data(kind).data()).rstrip(b"\0").splitlines()
-    elif (mime.hasFormat("text/plain") and
+    elif (_has_plain_text(mime) and
           (plain := mime.text()).startswith(("x-special/nautilus-clipboard\n", "x-special/nautilus-clipboard\r\n"))):
         lines = plain.encode("utf-8").splitlines()[1:]
     else:
@@ -146,47 +151,80 @@ def local_file_paths(urls: Sequence[QUrl]) -> list[str]:
     return [path for url in urls if url.isLocalFile() and (path := _local_path(url, windows))]
 
 
-def read_clipboard_paths(*, preserve_text_separators: bool = False, parse_text_paths: bool = True) -> tuple[str, list[str]]:
-    """Return the clipboard's displayable source and its extracted file paths.
+def copied_path_from_text(line: str, *, preserve_text_separators: bool = False, allow_relative: bool = False) -> str | None:
+    """Decode a path or file URL, optionally accepting relative path expressions."""
+    value = remove_quotes(line if preserve_text_separators else line.strip())
+    windows = sys.platform == "win32"
+    if value.lower().startswith("file://"):
+        value = remove_file_prefix(value)
+    elif not (ntpath.isabs(value) if windows else value.startswith("/")):
+        if not allow_relative or re.match(r"^[a-zA-Z][a-zA-Z0-9+.\-]*://", value):
+            return None
+    if not value or "\0" in value:
+        return None
+    return forward_path(value).replace("/", "\\") if windows and not preserve_text_separators else value
+
+
+def copied_paths_from_text(text: str, *, preserve_text_separators: bool = False, allow_relative: bool = False) -> list[str]:
+    """Decode one path per nonblank line, returning an empty list if a line is invalid."""
+    paths = []
+    for line in re.split(r"\r\n|[\r\n]", text):
+        if not line.strip():
+            continue
+        path = copied_path_from_text(line, preserve_text_separators=preserve_text_separators, allow_relative=allow_relative)
+        if path is None:
+            return []
+        paths.append(path)
+    return paths
+
+
+@dataclass(slots=True)
+class ClipboardPathInput:
+    """Display text, ordered paths and whether the paths came from typed or copied text."""
+
+    text: str
+    paths: list[str]
+    from_text: bool = False
+
+
+def read_clipboard_path_input(*, preserve_text_separators: bool = False, parse_text_paths: bool = True,
+                              allow_relative: bool = False) -> ClipboardPathInput:
+    """Read file selections literally and identify paths decoded by the text fallback.
 
     Prefer explicit plain text for the source, including quotes and URL escapes.
     A file-only selection supplies its Finder filenames or encoded URLs instead.
     Set preserve_text_separators to keep the slash spelling of pasted path text.
     Native file selections retain their platform's separators in either mode.
+    If no usable file selection is present, try the explicit text one path per line.
     Non-path text is returned alongside an empty list.
     Disable parse_text_paths to return plain text verbatim alongside only native file paths.
     """
     mime = QGuiApplication.clipboard().mimeData()
-    plain = mime.text() if mime is not None and mime.hasFormat("text/plain") else None
+    plain = mime.text() if mime is not None and _has_plain_text(mime) else None
     if sys.platform == "darwin" and (found := _finder_paths()):
-        return plain if plain is not None else "\n".join(found), found
+        return ClipboardPathInput(plain if plain is not None else "\n".join(found), found)
     if mime is None:
-        return "", []
-    windows = sys.platform == "win32"
+        return ClipboardPathInput("", [])
     urls = file_selection_urls(mime)
     if urls:
-        source = plain if plain is not None else "\n".join(
-            url.toString(QUrl.ComponentFormattingOption.FullyEncoded) for url in urls
-        )
-        return source, local_file_paths(urls)
+        paths = local_file_paths(urls)
+        if paths or plain is None:
+            source = plain if plain is not None else "\n".join(
+                url.toString(QUrl.ComponentFormattingOption.FullyEncoded) for url in urls
+            )
+            return ClipboardPathInput(source, paths)
 
-    found = []
     source = plain if plain is not None else mime.text()
-    if not parse_text_paths:
-        return source, []
-    for line in re.split(r"\r\n|[\r\n]", source):
-        if not line.strip():
-            continue
-        value = remove_quotes(line if preserve_text_separators else line.strip())
-        if value.lower().startswith("file://"):
-            value = remove_file_prefix(value)
-        elif not (ntpath.isabs(value) if windows else value.startswith("/")):
-            return source, []
-        if value:
-            if windows and not preserve_text_separators:
-                value = forward_path(value).replace("/", "\\")
-            found.append(value)
-    return source, found
+    paths = copied_paths_from_text(source, preserve_text_separators=preserve_text_separators,
+                                   allow_relative=allow_relative) if parse_text_paths else []
+    return ClipboardPathInput(source, paths, from_text=bool(paths))
+
+
+def read_clipboard_paths(*, preserve_text_separators: bool = False, parse_text_paths: bool = True) -> tuple[str, list[str]]:
+    """Return the display text and extracted paths from read_clipboard_path_input()."""
+    selection = read_clipboard_path_input(preserve_text_separators=preserve_text_separators,
+                                          parse_text_paths=parse_text_paths)
+    return selection.text, selection.paths
 
 
 def clipboard_file_paths() -> list[str]:

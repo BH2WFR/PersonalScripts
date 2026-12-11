@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 from text_processor.window import TextProcessor
 from utils import ConfigStore, path_text as paths, text_transforms as text
+from utils.qt_clipboard import read_clipboard_paths
 
 
 class PathTests(unittest.TestCase):
@@ -417,6 +418,23 @@ class WindowTests(unittest.TestCase):
             warning.assert_not_called()
             self.assertEqual(self.window.source.toPlainText(), r"C:\new.txt")
             self.assertEqual(self.window.result.toPlainText(), r"C:\new.txt")
+
+    def test_copy_as_path_fallback_when_urls_have_no_local_files(self) -> None:
+        clipboard = QApplication.clipboard()
+        self.addCleanup(clipboard.clear)
+        for platform, source, expected in (
+            ("win32", '"C:\\工作 A\\a.txt"\r\n"\\\\nas\\share\\b.txt"', [r"C:\工作 A\a.txt", r"\\nas\share\b.txt"]),
+            ("linux", "'/tmp/a b'\nfile:///tmp/%2520", ["/tmp/a b", "/tmp/%20"]),
+            ("darwin", "/Users/me/a b\n/Users/me/二", ["/Users/me/a b", "/Users/me/二"]),
+        ):
+            with (self.subTest(platform=platform), patch("utils.qt_clipboard.sys", platform=platform),
+                  patch("utils.qt_clipboard._finder_paths", return_value=[])):
+                mime = QMimeData()
+                mime.setUrls([QUrl("https://example.org/display")])
+                mime.setData("text/plain;charset=utf-8", source.encode("utf-8"))
+                clipboard.setMimeData(mime)
+                self.assertEqual(read_clipboard_paths(), (source, expected))
+                self.assertEqual(read_clipboard_paths(parse_text_paths=False), (source, []))
 
     @patch("utils.qt_clipboard.sys", platform="linux")
     def test_linux_file_manager_clipboard_formats(self, _platform: Mock) -> None:

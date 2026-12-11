@@ -128,8 +128,9 @@ class PathList(W.QListView):
             painter.setPen(viewport.palette().color(G.QPalette.ColorRole.PlaceholderText))
             margin = self.style().pixelMetric(W.QStyle.PixelMetric.PM_FocusFrameHMargin, None, self) + 1
             rect = viewport.contentsRect().adjusted(margin, margin, -margin, 0)
-            text = self.fontMetrics().elidedText("Drop files or folders here", C.Qt.TextElideMode.ElideRight, rect.width())
-            painter.drawText(rect, C.Qt.AlignmentFlag.AlignLeading | C.Qt.AlignmentFlag.AlignTop, text)
+            text = "Drop files or folders here\nOr copy items in your file manager, then click “Paste paths”."
+            painter.drawText(rect, C.Qt.AlignmentFlag.AlignLeading | C.Qt.AlignmentFlag.AlignTop
+                             | C.Qt.TextFlag.TextWordWrap, text)
             painter.end()
 
     def keyPressEvent(self, event: G.QKeyEvent) -> None:

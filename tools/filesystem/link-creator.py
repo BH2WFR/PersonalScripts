@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools/filesystem/link-utils"))
 from utils import *  # noqa: E402
 from link_creation import (
-    DIRECTORY_LINK_TYPES, FILE_LINK_TYPES, ConflictAction, CreationMode, TargetPathMode,
+    DIRECTORY_LINK_TYPES, FILE_LINK_TYPES, TARGET_PATH_LABELS, ConflictAction, CreationMode, TargetPathMode,
     classify_sources, create_links, directory_sources, prepare_destination, target_path_modes,
 )
 from link_inspection import LinkType
@@ -40,7 +40,7 @@ def choose_link_type(types: tuple[LinkType, ...], prompt: str) -> LinkType:
         return types[0]
     labels = {
         LinkType.SYMLINK: "Symlink (soft link)",
-        LinkType.HARDLINK: "Hardlink (hard link, always uses absolute source path)",
+        LinkType.HARDLINK: "Hardlink (same file, no stored target path)",
         LinkType.SYMLINKD: "SymlinkD (directory soft link, supports relative paths)",
         LinkType.JUNCTION: "Junction (directory junction, absolute path)",
     }
@@ -117,9 +117,8 @@ def main() -> int:
 
     file_type = choose_link_type(FILE_LINK_TYPES, "Choose for files") if sources.files else None
     dir_type = None
-    if sources.directories:
-        dir_type = (DIRECTORY_LINK_TYPES[0] if mode is CreationMode.RECURSIVE
-                    else choose_link_type(DIRECTORY_LINK_TYPES, "Choose for directories"))
+    if sources.directories and mode is not CreationMode.RECURSIVE:
+        dir_type = choose_link_type(DIRECTORY_LINK_TYPES, "Choose for directories")
 
     print(f"\n{FLYellow}--- Target directory ---{CRst}")
     destination = input(f"{FLCyan}Enter target directory: {CRst}").strip()
@@ -131,13 +130,8 @@ def main() -> int:
     modes = target_path_modes(file_type, dir_type)
     path_mode = TargetPathMode.ABSOLUTE
     if len(modes) > 1:
-        labels = {
-            TargetPathMode.ABSOLUTE: "Absolute path",
-            TargetPathMode.RELATIVE: "Relative path from link directory",
-            TargetPathMode.WIN_DRIVE_ROOT: r"Windows same-drive root-relative path (\target, SymlinkD only)",
-        }
         path_mode = Menu.select(
-            [MenuOption([str(i)], labels[m], value=m) for i, m in enumerate(modes, 1)],
+            [MenuOption([str(i)], TARGET_PATH_LABELS[m], value=m) for i, m in enumerate(modes, 1)],
             prompt="Choose target path style for symlinks", default_key="1",
         ) or TargetPathMode.ABSOLUTE
 
@@ -147,7 +141,8 @@ def main() -> int:
     print(f"  Directories: {len(sources.directories)}, type: {directory_style}")
     print(f"  Others     : {other_count}")
     print(f"  Target     : {FLYellow}{destination}{CRst}")
-    print(f"  Path mode  : {path_mode.name}")
+    if len(modes) > 1:
+        print(f"  Symlink target path: {TARGET_PATH_LABELS[path_mode]}")
     if mode:
         print(f"  Mirror     : mode {mode.value}")
     if (input(f"\n{FLCyan}Proceed? (y/n, default y): {CRst}").strip().lower() or "y") != "y":
@@ -156,14 +151,17 @@ def main() -> int:
 
     succeeded = failed = 0
     for result in create_links(sources, destination, file_type, dir_type, path_mode, on_conflict=choose_conflict):
+        link_path = result.path
+        if result.relative_target:
+            link_path += f"  {CBold}{FBlue}Relative:{CRst} {result.relative_target}"
         if result.warning:
             print(f"  {FLYellow}{result.warning}{CRst}")
         if result.skipped:
             print(f"  {FGray}SKIP: {result.path}{CRst}")
         elif result.error:
-            print(f"  {FLRed}FAIL:{CRst} {result.path} -> {result.error}")
+            print(f"  {CBold}{FLRed}FAIL:{CRst} {link_path} -> {result.error}")
         else:
-            print(f"  {FLGreen}OK:{CRst} {result.path}")
+            print(f"  {FLGreen}OK:{CRst} {link_path}")
             succeeded += 1
             continue
         failed += 1

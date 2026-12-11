@@ -1,17 +1,27 @@
-"""Isolated WASAPI blocking reader for the selected loopback endpoint."""
+"""Isolated WASAPI blocking reader for a microphone or loopback endpoint."""
 
 import sys
 from contextlib import ExitStack
 
 
-def capture(index: int, name: str, rate: int, channels: int) -> None:
+def capture(index: int, name: str, rate: int, channels: int, *, loopback: bool) -> None:
     import pyaudiowpatch as pa
 
     with pa.PyAudio() as api:
         device = api.get_device_info_by_index(index)
-        if not device.get("isLoopbackDevice") or device["name"] != name:
-            raise OSError("The playback device changed. Refresh the list and choose it again.")
+        wasapi_host = api.get_host_api_info_by_type(pa.paWASAPI)["index"]
+        if (device["hostApi"] != wasapi_host or bool(device["isLoopbackDevice"]) != loopback
+                or device["name"] != name or int(device["defaultSampleRate"]) != rate
+                or device["maxInputChannels"] < channels):
+            raise OSError("The audio device changed. Refresh the list and choose it again.")
         frames = max(1, rate // 50)
+        if not loopback:
+            # Redirected microphones deliver packets in bursts. Reserve 100 ms
+            # in the host stream but forward available audio in 20 ms blocks.
+            with api.open(input=True, input_device_index=index, channels=channels, rate=rate,
+                          format=pa.paFloat32, frames_per_buffer=max(1, rate // 10)) as stream:
+                while True:
+                    sys.stdout.buffer.write(stream.read(frames, exception_on_overflow=True))
         endpoints = list(api.get_device_info_generator_by_host_api(host_api_type=pa.paWASAPI))
         speakers = [d for d in endpoints if d["maxOutputChannels"] and
                     d["name"] == name.removesuffix(" [Loopback]")]
@@ -40,6 +50,7 @@ def capture(index: int, name: str, rate: int, channels: int) -> None:
 
 if __name__ == "__main__":
     try:
-        capture(int(sys.argv[1]), sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
+        capture(int(sys.argv[2]), sys.argv[3], int(sys.argv[4]), int(sys.argv[5]),
+                loopback=sys.argv[1] == "loopback")
     except (OSError, ValueError) as exc:
         sys.exit(str(exc))

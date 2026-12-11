@@ -88,7 +88,7 @@
       <string>Input</string>
      </property>
      <property name="placeholderText">
-      <string>Paste text here, or drag one or more files or folders from File Explorer, Finder, or another file manager to get their full paths.
+      <string>Paste text here, or drag one or more files or folders from file manager, or copy file or folders from file manager then click 'Load Paths from Clipboard', to get their full paths.
 Choose an operation below to process the input.</string>
      </property>
     </widget>

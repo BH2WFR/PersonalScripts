@@ -64,6 +64,11 @@ class Ui_ScanPage(object):
 
         self.filterRow.addWidget(self.removeBroken)
 
+        self.deleteAll = QPushButton(ScanPage)
+        self.deleteAll.setObjectName(u"deleteAll")
+
+        self.filterRow.addWidget(self.deleteAll)
+
         self.repair = QPushButton(ScanPage)
         self.repair.setObjectName(u"repair")
 
@@ -87,7 +92,8 @@ class Ui_ScanPage(object):
         self.rootLabel.setText(QCoreApplication.translate("ScanPage", u"Scan directory", None))
         self.scan.setText(QCoreApplication.translate("ScanPage", u"Scan", None))
         self.filterLabel.setText(QCoreApplication.translate("ScanPage", u"Show", None))
-        self.removeBroken.setText(QCoreApplication.translate("ScanPage", u"Remove broken\u2026", None))
+        self.removeBroken.setText(QCoreApplication.translate("ScanPage", u"Delete broken links\u2026", None))
+        self.deleteAll.setText(QCoreApplication.translate("ScanPage", u"Delete all links\u2026", None))
         self.repair.setText(QCoreApplication.translate("ScanPage", u"Repair link types\u2026", None))
         pass
     # retranslateUi

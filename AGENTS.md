@@ -66,6 +66,11 @@ conda run -n base python run-script.py <name> [args...]
 - Before adding a helper or repeated block, search `utils/` and existing scripts
   for equivalent behavior. Reuse the canonical implementation instead of
   rebuilding prompts, validation, paths, formatting or platform integration.
+- All tools that process paths must reuse the applicable helpers in `utils`,
+  including `Paths` for filesystem operations and `utils.path_text` for path
+  strings and filenames. To extract paths or filenames from files copied in
+  Explorer, Finder or a Linux file manager, use the [shared clipboard path
+  reader](utils/docs/qt.md#clipboard-file-paths), including when only names are needed.
 - Put behavior reusable across scripts in the appropriate `utils/` module.
   If an existing helper is almost suitable, extend it compatibly or compose it;
   do not create a script-local fork. Consolidate duplicate callers within the

@@ -13,7 +13,7 @@ from link_inspection import LinkInfo, LinkType, ScanCounts, absolute_link_path
 from link_jobs import Change, LinkAction, change_batch, scan_batch
 from retarget_dialog import RetargetDialog
 from ui_scan_page import Ui_ScanPage
-from utils.qt_styles import on_theme_change, set_button_style, set_text_style, theme_text_color
+from utils.qt_styles import on_theme_change, set_button_style, theme_text_color
 from utils.system import System
 from utils.gui_colors import TextColor
 
@@ -47,7 +47,7 @@ class StatusDelegate(W.QStyledItemDelegate):
         if index.column() == 4 and status.startswith("Broken"):
             option.font.setBold(True)
             option.fontMetrics = G.QFontMetrics(option.font)
-            color = "red"
+            color = "orange" if REPAIRABLE in status else "red"
         elif index.column() == 2 and option.text and status != "Removed":
             if REPAIRABLE in status:
                 color = "orange"
@@ -92,9 +92,12 @@ class ScanPage(W.QWidget):
         header = ui.results.horizontalHeader()
         header.setStretchLastSection(False)
         header.setResizeContentsPrecision(32)
-        for column in range(5):
-            sizing = W.QHeaderView.ResizeMode.Stretch if column in (0, 2) else W.QHeaderView.ResizeMode.ResizeToContents
-            header.setSectionResizeMode(column, sizing)
+        header.setSectionResizeMode(W.QHeaderView.ResizeMode.Interactive)
+        self.columns_fitted = False
+        self.resize_timer = C.QTimer(self)
+        self.resize_timer.setSingleShot(True)
+        self.resize_timer.timeout.connect(self.fit_columns)
+        ui.results.installEventFilter(self)
         ui.filter.addItem("All links", "")
         ui.filter.addItem("Broken targets", "Broken")
         if os.name == "nt":
@@ -106,9 +109,11 @@ class ScanPage(W.QWidget):
         self.file_manager_available = False
         set_button_style(ui.scan, "blue")
         set_button_style(ui.repair, "green", tone="light")
-        set_text_style(ui.removeBroken, "red", bold=True)
+        set_button_style(ui.removeBroken, "red", tone="light")
+        set_button_style(ui.deleteAll, "red", tone="light")
         ui.scan.clicked.connect(self.scan)
         ui.removeBroken.clicked.connect(lambda: self.act(False))
+        ui.deleteAll.clicked.connect(self.delete_all)
         ui.repair.clicked.connect(lambda: self.act(True))
         ui.root.edit.textChanged.connect(self.clear)
         ui.filter.currentIndexChanged.connect(self.filter_changed)
@@ -117,6 +122,32 @@ class ScanPage(W.QWidget):
 
     def clear(self) -> None:
         self.load([])
+
+    def eventFilter(self, watched: C.QObject, event: C.QEvent) -> bool:
+        if watched is self.ui.results:
+            if isinstance(event, G.QResizeEvent) and event.size().width() != event.oldSize().width():
+                self.resize_timer.start(0)
+            elif event.type() == C.QEvent.Type.Show and not self.columns_fitted:
+                self.resize_timer.start(0)
+        return super().eventFilter(watched, event)
+
+    def fit_columns(self) -> None:
+        """Measure content once, then share the available width between the path columns."""
+        view = self.ui.results
+        if not view.isVisible() or (not self.columns_fitted and not self.proxy.rowCount()):
+            return
+        header = view.horizontalHeader()
+        fixed = (1, 3, 4)
+        if not self.columns_fitted:
+            for column in fixed:
+                view.resizeColumnToContents(column)
+            self.columns_fitted = True
+        minimum = header.minimumSectionSize()
+        space = max(2 * minimum, view.viewport().width() - sum(header.sectionSize(i) for i in fixed))
+        left, right = header.sectionSize(0), header.sectionSize(2)
+        first = max(minimum, min(space - minimum, round(space * left / max(1, left + right))))
+        header.resizeSection(0, first)
+        header.resizeSection(2, space - first)
 
     def load(self, links: list[LinkInfo]) -> None:
         self.links.clear()
@@ -134,11 +165,15 @@ class ScanPage(W.QWidget):
                 self.hardlink_paths.setdefault(link.identity, set()).add(link.path)
             rows.append(describe(link))
         self.table.replace(rows)
+        if rows and not self.columns_fitted:
+            self.resize_timer.start(0)
         self.update_actions()
         self.owner.update_scan_counts()
 
     def filter_changed(self) -> None:
         self.proxy.setFilterFixedString(self.ui.filter.currentData())
+        if not self.columns_fitted:
+            self.resize_timer.start(0)
         self.update_actions()
 
     def show_menu(self, position: C.QPoint) -> None:
@@ -204,11 +239,17 @@ class ScanPage(W.QWidget):
         except (OSError, subprocess.SubprocessError) as exc:
             self.owner.warn(f"Could not select the path in the file manager.\n{path}", str(exc))
 
-    def delete_selected(self, links: list[LinkInfo]) -> None:
+    def delete_all(self) -> None:
+        if self.links:
+            self.delete_selected([link for _, link in self.links.values()], all_scanned=True)
+
+    def delete_selected(self, links: list[LinkInfo], *, all_scanned: bool = False) -> None:
         names = "\n".join(link.path for link in links[:8])
         if len(links) > 8:
             names += f"\n… and {len(links) - 8} more"
-        message = f"Delete {len(links)} selected link(s)?\n\n{names}"
+        scope = (f"all {len(links)} scanned link(s) under {self.ui.root.path()}"
+                 if all_scanned else f"{len(links)} selected link(s)")
+        message = f"Delete {scope}?\n\n{names}"
         if any(link.kind is LinkType.HARDLINK for link in links):
             message += "\n\nDeleting every hard-link name deletes the file data."
         if self.owner.confirm(message):
@@ -224,6 +265,7 @@ class ScanPage(W.QWidget):
             can_remove = can_remove and any(index.data() in self.broken for index in selected)
             can_repair = can_repair and any(index.data() in self.repairable for index in selected)
         self.ui.removeBroken.setVisible(can_remove)
+        self.ui.deleteAll.setVisible(bool(self.links))
         self.ui.repair.setVisible(os.name == "nt" and can_repair)
 
     def scan(self) -> None:
@@ -302,11 +344,11 @@ class ScanPage(W.QWidget):
         if repair:
             self.confirm_repair(links)
             return
-        if self.owner.confirm(f"Remove {len(links)} broken link(s)?"):
+        if self.owner.confirm(f"Delete {len(links)} broken link(s)?"):
             self.change_links(links, "remove_broken")
 
     def change_links(self, links: list[LinkInfo], action: LinkAction, *, destination: str = "", relative: bool = False) -> None:
-        verb = "Repair" if action in ("repair", "retarget") else "Remove"
+        verb = "Repair" if action in ("repair", "retarget") else "Delete"
         administrator = self.owner.admin_tasks.isChecked()
         originals = {link.path: link for link in links}
         cycles = {link.cycle_members[0]: link.cycle_members for link in links if link.cycle_members}

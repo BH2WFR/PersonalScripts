@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QBuffer, QByteArray, QFile, QIODevice, QObject, QTimer, QUrl
 from PySide6.QtMultimedia import QAudioBuffer, QAudioBufferOutput, QAudioOutput, QMediaPlayer
+from PySide6.QtWidgets import QStyle
 
 from .audio import PCM
 from .capture import FORMATS
@@ -39,6 +40,9 @@ class Playback(QObject):
         ui.volume.setRange(0, 100)
         ui.volume.valueChanged.connect(self._volume)
         ui.volume.setValue(100)
+        self._play_icon = ui.play.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay)
+        self._pause_icon = ui.play.style().standardIcon(QStyle.StandardPixmap.SP_MediaPause)
+        ui.play.setIcon(self._play_icon)
         ui.play.clicked.connect(self.toggle)
         ui.seek.sliderMoved.connect(self.player.setPosition)
         self.player.positionChanged.connect(self._position)
@@ -98,7 +102,8 @@ class Playback(QObject):
 
     def _state(self) -> None:
         playing = self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
-        self.ui.play.setText("Pause playback" if playing else "Play")
+        self.ui.play.setText("Pause" if playing else "Play")
+        self.ui.play.setIcon(self._pause_icon if playing else self._play_icon)
 
     def toggle(self) -> None:
         if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:

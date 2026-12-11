@@ -65,6 +65,10 @@ assert not any(name.startswith("PyQt6.") for name in sys.modules)
                 event = QtGui.QDropEvent(QtCore.QPointF(), QtCore.Qt.DropAction.CopyAction, mime,
                     QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier)
                 self.assertTrue(window.drop_filter.eventFilter(window.list.viewport(), event))
+                QtWidgets.QApplication.clipboard().setText(f'"{files[0]}"')
+                with patch.object(window, "add_file", wraps=window.add_file) as add_file:
+                    window._paste()
+                    add_file.assert_called_once_with(files[0])
                 with patch.object(QtWidgets.QApplication, "clipboard") as clipboard:
                     clipboard.return_value.image.return_value = image
                     window._paste()

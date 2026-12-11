@@ -41,7 +41,14 @@
      <item>
       <widget class="QPushButton" name="removeBroken">
        <property name="text">
-        <string>Remove broken…</string>
+        <string>Delete broken links…</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="deleteAll">
+       <property name="text">
+        <string>Delete all links…</string>
        </property>
       </widget>
      </item>

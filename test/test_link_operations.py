@@ -190,12 +190,17 @@ class LinkOperationTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows drive-relative target forms")
     def test_drive_root_mode_and_cross_drive_fallback(self) -> None:
         root_mode = TargetPathMode.WIN_DRIVE_ROOT
-        self.assertIn(root_mode, target_path_modes(LinkType.HARDLINK, LinkType.SYMLINKD))
-        self.assertNotIn(root_mode, target_path_modes(LinkType.SYMLINK, LinkType.SYMLINKD))
-        source = r"D:\sources\folder"
-        self.assertEqual(resolve_link_target(source, r"D:\out", LinkType.SYMLINKD, root_mode),
-                         (r"\sources\folder", ""))
-        for mode in (root_mode, TargetPathMode.RELATIVE):
-            target, warning = resolve_link_target(source, r"C:\out", LinkType.SYMLINKD, mode)
-            self.assertEqual(target, source)
-            self.assertTrue(warning)
+        for file_type in (None, LinkType.SYMLINK, LinkType.HARDLINK):
+            for folder_type in (None, LinkType.SYMLINKD, LinkType.JUNCTION):
+                expected = file_type is LinkType.SYMLINK or folder_type is LinkType.SYMLINKD
+                modes = target_path_modes(file_type, folder_type)
+                self.assertEqual(root_mode in modes, expected)
+                self.assertEqual(TargetPathMode.RELATIVE in modes, expected)
+        source = "D:/sources/target"
+        for kind in (LinkType.SYMLINK, LinkType.SYMLINKD):
+            self.assertEqual(resolve_link_target(source, r"D:\out", kind, root_mode),
+                             (r"\sources\target", ""))
+            for mode in (root_mode, TargetPathMode.RELATIVE):
+                target, warning = resolve_link_target(source, r"C:\out", kind, mode)
+                self.assertEqual(target, source)
+                self.assertTrue(warning)

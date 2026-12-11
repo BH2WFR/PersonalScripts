@@ -1,5 +1,6 @@
 """Filesystem path classification, naming, and resolution helpers."""
 
+import glob
 import os
 import re
 import stat
@@ -305,3 +306,19 @@ class Paths:
             pass
         p = os.path.expandvars(p)
         return p
+
+    @staticmethod
+    def expand_input_patterns(paths: Iterable[str]) -> Iterator[str]:
+        """Expand variables and globs in path text, preferring existing literal names.
+
+        Keep input order, sort each pattern's matches and yield unmatched patterns
+        for the caller to report. Enumerating a glob accesses the filesystem.
+        """
+        for path in paths:
+            expanded = Paths.resolve_vars(path)
+            if expanded != path and os.path.lexists(path):
+                yield path
+            elif expanded and glob.has_magic(expanded) and not os.path.lexists(expanded):
+                yield from sorted(glob.iglob(expanded)) or [expanded]
+            elif expanded:
+                yield expanded

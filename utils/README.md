@@ -35,7 +35,7 @@ ownership and public exports.
 | [Window picking and region selection](docs/window_selection.md) | WindowTarget, WindowLookup, window_lookup, WindowPicker, WindowOutline, RegionFrame (explicit imports) | [window_target.py](window_target.py), [qt_window_picker.py](qt_window_picker.py), [qt_region_frame.py](qt_region_frame.py) |
 | [macOS tool windows](docs/qt.md) | order_window_front, include_in_app_expose, nonactivating_qt_session | [macos_windows.py](macos_windows.py) |
 | [Qt file-manager drops](docs/qt.md#file-manager-drops) | FileDropTarget, FileDropFilter | [qt_file_drops.py](qt_file_drops.py) |
-| [Qt clipboard text and file paths](docs/qt.md#clipboard-file-paths) | original_mime_text, file_selection_urls, local_file_paths, read_clipboard_paths, clipboard_file_paths | [qt_clipboard.py](qt_clipboard.py) |
+| [Qt clipboard text and file paths](docs/qt.md#clipboard-file-paths) | original_mime_text, file_selection_urls, local_file_paths, copied_path_from_text, copied_paths_from_text, read_clipboard_path_input, read_clipboard_paths, clipboard_file_paths | [qt_clipboard.py](qt_clipboard.py) |
 | [Qt images](docs/qt.md#image-operations) | qimage_from_pillow, copy_image_to_clipboard, save_png | [qt_images.py](qt_images.py) |
 
 ## Imports from category scripts

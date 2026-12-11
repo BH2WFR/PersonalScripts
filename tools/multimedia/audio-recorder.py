@@ -13,8 +13,9 @@ or keep a take in memory. Select the sample rate, channels and encoding quality.
 
 Requirements:
   PySide6 >= 6.8, NumPy and FFmpeg with the fd protocol (libmp3lame for MP3).
-  System audio: PyAudioWPatch on Windows, pactl and parec on PulseAudio or
-  PipeWire-Pulse on Linux, or macOS 13+ with Swift and Screen Recording permission.
+  Windows capture: PyAudioWPatch. Linux system audio: pactl and parec on PulseAudio
+  or PipeWire-Pulse. macOS system audio: macOS 13+, Swift and Screen Recording permission.
+  On Linux, selecting a saved file requires dbus-send and a FileManager1 desktop service.
 
 Usage:
   python audio-recorder.py

@@ -27,8 +27,69 @@ class Source:
     default: bool = False
 
 
+def microphone_format(device: QAudioDevice, rate: int, channels: int, bits: int) -> QAudioFormat | None:
+    """Choose a supported capture format with enough channels for the requested output."""
+    if device.maximumChannelCount() < channels:
+        return None
+    native = device.preferredFormat()
+    kinds = [native.sampleFormat()]
+    if bits > 16 and native.bytesPerSample() < 4:
+        kinds.insert(0, QAudioFormat.SampleFormat.Int32)
+    kinds.extend(kind for kind in device.supportedSampleFormats() if kind in FORMATS and kind not in kinds)
+    requested = QAudioFormat(native)
+    requested.setChannelCount(channels)
+    for sample_rate in dict.fromkeys((rate, native.sampleRate())):
+        requested.setSampleRate(sample_rate)
+        for kind in kinds:
+            requested.setSampleFormat(kind)
+            if device.isFormatSupported(requested):
+                return requested
+    # A native multichannel input can be downmixed by the encoder.
+    return native if native.channelCount() >= channels and device.isFormatSupported(native) else None
+
+
+def _wasapi_devices(system: bool) -> list[Source]:
+    import pyaudiowpatch as pa
+
+    helper = str(Path(__file__).with_name("wasapi.py"))
+    with pa.PyAudio() as api:
+        try:
+            default = (api.get_default_wasapi_loopback() if system else api.get_default_wasapi_device(d_in=True))
+            default_index = default["index"]
+        except (OSError, LookupError):
+            default_index = -1
+        sources = []
+        for dev in api.get_device_info_generator_by_host_api(host_api_type=pa.paWASAPI):
+            channels = dev["maxInputChannels"]
+            if not channels or bool(dev["isLoopbackDevice"]) != system:
+                continue
+            rate = int(dev["defaultSampleRate"])
+            if not system:
+                # Test the same native PCM format the microphone worker will actually open.
+                for count in dict.fromkeys((channels, min(channels, 2), 1)):
+                    try:
+                        api.is_format_supported(rate, input_device=dev["index"], input_channels=count,
+                                                input_format=pa.paFloat32)
+                    except ValueError:
+                        continue
+                    channels = count
+                    break
+                else:
+                    continue
+            command = (sys.executable, "-u", helper, "loopback" if system else "microphone",
+                       str(dev["index"]), dev["name"], str(rate), str(channels))
+            sources.append(Source(dev["name"], PCM(rate, channels, "f32le"), command=command,
+                                  default=dev["index"] == default_index))
+    return sources
+
+
 def devices(system: bool) -> list[Source]:
     """Enumerate microphones or playback endpoints, retaining native channel counts."""
+    if sys.platform == "win32":
+        try:
+            return _wasapi_devices(system)
+        except ImportError as exc:
+            raise RuntimeError("Install PyAudioWPatch in the project Python for Windows audio capture.") from exc
     if not system:
         result = []
         for dev in QMediaDevices.audioInputs():
@@ -37,21 +98,6 @@ def devices(system: bool) -> list[Source]:
                 result.append(Source(dev.description(), PCM(fmt.sampleRate(), fmt.channelCount(),
                                      FORMATS[fmt.sampleFormat()]), dev, default=dev.isDefault()))
         return result
-    if sys.platform == "win32":
-        try:
-            import pyaudiowpatch as pa
-        except ImportError as exc:
-            raise RuntimeError("Install PyAudioWPatch in the project Python for Windows system audio.") from exc
-        helper = str(Path(__file__).with_name("wasapi.py"))
-        with pa.PyAudio() as api:
-            try:
-                default = api.get_default_wasapi_loopback()["index"]
-            except (OSError, LookupError):
-                default = -1
-            return [Source(d["name"], PCM(int(d["defaultSampleRate"]), d["maxInputChannels"], "f32le"),
-                           command=(sys.executable, "-u", helper, str(d["index"]), d["name"],
-                                    str(int(d["defaultSampleRate"])), str(d["maxInputChannels"])),
-                           default=d["index"] == default) for d in api.get_loopback_device_info_generator()]
     if sys.platform == "darwin":
         if int(platform.mac_ver()[0].split(".")[0]) < 13 or not shutil.which("swift"):
             raise RuntimeError("System audio requires macOS 13+ and Swift (Xcode Command Line Tools).")
@@ -95,20 +141,9 @@ class Capture(QObject):
         self.tail = b""
         self.diagnostics = b""
         if source.device is not None:
-            fmt = source.device.preferredFormat()
-            requested = QAudioFormat(fmt)
-            requested.setSampleRate(rate)
-            requested.setChannelCount(channels)
-            if bits > 16 and fmt.bytesPerSample() < 4:
-                requested.setSampleFormat(QAudioFormat.SampleFormat.Int32)
-                if not source.device.isFormatSupported(requested):
-                    requested.setSampleFormat(fmt.sampleFormat())
-            if not source.device.isFormatSupported(requested):
-                requested.setSampleRate(fmt.sampleRate())
-            if source.device.isFormatSupported(requested):
-                fmt = requested
-            elif fmt.channelCount() < channels:
-                raise ValueError("This microphone cannot provide stereo in its current format. Select Mono.")
+            fmt = microphone_format(source.device, rate, channels, bits)
+            if fmt is None:
+                raise ValueError("This microphone cannot provide the selected channels. Refresh the device list.")
             self.pcm = PCM(fmt.sampleRate(), fmt.channelCount(), FORMATS[fmt.sampleFormat()])
             self.microphone = QAudioSource(source.device, fmt, self)
             self.microphone.stateChanged.connect(self._microphone_state)

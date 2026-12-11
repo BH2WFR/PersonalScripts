@@ -22,6 +22,13 @@ class TargetPathMode(Enum):
     WIN_DRIVE_ROOT = auto()
 
 
+TARGET_PATH_LABELS = {
+    TargetPathMode.ABSOLUTE: "Absolute",
+    TargetPathMode.RELATIVE: "Relative to link directory",
+    TargetPathMode.WIN_DRIVE_ROOT: r"Relative to drive root (\target)",
+}
+
+
 class ConflictAction(Enum):
     SKIP = auto()
     SKIP_ALL = auto()
@@ -50,6 +57,7 @@ class CreationResult:
     error: str = ""
     warning: str = ""
     source: str = ""
+    relative_target: str = ""
 
 
 def classify_sources(paths: Iterable[str], *, cancelled: Callable[[], bool] | None = None) -> LinkSources:
@@ -117,8 +125,8 @@ def target_path_modes(file_type: LinkType | None, dir_type: LinkType | None) -> 
     symbolic = {file_type, dir_type} & {LinkType.SYMLINK, LinkType.SYMLINKD}
     if symbolic:
         modes.append(TargetPathMode.RELATIVE)
-    if os.name == "nt" and symbolic == {LinkType.SYMLINKD}:
-        modes.append(TargetPathMode.WIN_DRIVE_ROOT)
+        if os.name == "nt":
+            modes.append(TargetPathMode.WIN_DRIVE_ROOT)
     return modes
 
 
@@ -144,8 +152,9 @@ def resolve_link_target(source: str, parent: str, kind: LinkType, mode: TargetPa
         return source, f"Relative path skipped across drives: {source}"
     if mode is TargetPathMode.RELATIVE:
         return os.path.relpath(source, parent), ""
-    if os.name == "nt" and kind is LinkType.SYMLINKD:
-        return tail, ""
+    if os.name == "nt" and mode is TargetPathMode.WIN_DRIVE_ROOT:
+        # Win32 stores the target spelling. A forward slash can leave a dangling link.
+        return tail.replace("/", "\\"), ""
     return source, ""
 
 
@@ -240,6 +249,7 @@ def create_links(
                     continue
             path = os.path.join(root, name)
             target, warning = resolve_link_target(source, os.path.dirname(path), kind, path_mode)
+            relative_target = target if not os.path.isabs(target) else ""
             try:
                 if os.path.lexists(path):
                     action = remaining_conflicts
@@ -254,6 +264,6 @@ def create_links(
                 else:
                     _create(target, path, kind)
             except OSError as exc:
-                yield CreationResult(path, error=str(exc), warning=warning, source=source)
+                yield CreationResult(path, error=str(exc), warning=warning, source=source, relative_target=relative_target)
             else:
-                yield CreationResult(path, warning=warning, source=source)
+                yield CreationResult(path, warning=warning, source=source, relative_target=relative_target)

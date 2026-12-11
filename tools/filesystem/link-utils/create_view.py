@@ -1,34 +1,81 @@
 """Create-page interaction for the shared link batch operations."""
 
-import glob
 import os
+from functools import partial
 from typing import TYPE_CHECKING
 
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 from gui_tasks import Job, Rows
 from link_creation import (
-    DIRECTORY_LINK_TYPES, FILE_LINK_TYPES, CreationMode, CreationResult, LinkSources, TargetPathMode,
+    DIRECTORY_LINK_TYPES, FILE_LINK_TYPES, TARGET_PATH_LABELS, CreationMode, CreationResult, LinkSources,
     classify_sources, directory_sources, target_path_modes, valid_link_name,
 )
 from link_jobs import create_batch
 from link_inspection import LinkType
 from utils.paths import Paths
-from utils.qt_clipboard import read_clipboard_paths
-from utils.qt_styles import set_button_style
+from utils.qt_clipboard import copied_paths_from_text, read_clipboard_path_input
+from utils.qt_styles import on_theme_change, set_button_style, theme_text_color
 
 if TYPE_CHECKING:
     from app import MainWindow
+    from filesystem_widgets.paths import PathList
 
 
 TYPE_LABELS = {
     LinkType.SYMLINK: "Symbolic link", LinkType.SYMLINKD: "Directory symbolic link",
     LinkType.HARDLINK: "Hard link", LinkType.JUNCTION: "Junction",
 }
-PATH_LABELS = {
-    TargetPathMode.ABSOLUTE: "Absolute", TargetPathMode.RELATIVE: "Relative to link directory",
-    TargetPathMode.WIN_DRIVE_ROOT: "Relative to drive root",
-}
+
+
+RELATIVE_PREFIX = "Relative:"
+
+
+class CreationResultDelegate(W.QStyledItemDelegate):
+    """Color creation outcomes and emphasize the prefix of a relative target."""
+
+    def initStyleOption(self, option: W.QStyleOptionViewItem, index: C.QModelIndex | C.QPersistentModelIndex) -> None:
+        super().initStyleOption(option, index)
+        state = W.QStyle.StateFlag
+        if index.column() != 0 or option.state & state.State_Selected or not option.state & state.State_Enabled:
+            return
+        if option.text == "Failed":
+            option.font.setBold(True)
+            option.fontMetrics = G.QFontMetrics(option.font)
+            option.palette.setColor(G.QPalette.ColorRole.Text, theme_text_color("red", option.widget))
+        elif option.text == "Created":
+            option.palette.setColor(G.QPalette.ColorRole.Text, theme_text_color("green", option.widget))
+
+    def paint(self, painter: G.QPainter, option: W.QStyleOptionViewItem,
+              index: C.QModelIndex | C.QPersistentModelIndex) -> None:
+        state = W.QStyle.StateFlag
+        if (index.column() != 2 or option.state & state.State_Selected or not option.state & state.State_Enabled
+                or not str(index.data()).startswith(RELATIVE_PREFIX + " ")):
+            super().paint(painter, option, index)
+            return
+        cell = W.QStyleOptionViewItem(option)
+        self.initStyleOption(cell, index)
+        style = cell.widget.style() if cell.widget else W.QApplication.style()
+        rect = style.subElementRect(W.QStyle.SubElement.SE_ItemViewItemText, cell, cell.widget)
+        margin = style.pixelMetric(W.QStyle.PixelMetric.PM_FocusFrameHMargin, cell, cell.widget) + 1
+        rect.adjust(margin, 0, -margin, 0)
+        text = cell.text.replace("\n", "  ·  ")
+        cell.text = ""
+        style.drawControl(W.QStyle.ControlElement.CE_ItemViewItem, cell, painter, cell.widget)
+        painter.save()
+        painter.setClipRect(rect, C.Qt.ClipOperation.IntersectClip)
+        bold = G.QFont(cell.font)
+        bold.setBold(True)
+        painter.setFont(bold)
+        painter.setPen(theme_text_color("blue", cell.widget))
+        alignment = C.Qt.AlignmentFlag.AlignLeft | C.Qt.AlignmentFlag.AlignVCenter
+        painter.drawText(rect, alignment, RELATIVE_PREFIX)
+        rect.setLeft(rect.left() + G.QFontMetrics(bold).horizontalAdvance(RELATIVE_PREFIX))
+        painter.setFont(cell.font)
+        painter.setPen(cell.palette.color(G.QPalette.ColorRole.Text))
+        suffix = cell.fontMetrics.elidedText(text[len(RELATIVE_PREFIX):], cell.textElideMode, max(0, rect.width()))
+        painter.drawText(rect, alignment, suffix)
+        painter.restore()
 
 
 class CreatePage:
@@ -38,6 +85,8 @@ class CreatePage:
         self.prepared = LinkSources()
         self.named_sources: tuple[str | None, str | None] = (None, None)
         self.results = Rows(ui.creationResults, ("Result", "Link path", "Details"))
+        ui.creationResults.setItemDelegate(CreationResultDelegate(ui.creationResults))
+        on_theme_change(ui.creationResults, ui.creationResults.viewport().update)
         header = ui.creationResults.horizontalHeader()
         header.setStretchLastSection(False)
         header.setSectionResizeMode(1, W.QHeaderView.ResizeMode.Stretch)
@@ -45,6 +94,8 @@ class CreatePage:
         ui.mode.addItem("Link sources directly", CreationMode.DIRECT)
         ui.mode.addItem("Link immediate contents", CreationMode.FLAT)
         ui.mode.addItem("Recursively mirror directory", CreationMode.RECURSIVE)
+        ui.modeLabel.setToolTip("With one source folder, link the folder itself, its immediate contents, or a recursive mirror.")
+        ui.mode.setToolTip(ui.modeLabel.toolTip())
         ui.folderType.setVisible(len(DIRECTORY_LINK_TYPES) > 1)
         ui.folderTypeLabel.setVisible(len(DIRECTORY_LINK_TYPES) > 1)
         for combo, types in ((ui.folderType, DIRECTORY_LINK_TYPES), (ui.fileType, FILE_LINK_TYPES)):
@@ -63,6 +114,8 @@ class CreatePage:
             view.pathsDropped.connect(self.add)
             view.pasteRequested.connect(self.paste)
             view.removalRequested.connect(self.remove)
+            view.setContextMenuPolicy(C.Qt.ContextMenuPolicy.CustomContextMenu)
+            view.customContextMenuRequested.connect(partial(self.source_menu, view))
         ui.mode.currentIndexChanged.connect(self.prepare)
         ui.destination.edit.textChanged.connect(self.update_create)
         ui.create.clicked.connect(self.create)
@@ -86,14 +139,12 @@ class CreatePage:
             self.owner, "Add source paths", "One path per line (wildcards supported):"
         )
         if ok:
-            self.add(text.splitlines(), patterns=True)
+            self.add(copied_paths_from_text(text, allow_relative=True), patterns=True)
 
     def paste(self) -> None:
-        text, native = read_clipboard_paths(parse_text_paths=False)
-        if native:
-            self.add(native)
-        elif text.strip():
-            self.add(text.splitlines(), patterns=True)
+        selection = read_clipboard_path_input(allow_relative=True)
+        if selection.paths:
+            self.add(selection.paths, patterns=selection.from_text)
         else:
             self.owner.warn("The clipboard contains no file paths.")
 
@@ -102,18 +153,7 @@ class CreatePage:
             return
 
         def collect(job: Job) -> LinkSources:
-            inputs = []
-            for path in paths:
-                if job.isInterruptionRequested():
-                    break
-                if patterns:
-                    path = Paths.resolve_vars(path.strip().strip("'\""))
-                    if not path:
-                        continue
-                    if glob.has_magic(path) and not os.path.lexists(path):
-                        inputs.extend(sorted(glob.glob(path)) or [path])
-                        continue
-                inputs.append(path)
+            inputs = Paths.expand_input_patterns(paths) if patterns else paths
             return classify_sources(inputs, cancelled=job.isInterruptionRequested)
 
         def loaded(sources: LinkSources) -> None:
@@ -129,6 +169,25 @@ class CreatePage:
         self.ui.fileList.remove_selected()
         self.ui.folderList.remove_selected()
         self.prepare()
+
+    def source_menu(self, view: "PathList", position: C.QPoint) -> None:
+        """Select or remove entries in the source list where the menu was opened."""
+        if not view.items.rowCount():
+            return
+        index = view.indexAt(position)
+        selection = view.selectionModel()
+        if index.isValid() and not selection.isSelected(index):
+            selection.setCurrentIndex(index, C.QItemSelectionModel.SelectionFlag.ClearAndSelect)
+        menu = W.QMenu()
+        select_all = menu.addAction("Select all")
+        remove = menu.addAction("Remove selected from list")
+        remove.setEnabled(selection.hasSelection())
+        chosen = menu.exec(view.viewport().mapToGlobal(position))
+        if chosen is select_all:
+            view.selectAll()
+        elif chosen is remove:
+            view.remove_selected()
+            self.prepare()
 
     def mode(self) -> CreationMode:
         return CreationMode(self.ui.mode.currentData())
@@ -175,17 +234,25 @@ class CreatePage:
     def types(self) -> tuple[LinkType | None, LinkType | None]:
         sources = self.prepared
         folder_type = None
-        if sources.directories:
-            folder_type = DIRECTORY_LINK_TYPES[0] if self.mode() is CreationMode.RECURSIVE else self.ui.folderType.currentData()
+        if sources.directories and self.mode() is not CreationMode.RECURSIVE:
+            folder_type = self.ui.folderType.currentData()
         return self.ui.fileType.currentData() if sources.files else None, folder_type
 
     def update_types(self) -> None:
         combo = self.ui.pathMode
         previous = combo.currentData()
-        modes = target_path_modes(*self.types())
+        file_type, folder_type = self.types()
+        modes = target_path_modes(file_type, folder_type)
+        applies_to = []
+        if file_type is LinkType.SYMLINK:
+            applies_to.append("files")
+        if folder_type in (LinkType.SYMLINK, LinkType.SYMLINKD):
+            applies_to.append("folders")
+        caption = f"Target path ({' and '.join(applies_to)})" if applies_to else "Symlink target path"
+        self.ui.pathModeLabel.setText(caption)
         combo.clear()
         for mode in modes:
-            combo.addItem(PATH_LABELS[mode], mode)
+            combo.addItem(TARGET_PATH_LABELS[mode], mode)
         if previous in modes:
             combo.setCurrentIndex(modes.index(previous))
         combo.setEnabled(len(modes) > 1)
@@ -215,7 +282,9 @@ class CreatePage:
         summary = (f"Create links in {destination}?\n\n"
                    f"Files: {len(sources.files)}  {TYPE_LABELS[file_type] if file_type else ''}\n"
                    f"Folders: {len(sources.directories)}  {folder_style}\n"
-                   f"Directory mode: {self.ui.mode.currentText()}\nTarget path: {PATH_LABELS[path_mode]}")
+                   f"Directory mode: {self.ui.mode.currentText()}")
+        if self.ui.pathMode.isEnabled():
+            summary += f"\n{self.ui.pathModeLabel.text()}: {TARGET_PATH_LABELS[path_mode]}"
         if names:
             summary += "\n" + "\n".join(f"{os.path.basename(path)} → {name}" for path, name in names.items())
         if not self.owner.confirm(summary):
@@ -241,7 +310,8 @@ class CreatePage:
             skipped = 0
             for r in results:
                 status = "Failed" if r.error else "Skipped" if r.skipped else "Created"
-                rows.append((status, r.path, "\n".join(filter(None, (r.warning, r.error)))))
+                target = f"{RELATIVE_PREFIX} {r.relative_target}" if r.relative_target else ""
+                rows.append((status, r.path, "\n".join(filter(None, (target, r.warning, r.error)))))
                 if r.error or r.skipped:
                     failed.add(r.source)
                 skipped += int(r.skipped)

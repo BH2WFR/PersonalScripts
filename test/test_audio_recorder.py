@@ -11,15 +11,18 @@ import unittest
 import wave
 from collections.abc import Callable
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 from PySide6 import QtCore, QtWidgets
+from PySide6.QtMultimedia import QAudioDevice, QAudioFormat
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools.multimedia.audio_recorder.audio import Encoder, PCM, Target
-from tools.multimedia.audio_recorder.capture import Capture, Source
+from tools.multimedia.audio_recorder import wasapi
+from tools.multimedia.audio_recorder.capture import Capture, Source, microphone_format
+from tools.multimedia.audio_recorder.capture import devices as audio_devices
 from tools.multimedia.audio_recorder.window import Box, Button, Recorder
 from utils.qt_widgets import configure_qt_application
 
@@ -57,6 +60,7 @@ class RecorderTests(unittest.TestCase):
         self.enterContext(patch.object(Capture, "start", lambda cap: setattr(cap, "active", True)))
         self.enterContext(patch.object(Box, "question", return_value=Button.Yes))
         self.window = Recorder(str(FFMPEG))
+        self.reveal = self.enterContext(patch("tools.multimedia.audio_recorder.window.System.reveal_file"))
         self.report = self.enterContext(patch.object(self.window, "report"))
         self.addCleanup(self._close)
 
@@ -104,8 +108,101 @@ class RecorderTests(unittest.TestCase):
             wait_for(lambda: not w.exporter)
         self.assertFalse(w.unsaved)
         self.assertTrue(out.stat().st_size > 1000)
+        self.reveal.assert_called_once_with(out, require_selection=True)
         self.assertIsNotNone(w.memory)
         self.report.assert_not_called()
+
+    def test_wasapi_microphone_preserves_time_and_pitch(self) -> None:
+        native_rate = 44100
+        read_frames = native_rate // 50
+        time_axis = np.arange(native_rate) / native_rate
+        frequencies = (440, 880)
+        original = np.column_stack([.25 * np.sin(2 * np.pi * f * time_axis) for f in frequencies])
+        chunks = [chunk.astype("<f4").tobytes() for chunk in np.split(original, 50)]
+        device = dict(name="Input", index=7, hostApi=1, maxInputChannels=2,
+                      defaultSampleRate=native_rate, isLoopbackDevice=False)
+        pa = MagicMock()
+        api = pa.PyAudio.return_value.__enter__.return_value
+        api.get_default_wasapi_device.return_value = device
+        api.get_device_info_generator_by_host_api.return_value = [device]
+        api.get_device_info_by_index.return_value = device
+        api.get_host_api_info_by_type.return_value = {"index": 1}
+        stream = api.open.return_value.__enter__.return_value
+        stream.read.side_effect = [*chunks, OSError("End of test input")]
+        wire = io.BytesIO()
+        with patch.dict(sys.modules, pyaudiowpatch=pa), patch.object(sys, "platform", "win32"):
+            mic, = audio_devices(False)
+            self.assertEqual(mic.pcm, PCM(native_rate, 2, "f32le"))
+            self.assertTrue(mic.default)
+            mode, index, name, rate, channels = mic.command[-5:]
+            with patch.object(sys, "stdout", Mock(buffer=wire)), self.assertRaisesRegex(OSError, "End of test"):
+                wasapi.capture(int(index), name, int(rate), int(channels), loopback=mode == "loopback")
+        options = api.open.call_args.kwargs
+        self.assertGreaterEqual(options["frames_per_buffer"], native_rate // 10)
+        self.assertEqual((options["rate"], options["channels"], options["format"]), (native_rate, 2, pa.paFloat32))
+        stream.read.assert_called_with(read_frames, exception_on_overflow=True)
+        self.assertEqual(wire.getvalue(), original.astype("<f4").tobytes())
+
+        w = self.window
+        with patch("tools.multimedia.audio_recorder.window.devices", return_value=[mic]):
+            w.refresh()
+        w.ui.storage.setCurrentIndex(1)
+        w.record()
+        assert w.capture is not None
+        w.capture.data.emit(wire.getvalue())
+        w.stop()
+        wait_for(lambda: not w.encoder)
+        assert w.memory is not None
+        with wave.open(io.BytesIO(w.memory.data())) as wav:
+            self.assertEqual((wav.getframerate(), wav.getnframes(), wav.getnchannels()), (48000, 48000, 2))
+            samples = np.frombuffer(wav.readframes(48000), "<i2").reshape(-1, 2) / 32768.
+        target_time = np.arange(48000) / 48000
+        for channel, hz in enumerate(frequencies):
+            expected = .25 * np.sin(2 * np.pi * hz * target_time)
+            np.testing.assert_allclose(samples[100:-100, channel], expected[100:-100], atol=.0001)
+
+    def test_microphone_channel_capabilities_and_system_default(self) -> None:
+        w = self.window
+        u = w.ui
+        native = QAudioFormat()
+        native.setSampleRate(44100)
+        native.setChannelCount(1)
+        native.setSampleFormat(QAudioFormat.SampleFormat.Float)
+        device = Mock(spec=QAudioDevice)
+        device.preferredFormat.return_value = native
+        device.maximumChannelCount.return_value = 2
+        device.supportedSampleFormats.return_value = [native.sampleFormat(), QAudioFormat.SampleFormat.Int16]
+
+        def supported(fmt: QAudioFormat) -> bool:
+            return fmt.channelCount() == 1 or (fmt.sampleRate() == 96000 and
+                                               fmt.sampleFormat() == QAudioFormat.SampleFormat.Int16)
+
+        device.isFormatSupported.side_effect = supported
+        mic = Source("Microphone", PCM(44100, 1, "f32le"), device)
+        output = Source("Output", PCM(48000, 1, "f32le"))
+        with patch("tools.multimedia.audio_recorder.window.devices",
+                   side_effect=lambda system: [output if system else mic]):
+            w.refresh()
+            self.assertEqual([u.channels.itemText(i) for i in range(u.channels.count())], ["Mono"])
+            with self.assertRaises(ValueError):
+                Capture(mic, 48000, 2, 16)
+            u.rate.setCurrentIndex(u.rate.findData(96000))
+            self.assertGreaterEqual(u.channels.findData(2), 0)
+            fmt = microphone_format(device, 96000, 2, 16)
+            assert fmt is not None
+            self.assertEqual(fmt.sampleFormat(), QAudioFormat.SampleFormat.Int16)
+            u.channels.setCurrentIndex(u.channels.findData(2))
+            u.rate.setCurrentIndex(u.rate.findData(48000))
+            self.assertEqual((u.channels.count(), u.channels.currentData()), (1, 1))
+            u.source.setCurrentIndex(1)
+            self.assertEqual(u.channels.currentData(), 2)
+            u.channels.setCurrentIndex(u.channels.findData(1))
+            u.depth.setCurrentIndex(u.depth.findData(24))
+            self.assertEqual(u.channels.currentData(), 1)
+            u.source.setCurrentIndex(0)
+            self.assertEqual((u.channels.count(), u.channels.currentData()), (1, 1))
+            u.source.setCurrentIndex(1)
+            self.assertEqual(u.channels.currentData(), 2)
 
     def test_input_meter_never_records_or_opens_a_destination(self) -> None:
         w = self.window
@@ -242,12 +339,16 @@ class RecorderTests(unittest.TestCase):
             wait_for(lambda: not w.exporter)
         self.assertTrue(w.unsaved)
         self.assertEqual(target.path.read_bytes(), b"another take")
+        self.reveal.assert_not_called()
         out = self.path / "retry.wav"
+        self.reveal.side_effect = OSError("File manager unavailable")
         with patch.object(w, "_pick", return_value=Target.inspect(out)):
             w.save()
             wait_for(lambda: not w.exporter)
         self.assertFalse(w.unsaved)
         self.assertEqual(out.read_bytes(), w.memory.data())
+        self.reveal.assert_called_once_with(out, require_selection=True)
+        self.assertIn("Recording saved", self.report.call_args.args[0])
         with wave.open(str(out)) as audio:
             self.assertEqual((audio.getnchannels(), audio.getsampwidth(), audio.getframerate(),
                               audio.getnframes()), (1, 3, 96000, 9600))

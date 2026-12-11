@@ -6,7 +6,7 @@ import tempfile
 from PIL import Image
 from PySide6 import QtCore, QtGui, QtWidgets
 from utils import Console, System, Llm
-from utils.qt_clipboard import read_clipboard_paths
+from utils.qt_clipboard import clipboard_file_paths
 from utils.qt_file_drops import FileDropFilter
 from utils.qt_images import copy_image_to_clipboard, qimage_from_pillow, save_png
 from utils.qt_styles import on_theme_change, set_button_style, theme_text_color
@@ -276,7 +276,7 @@ class ImageWindow(LlmWindow, Ui_ImageWindow):
         clipboard = QtWidgets.QApplication.clipboard()
         image = clipboard.image()
         if image.isNull():
-            _, paths = read_clipboard_paths(parse_text_paths=False)
+            paths = clipboard_file_paths()
             if not paths:
                 self.status.setText("The clipboard contains no image.")
             for path in paths:

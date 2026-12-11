@@ -141,6 +141,32 @@ class GuiTests(unittest.TestCase):
         self.ui.create.setEnabled(True)
         self.assertEqual(self.ui.create.styleSheet(), button_stylesheet("blue", self.ui.create))
 
+    def test_source_menu_removes_only_selected_rows_in_its_list(self) -> None:
+        files = [self.root / f"{n}.txt" for n in range(3)]
+        for file in files:
+            file.touch()
+        self.window.creation.add([str(self.root), *map(str, files)])
+        self.wait()
+        file_list, folders = self.ui.fileList, self.ui.folderList
+        folders.selectAll()
+        for row in (0, 2):
+            file_list.selectionModel().select(file_list.items.index(row), C.QItemSelectionModel.SelectionFlag.Select)
+        def choose_remove() -> None:
+            menu = self.application.activePopupWidget()
+            assert isinstance(menu, W.QMenu)
+            menu.setActiveAction(next(a for a in menu.actions() if a.text() == "Remove selected from list"))
+            QtTest.QTest.keyClick(menu, C.Qt.Key.Key_Return)
+
+        C.QTimer.singleShot(0, choose_remove)
+        file_list.customContextMenuRequested.emit(file_list.visualRect(file_list.items.index(2)).center())
+        self.assertEqual(file_list.items.paths, [str(files[1])])
+        self.assertEqual(folders.items.paths, [str(self.root)])
+        C.QTimer.singleShot(0, choose_remove)
+        folders.customContextMenuRequested.emit(folders.visualRect(folders.items.index(0)).center())
+        self.assertFalse(folders.items.paths)
+        self.assertEqual(self.window.creation.prepared.files, [str(files[1])])
+        self.assertTrue(all(file.is_file() for file in files))
+
     def test_administrator_task_results_return_to_the_original_window(self) -> None:
         import admin_worker
         file = self.root / "file.txt"
@@ -213,6 +239,42 @@ class GuiTests(unittest.TestCase):
         deliver(page.ui.root.edit, [self.root])
         self.assertEqual(page.ui.root.path(), str(self.root))
 
+    def test_paste_path_text_urls_and_patterns_together(self) -> None:
+        folder = self.root / "资料 #1"
+        folder.mkdir()
+        file = self.root / "100%20.txt"
+        file.touch()
+        matched = self.root / "wild-1.txt"
+        matched.touch()
+        self.application.clipboard().setText(
+            f'"{folder}"\n{file.as_uri()}\n{self.root / "wild-*.txt"}'
+        )
+        self.ui.pastePaths.click()
+        self.wait()
+        self.assertEqual(self.ui.folderList.items.paths, [str(folder)])
+        self.assertEqual(self.ui.fileList.items.paths, [str(file), str(matched)])
+        self.assertFalse(self.warnings)
+
+    def test_paste_expands_only_text_patterns(self) -> None:
+        from contextlib import chdir
+
+        file = self.root / "source-1.txt"
+        file.touch()
+        pattern = self.root / "source-[12].txt"
+        clipboard = self.application.clipboard()
+        mime = C.QMimeData()
+        mime.setUrls([C.QUrl.fromLocalFile(str(pattern))])
+        mime.setText(str(file))
+        clipboard.setMimeData(mime)
+        self.ui.pastePaths.click()
+        self.wait()
+        self.assertEqual(self.ui.fileList.items.paths, [])
+        with chdir(self.root), patch.dict(os.environ, LINK_TEST_DIR=str(self.root)):
+            clipboard.setText('"source-[12].txt"\n${LINK_TEST_DIR}/source-1.txt')
+            self.ui.pastePaths.click()
+            self.wait()
+        self.assertEqual(self.ui.fileList.items.paths, [str(file)])
+
     def test_paste_custom_name_and_conflict_dialog(self) -> None:
         source = self.root / "原始.txt"
         source.touch()
@@ -266,6 +328,10 @@ class GuiTests(unittest.TestCase):
         self.wait()
         self.assertFalse(self.ui.folderType.isEnabled())
         self.assertTrue(self.ui.fileType.isEnabled())
+        self.ui.fileType.setCurrentIndex(self.ui.fileType.findData(LinkType.HARDLINK))
+        self.assertFalse(self.ui.pathMode.isEnabled())
+        self.ui.fileType.setCurrentIndex(self.ui.fileType.findData(LinkType.SYMLINK))
+        self.assertEqual(self.ui.pathModeLabel.text(), "Target path (files)")
         self.ui.pathMode.setCurrentIndex(self.ui.pathMode.findData(TargetPathMode.RELATIVE))
         output = self.root / "mirror"
         self.ui.destination.edit.setText(str(output))
@@ -273,8 +339,33 @@ class GuiTests(unittest.TestCase):
         self.wait()
         linked = output / "nested/sample.txt"
         self.assertEqual(os.readlink(linked), os.path.relpath(original, linked.parent))
+        self.assertEqual(self.window.creation.results.rows[0][2], f"Relative: {os.readlink(linked)}")
         self.assertTrue(linked.samefile(original))
         self.assertFalse(os.path.lexists(output / "skip"))
+
+    @unittest.skipUnless(os.name == "nt", "Windows drive-root symlink targets")
+    def test_drive_root_targets_for_mixed_sources(self) -> None:
+        file = self.root / "sample.txt"
+        file.write_bytes(b"sample")
+        folder = self.root / "folder"
+        folder.mkdir()
+        output = self.root / "links"
+        self.window.creation.add([str(file), str(folder)])
+        self.wait()
+        self.assertFalse(self.ui.mode.isEnabled())
+        self.ui.fileType.setCurrentIndex(self.ui.fileType.findData(LinkType.HARDLINK))
+        self.assertEqual(self.ui.pathModeLabel.text(), "Target path (folders)")
+        self.ui.fileType.setCurrentIndex(self.ui.fileType.findData(LinkType.SYMLINK))
+        self.assertEqual(self.ui.pathModeLabel.text(), "Target path (files and folders)")
+        self.ui.pathMode.setCurrentIndex(self.ui.pathMode.findData(TargetPathMode.WIN_DRIVE_ROOT))
+        self.ui.destination.edit.setText(str(output))
+        self.ui.create.click()
+        self.wait()
+        for row, source in zip(self.window.creation.results.rows, (file, folder), strict=True):
+            link = output / source.name
+            self.assertEqual(os.readlink(link), os.path.splitdrive(str(source))[1])
+            self.assertTrue(link.samefile(source))
+            self.assertEqual(row, ("Created", str(link), f"Relative: {os.readlink(link)}"))
 
     def test_scan_remove_and_repair_selection(self) -> None:
         scan = self.window.scan_page
@@ -318,6 +409,95 @@ class GuiTests(unittest.TestCase):
         self.assertTrue(scan.ui.repair.isHidden())
         self.assertEqual(scan.proxy.rowCount(), 0)
         self.assertFalse(self.warnings)
+
+    def test_delete_all_confirms_full_scan_even_with_filter_and_selection(self) -> None:
+        scan = self.window.scan_page
+        self.ui.tabs.setCurrentWidget(scan)
+        target = self.root / "keep.txt"
+        target.touch()
+        for name, dest in (("alias", target.name), ("chain", "alias"), ("broken", "missing")):
+            self.make_symlink(dest, self.root / name)
+        scan.ui.root.edit.setText(str(self.root))
+        scan.ui.scan.click()
+        self.wait()
+        scan.ui.filter.setCurrentIndex(scan.ui.filter.findData("Broken"))
+        scan.ui.results.selectRow(0)
+        self.assertEqual(scan.ui.removeBroken.styleSheet(), button_stylesheet("red", scan.ui.removeBroken, tone="light"))
+        with patch.object(self.window, "confirm", return_value=False) as confirm:
+            scan.ui.deleteAll.click()
+            self.assertIn("all 3 scanned", confirm.call_args.args[0])
+            self.assertIn(str(self.root), confirm.call_args.args[0])
+        self.assertEqual(len(scan.links), 3)
+        scan.ui.deleteAll.click()
+        self.wait()
+        self.assertFalse(self.warnings)
+        self.assertEqual(list(self.root.iterdir()), [target])
+        self.assertFalse(scan.links)
+        self.assertFalse(scan.ui.deleteAll.isVisible())
+
+    def test_creation_result_text_styles(self) -> None:
+        view = self.ui.creationResults
+        model = self.window.creation.results
+        model.replace([("Created", "link", "Relative: ../file"), ("Failed", "link", "Error")])
+        delegate = view.itemDelegate()
+        assert isinstance(delegate, W.QStyledItemDelegate)
+        expected: tuple[tuple[int, TextColor, bool], ...] = ((0, "green", False), (1, "red", True))
+        for row, color, bold in expected:
+            option = W.QStyleOptionViewItem()
+            option.initFrom(view)
+            option.widget = view
+            delegate.initStyleOption(option, model.index(row, 0))
+            self.assertEqual(option.palette.color(G.QPalette.ColorRole.Text), theme_text_color(color, view))
+            self.assertEqual(option.font.bold(), bold)
+        option = W.QStyleOptionViewItem()
+        option.initFrom(view)
+        option.widget = view
+        option.rect = C.QRect(0, 0, 200, 40)
+        canvas = G.QImage(option.rect.size(), G.QImage.Format.Format_RGB32)
+        for selected in (False, True):
+            if selected:
+                option.state |= W.QStyle.StateFlag.State_Selected
+            canvas.fill(view.palette().base().color())
+            painter = G.QPainter(canvas)
+            delegate.paint(painter, option, model.index(0, 2))
+            painter.end()
+            blue = theme_text_color("blue", view).rgb()
+            blue_pixels = [x for x in range(canvas.width()) if any(
+                canvas.pixel(x, y) == blue for y in range(canvas.height()))]
+            self.assertEqual(bool(blue_pixels), not selected)
+            if blue_pixels:
+                font = G.QFont(view.font())
+                font.setBold(True)
+                self.assertLess(max(blue_pixels), G.QFontMetrics(font).horizontalAdvance("Relative:") + 8)
+
+    def test_scan_widths_fit_once_and_keep_dragged_widths_on_reload(self) -> None:
+        scan = self.window.scan_page
+        self.ui.tabs.setCurrentWidget(scan)
+        self.application.processEvents()
+        view = scan.ui.results
+        header = view.horizontalHeader()
+        links = [LinkInfo(str(self.root / "alias"), LinkType.SYMLINK, "missing", broken=True)]
+        with patch.object(view, "resizeColumnToContents", wraps=view.resizeColumnToContents) as measure:
+            scan.load(links)
+            self.application.processEvents()
+            self.assertEqual(measure.call_count, 3)
+            self.assertTrue(all(header.sectionResizeMode(i) == W.QHeaderView.ResizeMode.Interactive for i in range(5)))
+            edge = C.QPoint(header.sectionViewportPosition(1) + header.sectionSize(1) - 1, header.height() // 2)
+            before = header.sectionSize(1)
+            QtTest.QTest.mousePress(header.viewport(), C.Qt.MouseButton.LeftButton, pos=edge)
+            QtTest.QTest.mouseMove(header.viewport(), edge + C.QPoint(30, 0))
+            QtTest.QTest.mouseRelease(header.viewport(), C.Qt.MouseButton.LeftButton, pos=edge + C.QPoint(30, 0))
+            self.assertGreater(header.sectionSize(1), before)
+            widths = [header.sectionSize(i) for i in range(5)]
+            scan.clear()
+            scan.load(links)
+            self.application.processEvents()
+            self.assertEqual([header.sectionSize(i) for i in range(5)], widths)
+            self.window.resize(self.window.width() + 150, self.window.height())
+            QtTest.QTest.qWait(25)
+            self.assertGreater(header.sectionSize(0), widths[0])
+            self.assertEqual(header.sectionSize(1), widths[1])
+            self.assertEqual(measure.call_count, 3)
 
     def test_result_menu_copy_reveal_and_confirmed_batch_delete(self) -> None:
         scan = self.window.scan_page
@@ -418,7 +598,7 @@ class GuiTests(unittest.TestCase):
             option.initFrom(scan.ui.results)
             delegate.initStyleOption(option, index)
             self.assertTrue(option.font.bold())
-            self.assertEqual(option.palette.color(G.QPalette.ColorRole.Text), theme_text_color("red", scan.ui.results))
+            self.assertEqual(option.palette.color(G.QPalette.ColorRole.Text), theme_text_color("orange", scan.ui.results))
             self.assert_target_color(row, "orange")
         scan.ui.repair.click()
         self.wait()

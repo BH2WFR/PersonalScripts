@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'mainwindow.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.11.2
+## Created by: Qt User Interface Compiler version 6.8.3
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -637,7 +637,7 @@ class Ui_TextProcessor(object):
 #if QT_CONFIG(accessibility)
         self.source.setAccessibleName(QCoreApplication.translate("TextProcessor", u"Input", None))
 #endif // QT_CONFIG(accessibility)
-        self.source.setPlaceholderText(QCoreApplication.translate("TextProcessor", u"Paste text here, or drag one or more files or folders from File Explorer, Finder, or another file manager to get their full paths.\n"
+        self.source.setPlaceholderText(QCoreApplication.translate("TextProcessor", u"Paste text here, or drag one or more files or folders from file manager, or copy file or folders from file manager then click 'Load Paths from Clipboard', to get their full paths.\n"
 "Choose an operation below to process the input.", None))
         self.cleanup_label.setText(QCoreApplication.translate("TextProcessor", u"Cleanup:", None))
         self.quick_clean.setText(QCoreApplication.translate("TextProcessor", u"Quick clean paths", None))

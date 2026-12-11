@@ -173,9 +173,9 @@ def scan_links(root: str, *, cancelled: Callable[[], bool] | None = None,
 
 def remove_broken_link(link: LinkInfo) -> None:
     """Remove a still-broken link. Raise OSError if its scan record is stale."""
-    if not link.broken:
+    if not link.broken or not matches_scanned_link(link):
         raise OSError(f"Link is no longer the scanned broken link: {link.path}")
-    remove_scanned_link(link)
+    _unlink_scanned_entry(link)
 
 
 def matches_scanned_link(link: LinkInfo) -> bool:
@@ -205,13 +205,21 @@ def remove_scanned_link(link: LinkInfo) -> int | None:
             raise OSError(f"Hard link changed since scanning: {link.path}")
         os.unlink(link.path)
         return current.st_nlink - 1
-    if not matches_scanned_link(link):
+    # An earlier deletion in the batch may have removed this link's target.
+    # Explicit deletion is authorized for the scanned entry and its stored target.
+    current_link = inspect_link(link.path)
+    if current_link is None or (current_link.identity, current_link.kind, current_link.target) != (
+            link.identity, link.kind, link.target):
         raise OSError(f"Link changed since scanning: {link.path}")
+    _unlink_scanned_entry(link)
+    return None
+
+
+def _unlink_scanned_entry(link: LinkInfo) -> None:
     if link.kind in (LinkType.SYMLINKD, LinkType.JUNCTION):
         os.rmdir(link.path)
     else:
         os.unlink(link.path)
-    return None
 
 
 def _remove_entry(path: str) -> None:

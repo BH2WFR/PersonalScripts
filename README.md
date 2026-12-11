@@ -270,7 +270,7 @@ editing restrictions, or PDF/A identification. Source files are retained.
 | Script | Description | Requirements |
 |------|------|------|
 | [`tools/multimedia/ffmpeg-video-trimmer.py`](tools/multimedia/ffmpeg-video-trimmer.py) | **Video trimming tool based on FFmpeg:**<br />Note: this trims **by time**; it does not crop the picture. | `ffmpeg` |
-| [`tools/multimedia/audio-recorder.py`](tools/multimedia/audio-recorder.py) | **(GUI) Microphone and system audio recorder:**<br />Record a microphone or stereo system audio directly to WAV or MP3, or record in memory and listen before saving. | **Python packages:** PySide6 ≥ 6.8, NumPy. FFmpeg with `fd` support (`libmp3lame` for MP3). System audio requires PyAudioWPatch on Windows, PulseAudio-compatible `pactl` and `parec` on Linux, or macOS 13+ with Swift. |
+| [`tools/multimedia/audio-recorder.py`](tools/multimedia/audio-recorder.py) | **(GUI) Microphone and system audio recorder:**<br />Record a microphone or stereo system audio directly to WAV or MP3, or record in memory and listen before saving. | **Python packages:** PySide6 ≥ 6.8, NumPy, PyAudioWPatch (Windows). FFmpeg with `fd` support (`libmp3lame` for MP3). System audio requires PulseAudio-compatible `pactl` and `parec` on Linux, or macOS 13+ with Swift. |
 | [`tools/research/image-cropper.py`](tools/research/image-cropper.py) | **Batch image-cropping tool based on OpenCV:**<br />Crops images to a selected ROI. | **Python pkgs:** `opencv-python`, `numpy` |
 
 ### File System/Disk Mounting

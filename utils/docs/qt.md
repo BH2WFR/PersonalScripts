@@ -63,8 +63,15 @@ only the paths. Both helpers read copied files and folders in clipboard
 order. Windows Explorer file selections use Qt's local file URLs and produce
 native backslashes, including UNC prefixes. On macOS, PyObjC enables direct
 access to Finder's filename list or its per-item property lists. Qt local file
-URLs also work without PyObjC. Absolute paths copied as text and textual
-`file://` URLs use the shared path decoders. Pass `preserve_text_separators=True`
+URLs also work without PyObjC. When a file selection yields no local paths,
+the reader tries the accompanying plain text (for example, Explorer's **Copy as path**).
+Each nonblank line must contain an absolute path or a `file://` URL, optionally
+quoted. Native file selections take precedence. For tools that accept relative paths
+and wildcards, `read_clipboard_path_input(allow_relative=True)` returns the source
+text, decoded paths and a `from_text` flag. Expand patterns only when that flag is
+true. Use `copied_paths_from_text(text, allow_relative=True)` for manual entry
+with the same multiline rules. Both decode paths without filesystem access.
+Pass `preserve_text_separators=True`
 to `read_clipboard_paths()` to retain the slash spelling of path text after removing
 paired quotes and decoding file URLs. An empty list means no usable paths.
 Pass `parse_text_paths=False` to extract native file selections while preserving
