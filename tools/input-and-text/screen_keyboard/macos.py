@@ -11,6 +11,7 @@ import Quartz  # pyright: ignore[reportMissingImports]
 
 from utils import Keyboard
 from utils.macos_input import frontmost_target, post_key as post
+from utils.macos_permissions import MacAccess, require_access
 from .input_sources import switch_input_source
 from .state import KeyRepeat, LeftKeyMode
 
@@ -99,8 +100,7 @@ class MacOutput:
             return None
         if name == "NumpadClear":
             return None  # Centre keypad position has no navigation output on macOS.
-        if not Q.CGPreflightPostEventAccess():
-            raise RuntimeError("Allow Accessibility access for this application in System Settings.")
+        require_access(MacAccess.POST_EVENTS, request=False)
         if name == "CapsLock":
             post(CAPS_KEYCODE, True, None, Q.kCGSessionEventTap)
             try:

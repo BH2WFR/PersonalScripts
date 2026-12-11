@@ -30,9 +30,11 @@ def create_hook(sink: EventSink) -> Hook:
         hook = windows.create_hook(sink)
     elif sys.platform == "darwin":
         from . import macos
+        from utils.macos_permissions import MacAccess, require_access
         hook = macos.create_hook(sink)
         if hook is None:
             raise ImportError("macOS requires pyobjc-framework-Quartz.")
+        require_access(MacAccess.INPUT_MONITORING)
     elif sys.platform.startswith("linux"):
         from . import x11
         hook = x11.create_hook(sink)
@@ -54,6 +56,8 @@ def create_controller() -> InputController:
         return _WinController()
     if sys.platform == "darwin":
         from .macos import _MacController
+        from utils.macos_permissions import MacAccess, require_access
+        require_access(MacAccess.POST_EVENTS)
         return _MacController()
     if sys.platform.startswith("linux"):
         from .x11 import _X11Controller

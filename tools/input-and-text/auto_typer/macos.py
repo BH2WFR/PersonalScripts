@@ -9,8 +9,9 @@ import Quartz  # pyright: ignore[reportMissingImports]
 from PySide6.QtGui import QWindow
 from PySide6.QtWidgets import QApplication, QWidget
 
-from utils import Keyboard, System
+from utils import Keyboard
 from utils.macos_input import frontmost_target, post_key as _post
+from utils.macos_permissions import MacAccess, require_access
 from utils.macos_windows import nonactivating_qt_session, order_window_front
 from .panel import run
 from .strokes import ascii_key
@@ -44,8 +45,7 @@ class MacSender:
 
     def check_ready(self) -> None:
         """Report missing Accessibility access before posting any keys."""
-        if not System.check_macos_accessibility_permission(prompt=True):
-            raise RuntimeError("Allow Accessibility access for Python or its launcher in System Settings, then retry.")
+        require_access(MacAccess.POST_EVENTS)
 
     def send(self, char: str) -> None:
         """Post a balanced physical key chord or a native Unicode key pair."""

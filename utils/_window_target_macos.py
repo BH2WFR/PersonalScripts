@@ -11,6 +11,7 @@ import Quartz  # pyright: ignore[reportMissingImports]
 import objc  # pyright: ignore[reportMissingImports]
 
 from utils.macos_input import frontmost_target
+from .macos_permissions import MacAccess, has_access, require_access
 from .window_target import Rect, WindowTarget as Window
 
 # PyObjC exposes native framework members dynamically.
@@ -44,7 +45,7 @@ def windows(hidden: bool) -> list[Window]:
     records = [_entry(r) for r in _records(hidden) if int(r[CG.kCGWindowOwnerPID]) != os.getpid()
                and int(r[CG.kCGWindowLayer]) >= 0 and not _system_overlay(r)
                and (hidden or r.get(CG.kCGWindowAlpha, 1) > 0)]
-    if not AX.AXIsProcessTrusted():
+    if not has_access(MacAccess.ACCESSIBILITY):
         return records
     # Replace a WindowServer record with the richer AX target at the same Z position.
     targets = {w: w for w in records}
@@ -98,7 +99,7 @@ def application_target(pid: int) -> Window | None:
     app = A.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
     if app is None:
         return None
-    if AX.AXIsProcessTrusted():
+    if has_access(MacAccess.ACCESSIBILITY):
         ref = AX.AXUIElementCreateApplication(pid)
         AX.AXUIElementSetMessagingTimeout(ref, 0.25)
         focused = _attribute(ref, "AXFocusedWindow")
@@ -120,7 +121,7 @@ def foreground() -> Window | None:
 
 def at_pointer() -> Window | None:
     point = CG.CGEventGetLocation(CG.CGEventCreate(None))
-    if AX.AXIsProcessTrusted():
+    if has_access(MacAccess.ACCESSIBILITY):
         system = AX.AXUIElementCreateSystemWide()
         AX.AXUIElementSetMessagingTimeout(system, 0.2)
         error, element = AX.AXUIElementCopyElementAtPosition(system, point.x, point.y, None)
@@ -185,9 +186,8 @@ def _ax_windows(pid: int) -> list[Any]:
     return candidates
 
 
-def _ax_window(target: Window) -> Any:
-    if not AX.AXIsProcessTrusted():
-        raise RuntimeError("Allow this app under System Settings → Privacy & Security → Accessibility.")
+def _ax_window(target: Window, *, request: bool = False) -> Any:
+    require_access(MacAccess.ACCESSIBILITY, request=request)
     if target.ax_window is not None:
         return target.ax_window
     for candidate in _ax_windows(target.pid):

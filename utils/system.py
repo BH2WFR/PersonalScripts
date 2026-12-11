@@ -2,7 +2,6 @@
 
 import base64
 import ctypes
-import importlib
 import json
 import os
 import platform
@@ -20,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import cast
 
 from .ansi import *
+from .macos_permissions import MacAccess, has_access
 
 
 # gsudo can wrap Windows PowerShell in cmd.exe (8191 characters including its options).
@@ -846,34 +846,7 @@ class System:
         When prompt is true, macOS may show its native authorization prompt.
         Non-macOS platforms return True.
         """
-        if sys.platform != "darwin":
-            return True
-        try:
-            # These symbols are injected dynamically by PyObjC and are absent
-            # from its static type stubs, so resolve them at runtime.
-            application_services = importlib.import_module("ApplicationServices")
-            is_trusted_with_options = getattr(
-                application_services,
-                "AXIsProcessTrustedWithOptions",
-            )
-            prompt_option = getattr(
-                application_services,
-                "kAXTrustedCheckOptionPrompt",
-            )
-            return bool(is_trusted_with_options({
-                prompt_option: prompt,
-            }))
-        except (ImportError, AttributeError, OSError):
-            try:
-                framework = ctypes.CDLL(
-                    "/System/Library/Frameworks/"
-                    "ApplicationServices.framework/ApplicationServices"
-                )
-                framework.AXIsProcessTrusted.argtypes = []
-                framework.AXIsProcessTrusted.restype = ctypes.c_bool
-                return bool(framework.AXIsProcessTrusted())
-            except (AttributeError, OSError):
-                return False
+        return has_access(MacAccess.ACCESSIBILITY, request=prompt)
 
     @staticmethod
     def check_macos_screen_recording_permission(
@@ -885,30 +858,14 @@ class System:
         When request is true, macOS may show its native authorization prompt.
         Non-macOS platforms return True.
         """
-        if sys.platform != "darwin":
-            return True
-        try:
-            framework = ctypes.CDLL(
-                "/System/Library/Frameworks/"
-                "CoreGraphics.framework/CoreGraphics"
-            )
-            function_name = (
-                "CGRequestScreenCaptureAccess"
-                if request
-                else "CGPreflightScreenCaptureAccess"
-            )
-            check = getattr(framework, function_name)
-            check.argtypes = []
-            check.restype = ctypes.c_bool
-            return bool(check())
-        except (AttributeError, OSError):
-            return False
+        return has_access(MacAccess.SCREEN_RECORDING, request=request)
 
     @staticmethod
     def ensure_macos_permissions(
         *,
         accessibility: bool = False,
         screen_recording: bool = False,
+        input_monitoring: bool = False,
         timeout_s: float = 60.0,
         prompt: bool = True,
     ) -> bool:
@@ -921,27 +878,18 @@ class System:
         if sys.platform != "darwin":
             return True
 
-        accessibility_ok = (
-            not accessibility
-            or System.check_macos_accessibility_permission(prompt=prompt)
-        )
-        screen_recording_ok = (
-            not screen_recording
-            or System.check_macos_screen_recording_permission(request=prompt)
-        )
-        if accessibility_ok and screen_recording_ok:
+        required = [access for enabled, access in (
+            (accessibility, MacAccess.ACCESSIBILITY), (screen_recording, MacAccess.SCREEN_RECORDING),
+            (input_monitoring, MacAccess.INPUT_MONITORING),
+        ) if enabled]
+        missing = [access for access in required if not has_access(access, request=prompt)]
+        if not missing:
             return True
-
-        missing: list[str] = []
-        if not accessibility_ok:
-            missing.append("Accessibility (mouse/keyboard control)")
-        if not screen_recording_ok:
-            missing.append("Screen Recording (screenshot capture)")
 
         print(f"{FLYellow}============================================{CRst}")
         print(f"{FLYellow}Missing required permissions:{CRst}")
         for item in missing:
-            print(f"{FLYellow}   - {item}{CRst}")
+            print(f"{FLYellow}   - {item.pane}{CRst}")
         print(f"{FLYellow}Grant them to this terminal or Python executable in:{CRst}")
         print(f"{FLCyan}System Settings -> Privacy & Security{CRst}")
         print(f"{FLYellow}Then return here; permission status will be rechecked.{CRst}")
@@ -956,15 +904,7 @@ class System:
         print(f"{FLCyan}Waiting for permissions... (timeout: {timeout_s}s){CRst}")
         deadline = time.monotonic() + max(0.0, timeout_s)
         while time.monotonic() < deadline:
-            accessibility_ok = (
-                not accessibility
-                or System.check_macos_accessibility_permission()
-            )
-            screen_recording_ok = (
-                not screen_recording
-                or System.check_macos_screen_recording_permission()
-            )
-            if accessibility_ok and screen_recording_ok:
+            if all(has_access(access) for access in required):
                 print(f"{FLGreen}All permissions granted.{CRst}")
                 return True
             time.sleep(1.0)

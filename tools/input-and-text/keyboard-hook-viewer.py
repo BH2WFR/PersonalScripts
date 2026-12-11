@@ -30,7 +30,8 @@ input. On macOS, inspect trackpad pinch, rotation and pressure, including
 Force Touch clicks on supported hardware. For authorized input testing only.
 
 {FLYellow}Requirements:{CRst}
-  Windows: built-in APIs. macOS: pyobjc-framework-Quartz and input permissions.
+  Windows: built-in APIs. macOS: pyobjc-framework-Quartz and Input Monitoring
+  permission. Sending input through the API also requires Accessibility.
   Linux X11: python-xlib and XRecord; Wayland is unsupported.
 
 {FLYellow}Usage:{CRst}

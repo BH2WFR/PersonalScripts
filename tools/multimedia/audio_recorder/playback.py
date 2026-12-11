@@ -20,8 +20,8 @@ def elapsed(ms: int) -> str:
 
 
 class Playback(QObject):
-    def __init__(self, ui: Ui_Recorder) -> None:
-        super().__init__()
+    def __init__(self, ui: Ui_Recorder, parent: QObject) -> None:
+        super().__init__(parent)
         self.ui = ui
         self.player = QMediaPlayer(self)
         self.output = QAudioOutput(self)

@@ -12,6 +12,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtMultimedia import QMediaDevices
 
 from utils import ConfigStore, Paths, System
+from utils.macos_permissions import request_microphone
 from utils.qt_styles import set_button_style
 from utils.qt_widgets import configure_qt_application
 from .audio import Encoder, HIDDEN_PROCESS, Settings, Target
@@ -48,8 +49,10 @@ class Recorder(QtWidgets.QWidget):
             button.setIcon(style.standardIcon(icon))
         self.ffmpeg = ffmpeg
         self.mp3_available = mp3_available
-        self.playback = Playback(u)
+        self.playback = Playback(u, self)
         self.capture: Capture | None = None
+        self._requesting_microphone = False
+        self._on_microphone_granted: Callable[[], None] | None = None
         self.testing = False
         self.encoder: Encoder | None = None
         self.exporter: Encoder | None = None
@@ -123,6 +126,13 @@ class Recorder(QtWidgets.QWidget):
         cap = self.capture
         if cap is None:
             if self.encoder is None:
+                # A grant can itself notify QMediaDevices. Preserve the pending
+                # click while its microphone is still present.
+                selected = self.ui.device.currentData()
+                if (self._on_microphone_granted is not None and isinstance(selected, Source)
+                        and selected.device is not None
+                        and any(d.id() == selected.device.id() for d in QMediaDevices.audioInputs())):
+                    return
                 self.refresh()
         elif cap.source.device is not None:
             if not any(d.id() == cap.source.device.id() for d in QMediaDevices.audioInputs()):
@@ -137,6 +147,7 @@ class Recorder(QtWidgets.QWidget):
                 self._failed("The selected audio device disconnected.")
 
     def refresh(self) -> None:
+        self._on_microphone_granted = None
         u = self.ui
         system_audio = u.source.currentIndex() == 1
         u.testInput.setIcon(self._volume_icon if system_audio else self._microphone_icon)
@@ -158,10 +169,13 @@ class Recorder(QtWidgets.QWidget):
         self.sync()
 
     def _refresh_requested(self) -> None:
-        if self.ui.source.currentIndex() == 1 or self._microphone_ready(self.refresh):
+        if self.ui.source.currentIndex() == 1:
             self.refresh()
+        else:
+            self._with_microphone_access(self.refresh)
 
     def _device_changed(self) -> None:
+        self._on_microphone_granted = None
         source = self.ui.device.currentData()
         self.ui.channels.clear()
         if isinstance(source, Source):
@@ -211,7 +225,9 @@ class Recorder(QtWidgets.QWidget):
         busy = active or self.encoder is not None or self.exporter is not None
         take = self.file is not None or self.memory is not None
         u.setup.setEnabled(not busy)
-        can_start = not busy and u.device.currentIndex() >= 0
+        waiting = self._requesting_microphone and u.source.currentIndex() == 0
+        u.refresh.setEnabled(not waiting)
+        can_start = not busy and not waiting and u.device.currentIndex() >= 0
         u.testInput.setEnabled(can_start)
         u.record.setEnabled(can_start)
         u.pause.setEnabled(recording)
@@ -287,19 +303,27 @@ class Recorder(QtWidgets.QWidget):
             self.save()
         return answer == Button.Discard
 
-    def _microphone_ready(self, retry: Callable[[], None]) -> bool:
-        if sys.platform == "darwin":
-            app = QtWidgets.QApplication.instance()
-            if isinstance(app, QtWidgets.QApplication):
-                perm = QtCore.QMicrophonePermission()
-                state = app.checkPermission(perm)
-                if state == QtCore.Qt.PermissionStatus.Undetermined:
-                    app.requestPermission(perm, self, lambda *_: retry())
-                    return False
-                if state == QtCore.Qt.PermissionStatus.Denied:
-                    self.report("Allow microphone access in System Settings → Privacy & Security → Microphone.")
-                    return False
-        return True
+    def _with_microphone_access(self, action: Callable[[], None]) -> None:
+        if sys.platform != "darwin":
+            action()
+            return
+        if self._requesting_microphone:
+            return
+        self._requesting_microphone = True
+        self._on_microphone_granted = action
+        self.sync()
+
+        def finished(error: str | None) -> None:
+            pending, self._on_microphone_granted = self._on_microphone_granted, None
+            self._requesting_microphone = False
+            self.sync()
+            if pending is not None:
+                if error is None:
+                    pending()
+                else:
+                    self.report(error)
+
+        request_microphone(self, finished)
 
     def record(self) -> None:
         self._start_capture(testing=False)
@@ -309,11 +333,17 @@ class Recorder(QtWidgets.QWidget):
         self._start_capture(testing=True)
 
     def _start_capture(self, *, testing: bool) -> None:
-        u = self.ui
-        source = u.device.currentData()
+        source = self.ui.device.currentData()
         if not isinstance(source, Source) or self.capture or self.encoder or self.exporter:
             return
-        if source.device is not None and not self._microphone_ready(self.test_input if testing else self.record):
+        if source.device is not None:
+            self._with_microphone_access(partial(self._open_capture, source, testing=testing))
+        else:
+            self._open_capture(source, testing=testing)
+
+    def _open_capture(self, source: Source, *, testing: bool) -> None:
+        u = self.ui
+        if self.capture or self.encoder or self.exporter:
             return
         if not testing:
             if self.direct and self.destination is None:
@@ -534,6 +564,7 @@ class Recorder(QtWidgets.QWidget):
                     self.report(f"Recording saved to {job.target.path}.\nCould not select it in the file manager: {exc}")
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:
+        self._on_microphone_granted = None
         if self.testing:
             self.stop()
         if self.capture:

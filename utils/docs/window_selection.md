@@ -47,6 +47,10 @@ native calls may raise `OSError`. The rectangle contains x, y, width and height.
 | Windows | Owner PID and top-level HWND. Physical cursor hit testing preserves owned popups and resolves hung-window ghost handles. | DWM visible bounds in physical desktop pixels, with a window-rectangle fallback. Maximized bounds are intersected with the monitor work area. The four edges are positioned inside the result with native coordinates and per-monitor thickness. |
 | macOS | Owner PID and CGWindowID when available. Accessibility (AX) hit testing retains the actual AX window. WindowServer supplies a front-to-back fallback for non-AX popups and unresponsive apps. | Desktop points from AX or WindowServer. Outline panels ignore mouse input and remain visible over fullscreen windows in the current Space. |
 
+macOS discovery and outline refresh use a passive Accessibility check. Explicit
+control inspection and AX window actions can request access through the
+[shared permission helpers](macos_permissions.md).
+
 `native_id` is optional. An AX-only window retains its exact `ax_window`
 reference, and its negative internal `id` is meaningful only in this process.
 A process-only inspector entry uses internal ID zero. Compare targets directly

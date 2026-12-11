@@ -13,8 +13,9 @@ or keep a take in memory. Select the sample rate, channels and encoding quality.
 
 Requirements:
   PySide6 >= 6.8, NumPy and FFmpeg with the fd protocol (libmp3lame for MP3).
-  Windows capture: PyAudioWPatch. Linux system audio: pactl and parec on PulseAudio
-  or PipeWire-Pulse. macOS system audio: macOS 13+, Swift and Screen Recording permission.
+  Windows capture: PyAudioWPatch. macOS: pyobjc-framework-Cocoa and Microphone
+  permission for microphone input. System audio requires macOS 13+, Swift and
+  Screen Recording permission, or pactl and parec on Linux with PulseAudio or PipeWire-Pulse.
   On Linux, selecting a saved file requires dbus-send and a FileManager1 desktop service.
 
 Usage:
@@ -25,6 +26,16 @@ Usage:
 def main() -> int:
     Console.initialize_ansi_output()
     Console.argument_parser(HELP).parse_args()
+    if sys.platform == "darwin":
+        from utils.macos_permissions import ensure_usage_descriptions
+        try:
+            ensure_usage_descriptions(
+                __file__, name="Audio Recorder", bundle_id="org.personalscripts.AudioRecorder",
+                descriptions={"NSMicrophoneUsageDescription": "Test levels and record audio from the selected microphone."},
+            )
+        except (ImportError, OSError) as exc:
+            print(f"Could not start Audio Recorder on macOS. Check pyobjc-framework-Cocoa and the user cache. ({exc})")
+            return 1
     command = CmdCheck("ffmpeg", hints={"any": "Install FFmpeg with the fd protocol and libmp3lame."})
     if not Environment.check_commands(command) or not command.path:
         return 1

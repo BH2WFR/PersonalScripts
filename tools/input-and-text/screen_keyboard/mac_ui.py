@@ -10,8 +10,8 @@ import Foundation  # pyright: ignore[reportMissingImports]
 from Foundation import NSRect, NSSize  # pyright: ignore[reportMissingImports, reportAttributeAccessIssue]
 import objc  # pyright: ignore[reportMissingImports]
 
-from utils import System
 from utils.gui_colors import text_hex
+from utils.macos_permissions import MacAccess, require_access
 from utils.macos_windows import order_window_front
 from .layout import (DEFAULT_SIZE, EXTRA_HEIGHT, MAC_EXTENDED, MAC_LABELS, MAC_ROWS, MINIMUM_SIZE, NUMPAD_KEYS,
                      TOOLBAR, TOOLBAR_DIVIDERS, TOOLBAR_TIPS, WINDOW_TITLE, frames, mac_frame_near_pointer, panel_width)
@@ -461,8 +461,7 @@ def create_panel() -> KeyboardPanel:
 
 
 def run_panel(app, controller: PanelController) -> int:
-    if not System.check_macos_accessibility_permission(prompt=True):
-        raise RuntimeError("Allow Accessibility access in System Settings, then reopen Screen Keyboard.")
+    require_access(MacAccess.POST_EVENTS)
     panel = create_panel()
     controller.setup(panel, controller.launch_mode)
     panel.setDelegate_(controller)

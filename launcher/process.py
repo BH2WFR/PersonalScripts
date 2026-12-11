@@ -136,11 +136,11 @@ def launch_tool(path: Path, args: list[str], *, gui: bool, unelevated: bool, pre
         if sys.platform == "darwin":
             # Terminal opens a window asynchronously. Wait for its Apple event reply
             # so a denied automation request is reported in the launcher.
+            from utils.macos_permissions import check_automation_result
             if elevated:
                 command = ["/usr/bin/sudo", "-H", "-u", f"#{invoking_uid()}", "--", *command]
             reply = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
-            if reply.returncode:
-                raise OSError(reply.stderr.strip() or "Terminal could not open a window.")
+            check_automation_result(reply, "Terminal")
             return
     if elevated and unelevated:
         import pwd

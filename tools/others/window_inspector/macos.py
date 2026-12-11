@@ -12,6 +12,7 @@ from utils._window_target_macos import (
     foreground as foreground, frame as frame, windows as windows,
 )
 from utils.macos_input import frontmost_target
+from utils.macos_permissions import MacAccess, check_automation_result, has_access
 from .model import Properties, PropertyGroup, Rows, Snapshot, Window
 
 
@@ -68,7 +69,7 @@ def snapshot(target: Window) -> Snapshot:
             rect = _rect(record)
             rows.extend(((PropertyGroup.WINDOW, "On screen", "Yes" if record.get(CG.kCGWindowIsOnscreen) else "No"),
                          (PropertyGroup.STYLES, "Window layer", str(record[CG.kCGWindowLayer]))))
-    if AX.AXIsProcessTrusted():
+    if has_access(MacAccess.ACCESSIBILITY):
         candidates = _ax_windows(w.pid)
         rows.append((PropertyGroup.WINDOW, "Window count", str(len(candidates))))
         window = w.ax_window
@@ -114,7 +115,7 @@ def check_active(target: Window) -> None:
 
 
 def controls(target: Window) -> Rows:
-    window = _ax_window(checked(target))
+    window = _ax_window(checked(target), request=True)
     return [(str(i), str(_attribute(child, "AXRole", "")), str(_attribute(child, "AXSubrole", "")),
              str(_attribute(child, "AXTitle", "") or _attribute(child, "AXDescription", "")))
             for i, child in enumerate(_attribute(window, "AXChildren", [])[:500], 1)]
@@ -138,7 +139,7 @@ def _check_ax(error: int) -> None:
 
 
 def act(target: Window, action: str, value: int = 0) -> None:
-    window = _ax_window(checked(target))
+    window = _ax_window(checked(target), request=True)
     AX.AXUIElementSetMessagingTimeout(window, 1.0)
     if action == "Activate":
         app = A.NSRunningApplication.runningApplicationWithProcessIdentifier_(target.pid)
@@ -203,6 +204,7 @@ tell application "Finder"
     activate
 end tell
 end run'''
-        subprocess.run(["/usr/bin/osascript", "-e", script, path], check=True, timeout=15)
+        result = subprocess.run(["/usr/bin/osascript", "-e", script, path], capture_output=True, text=True, timeout=15)
+        check_automation_result(result, "Finder")
     else:
         System.reveal_file(path)

@@ -482,7 +482,7 @@ class KeyboardTests(unittest.TestCase):
             if name not in {"Layer", "NumLock", "NumpadClear", "language", "Screenshot", *backend.DIRECT}:
                 self.assertIsInstance(backend.keycode(name), int, name)
         out = backend.MacOutput(Mock())
-        with patch.object(backend, "post") as post:
+        with patch.object(backend, "post") as post, patch.object(backend, "require_access"):
             out.hold("Fn", True)
             post.assert_called_with(63, True, 1 << 23, 1, modifier=True)
             out.reset()

@@ -47,10 +47,14 @@ Implementation: [environment.py](../environment.py), [system.py](../system.py), 
 | Headless detection | `System.is_headless()` |
 | macOS Accessibility permission | `System.check_macos_accessibility_permission(prompt=...)` |
 | macOS Screen Recording permission | `System.check_macos_screen_recording_permission(request=...)` |
-| Ensure required macOS permissions | `System.ensure_macos_permissions(accessibility=..., screen_recording=...)` |
+| Ensure required macOS permissions | `System.ensure_macos_permissions(accessibility=..., screen_recording=..., input_monitoring=...)` checks the requested permissions and waits for approval in a console tool |
 | Wait for macOS direct-capture approval | `System.wait_for_macos_screen_capture_approval(capture_probe)` |
 
 ## Ownership and invariants
+
+The macOS permission methods delegate native checks to
+[`macos_permissions`](macos_permissions.md). GUI tools use its nonblocking
+checks and handle deferred user actions in the owning window.
 
 `Environment._conda_environment_name` is the internal metadata classifier shared
 by current-process identity and external Python probes. Use public environment

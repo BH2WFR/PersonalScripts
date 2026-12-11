@@ -682,7 +682,7 @@ class MacDiscoveryTests(unittest.TestCase):
         app.processIdentifier.return_value = 432
         attrs = {"AXWindow": window, "AXRole": "AXButton", "AXTitle": "Same title"}
         with (patch.object(mac.CG, "CGEventGetLocation", return_value=SimpleNamespace(x=-45, y=120)),
-              patch.object(mac.AX, "AXIsProcessTrusted", return_value=True),
+              patch.object(mac, "has_access", return_value=True),
               patch.object(mac.AX, "AXUIElementCopyElementAtPosition", return_value=(0, element)) as hit,
               patch.object(mac.AX, "AXUIElementGetPid", return_value=(0, 432)),
               patch.object(mac.A, "NSRunningApplication") as apps,
@@ -731,7 +731,6 @@ class MacDiscoveryTests(unittest.TestCase):
         quartz.CGWindowListCopyWindowInfo.return_value = [overlay, popup, main]
         appkit, ax = Mock(), Mock()
         appkit.NSWorkspace.sharedWorkspace.return_value.frontmostApplication.return_value.processIdentifier.return_value = 432
-        ax.AXIsProcessTrusted.return_value = False
         spec = importlib.util.spec_from_file_location("window_inspector._test_macos", ROOT / "tools/others/window_inspector/macos.py")
         assert spec and spec.loader
         module = importlib.util.module_from_spec(spec)
@@ -742,6 +741,8 @@ class MacDiscoveryTests(unittest.TestCase):
                                       "objc": Mock(), native_spec.name: native}):
             native_spec.loader.exec_module(native)
             spec.loader.exec_module(module)
+        self.enterContext(patch.object(native, "has_access", return_value=False))
+        self.enterContext(patch.object(module, "has_access", return_value=False))
         expected = Window(8, 432, "", "Fixture")
         with patch.dict(sys.modules, {"AppKit": appkit}):
             self.assertEqual(module.foreground(), expected)

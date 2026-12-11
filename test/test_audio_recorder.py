@@ -228,6 +228,94 @@ class RecorderTests(unittest.TestCase):
             pick.assert_not_called()
             encode.assert_not_called()
 
+    def test_permission_reply_cannot_start_a_switched_source(self) -> None:
+        w = self.window
+        w.ui.storage.setCurrentIndex(1)
+        mic = Source("Built-in microphone", PCM(48000, 1, "f32le"), QAudioDevice())
+        with (patch.object(sys, "platform", "darwin"),
+              patch("tools.multimedia.audio_recorder.window.devices",
+                    side_effect=lambda system: [SOURCE if system else mic]),
+              patch("tools.multimedia.audio_recorder.window.request_microphone") as request,
+              patch.object(w, "_open_capture", wraps=w._open_capture) as start):
+            w.refresh()
+            for button in (w.ui.testInput, w.ui.record):
+                for switch_back in (False, True):
+                    button.click()
+                    callback = request.call_args.args[1]
+                    self.assertFalse(w.ui.record.isEnabled())
+                    w.test_input()
+                    request.assert_called_once()
+                    w.ui.source.setCurrentIndex(1)
+                    if switch_back:
+                        w.ui.source.setCurrentIndex(0)
+                    callback(None)
+                    start.assert_not_called()
+                    self.assertIsNone(w.capture)
+                    self.assertIsNone(w.encoder)
+                    self.assertTrue(w.ui.testInput.isEnabled())
+                    w.ui.source.setCurrentIndex(0)
+                    request.reset_mock()
+            w.ui.source.setCurrentIndex(1)
+            w.ui.testInput.click()
+            start.assert_called_once_with(SOURCE, testing=True)
+            self.assertTrue(w.testing)
+
+    def test_microphone_reply_runs_only_the_authorized_action(self) -> None:
+        w = self.window
+        mic = Source("Built-in microphone", PCM(48000, 1, "f32le"), QAudioDevice())
+        with (patch.object(sys, "platform", "darwin"),
+              patch("tools.multimedia.audio_recorder.window.devices", return_value=[mic]),
+              patch("tools.multimedia.audio_recorder.window.request_microphone") as request,
+              patch.object(w, "_open_capture") as start):
+            w.refresh()
+            w.ui.testInput.click()
+            request.call_args.args[1]("Permission denied")
+            self.report.assert_called_once_with("Permission denied")
+            request.assert_called_once()
+            start.assert_not_called()
+            w.ui.testInput.click()
+            request.call_args.args[1](None)
+            start.assert_called_once_with(mic, testing=True)
+            w.ui.record.click()
+            request.call_args.args[1](None)
+            self.assertEqual(start.call_args.kwargs, {"testing": False})
+            w.ui.testInput.click()
+            w.close()
+            request.call_args.args[1](None)
+            self.assertEqual(start.call_count, 2)
+
+    def test_permission_during_device_notification(self) -> None:
+        w = self.window
+        device = QAudioDevice()
+        mic = Source("Built-in microphone", PCM(48000, 1, "f32le"), device)
+        with (patch.object(sys, "platform", "darwin"),
+              patch("tools.multimedia.audio_recorder.window.devices", return_value=[mic]),
+              patch("tools.multimedia.audio_recorder.window.QMediaDevices.audioInputs") as inputs,
+              patch("tools.multimedia.audio_recorder.window.request_microphone") as request,
+              patch.object(w, "_open_capture") as start):
+            w.refresh()
+            for connected in (False, True):
+                w.ui.testInput.click()
+                inputs.return_value = [device] if connected else []
+                w.media_devices.audioInputsChanged.emit()
+                request.call_args.args[1](None)
+                self.assertEqual(start.called, connected)
+
+    def test_switch_after_device_start_failure_stays_idle(self) -> None:
+        w = self.window
+        w.ui.storage.setCurrentIndex(1)
+        with patch.object(Capture, "start", side_effect=OSError("Could not open microphone")) as start:
+            for button in (w.ui.testInput, w.ui.record):
+                button.click()
+                self.report.assert_called_with("Could not open microphone")
+                w.ui.source.setCurrentIndex(1)
+                QtCore.QCoreApplication.processEvents()
+                start.assert_called_once()
+                self.assertIsNone(w.capture)
+                self.assertIsNone(w.encoder)
+                w.ui.source.setCurrentIndex(0)
+                start.reset_mock()
+
     def test_input_test_preserves_unsaved_take_after_device_error(self) -> None:
         w = self.window
         w.ui.storage.setCurrentIndex(1)

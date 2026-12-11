@@ -127,6 +127,14 @@ conda run -n base python run-script.py <name> [args...]
   `Environment.check_commands()` with `CmdCheck` for external tools and give
   actionable hints for missing Python packages. Load optional integrations only
   when their feature is needed.
+- For macOS privacy permissions, use the [shared permission helpers](utils/docs/macos_permissions.md)
+  in the process that accesses the resource. Where macOS requires a usage
+  description, declare it in that process's effective `Info.plist`
+  (e.g. `NSMicrophoneUsageDescription`). Verify direct and project launcher entry points.
+  Request access when the user invokes the feature and keep at most one request
+  pending per permission. On grant, resume only the original action if its
+  target is still selected and its window is open. On denial or an unresolved
+  result, return to idle and explain how to proceed without retrying automatically.
 - A tool may require elevation on only some supported operating systems.
   Request elevation only on those platforms and use the caller's existing
   privileges elsewhere. On platforms requiring elevation, Python entries

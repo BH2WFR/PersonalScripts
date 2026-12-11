@@ -20,7 +20,8 @@ protections or infringing copyright is not welcomed;
 
 {FLYellow}Requirements:{CRst}
   mss, pynput, Pillow; Windows, macOS or Linux X11 desktop.
-  macOS requires Accessibility and Screen Recording permission; no Wayland.
+  macOS requires Accessibility for page turns, Input Monitoring for hotkeys and
+  Screen Recording for screenshots. Wayland is unsupported.
 
 {FLYellow}Usage:{CRst}
   python document-screenshot.py
@@ -30,25 +31,19 @@ if __name__ == "__main__" and sys.argv[1:] in (["--help"], ["-h"]):
     Console.print_help_and_exit(HELP)
 
 
-import mss # pip install mss
-
-# MSS was added in 10.2; prefer it without dropping support for older installs.
-create_mss = getattr(mss, "MSS", None) or mss.mss
-
-from pynput import keyboard # pip install pynput
-from pynput import mouse
-
-from PIL import Image # pip install Pillow
-
-
 def main() -> int:
     Console.initialize_ansi_output()
-    Console.print_banner("Automatic Screen Capturing Tool for Document")
     if "--help" in sys.argv or "-h" in sys.argv:
-
         print(HELP)
         return 0
 
+    import mss
+    from PIL import Image
+    from pynput import keyboard, mouse
+
+    # MSS was added in 10.2; retain support for older installs.
+    create_mss = getattr(mss, "MSS", None) or mss.mss
+    Console.print_banner("Automatic Screen Capturing Tool for Document")
 
     class ImageCompressMode(enum.Enum):
         none = 0
@@ -114,9 +109,9 @@ def main() -> int:
     # DPI 适应（Windows）
     System.enable_dpi_awareness()
 
-    # macOS: check both Accessibility and Screen Recording permissions
     if not System.ensure_macos_permissions(
         accessibility=True,
+        input_monitoring=True,
         screen_recording=True,
     ):
         return 1

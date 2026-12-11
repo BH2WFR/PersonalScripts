@@ -100,7 +100,7 @@ and main; shared keyboard conversions should be imported from utils.
 
 Requirements remain standard-library ctypes on Windows,
 `pyobjc-framework-Quartz` on macOS, and `python-xlib` on Linux X11.
-macOS needs Input Monitoring/Accessibility permission; Wayland is unsupported.
+macOS requires Input Monitoring to inspect events. The input-sending API requests Accessibility separately. Wayland is unsupported.
 Import and `--help` do not start hooks or send input.
 
 Run `conda run -n base python -m unittest discover -s test -p "test_keyboard*.py"`.
