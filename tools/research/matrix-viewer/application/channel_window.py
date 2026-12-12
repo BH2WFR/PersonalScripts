@@ -10,6 +10,7 @@ from typing import cast
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from utils.qt_button_icons import ButtonIcon
 from .app import DEFAULT_MAX_EDGE, ViewerWindow
 from .channel_controls import ChannelControls
 from .jobs import JobKind
@@ -125,6 +126,7 @@ class ChannelWindow(ViewerWindow):
         self.export_form.insertRow(0, "Scope", self.export_scope)
         self.export_scope.currentIndexChanged.connect(self._export_scope_changed)
         self.figure_export_button = QtWidgets.QPushButton("Export figure…")
+        ButtonIcon.SAVE_AS.apply_to(self.figure_export_button)
         self.figure_export_button.setToolTip("Save the current plot/camera, including visible overlays, as an image.")
         self.figure_export_button.clicked.connect(self._export_figure)
         self.export_form.addRow(self.figure_export_button)

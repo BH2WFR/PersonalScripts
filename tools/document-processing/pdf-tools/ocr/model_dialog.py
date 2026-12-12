@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from utils.qt_button_icons import ButtonIcon
 from ..common.jobs import JobRunner
 from ..common.protocol import Json
 from .ui_models import Ui_ModelDialog
@@ -20,6 +21,10 @@ class ModelDialog(QtWidgets.QDialog, Ui_ModelDialog):
         self.rows: dict[str, dict] = {}
         self.directory = ""
         self.setupUi(self)
+        ButtonIcon.DELETE.apply_to(self.delete_button)
+        ButtonIcon.REFRESH.apply_to(self.refresh_button)
+        ButtonIcon.OPEN_FOLDER.apply_to(self.folder_button)
+        ButtonIcon.CLOSE.apply_to(self.close_button)
         self.setModal(True)
         self.tree.header().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
         for column in (1, 2, 3):

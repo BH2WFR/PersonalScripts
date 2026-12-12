@@ -54,6 +54,7 @@ def _json_evidence(event: PowerEvent) -> list[tuple[str, object]]:
 def _launch_gui() -> int:
     """Load the Qt GUI after CLI help/dependency checks and run its event loop."""
     from PySide6 import QtCore, QtGui, QtWidgets
+    from utils.qt_button_icons import ButtonIcon
     from utils.qt_widgets import configure_qt_application, set_compact_table_rows
     from .ui_mainwindow import Ui_PowerEventsWindow
 
@@ -167,6 +168,11 @@ def _launch_gui() -> int:
         def _build_ui(self) -> None:
             """Build native Qt controls and connect query/filter/export actions."""
             self.setupUi(self)
+            ButtonIcon.REFRESH.apply_to(self.query_button)
+            ButtonIcon.CANCEL.apply_to(self.cancel_button)
+            ButtonIcon.SELECT_ALL.apply_to(self.select_all_button)
+            ButtonIcon.RESET.apply_to(self.reset_types_button)
+            ButtonIcon.SAVE_AS.apply_to(self.export_button, self.export_json_button)
             self.range_box.addItems([value.value for value in TimeRange])
             self.range_box.currentIndexChanged.connect(self._apply_range)
             self.query_button.clicked.connect(self._query)

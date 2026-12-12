@@ -6,6 +6,7 @@ import tempfile
 from PIL import Image
 from PySide6 import QtCore, QtGui, QtWidgets
 from utils import Console, System, Llm
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_clipboard import clipboard_file_paths
 from utils.qt_file_drops import FileDropFilter
 from utils.qt_images import copy_image_to_clipboard, qimage_from_pillow, save_png
@@ -29,6 +30,11 @@ class ImageWindow(LlmWindow, Ui_ImageWindow):
     def __init__(self, entry: Path) -> None:
         super().__init__()
         self.setupUi(self)
+        ButtonIcon.ADD.apply_to(self.open_button)
+        ButtonIcon.PASTE.apply_to(self.paste_button)
+        ButtonIcon.REMOVE.apply_to(self.remove_button)
+        ButtonIcon.COPY.apply_to(self.copy, self.copy_all)
+        ButtonIcon.SAVE_AS.apply_to(self.save)
         self._loading = self._closing = self._close_when_idle = self._running = False
         self._init_api_state()
         self._init_api_clients()

@@ -7,6 +7,7 @@ from typing import cast
 
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QStyle, QWidget
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_clipboard import clipboard_file_paths
 from utils.qt_file_drops import FileDropTarget
 from utils.path_text import remove_quotes
@@ -21,6 +22,10 @@ class Launcher(QWidget, Ui_Launcher):
     def __init__(self) -> None:
         super().__init__()
         self.setupUi(self)
+        ButtonIcon.OPEN.apply_to(self.open_button)
+        ButtonIcon.PASTE.apply_to(self.paste_button)
+        ButtonIcon.OPEN_FOLDER.apply_to(self.folder_button)
+        ButtonIcon.RUN.apply_to(self.run_button)
         self.file_drops = FileDropTarget(
             self, self.select, accepts=lambda paths: len(paths) == 1 and Path(paths[0]).suffix.lower() in EXECUTABLE_SUFFIXES,
         )

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtWidgets
 from utils import *
+from utils.qt_button_icons import ButtonIcon
 from .preferences import remember_directory
 from .protocol import Overwrite, REPLACE_SOURCE
 
@@ -29,6 +30,7 @@ def show_pdf_output(parent: QtWidgets.QWidget, title: str, message: str, output:
     box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
     box.setText(message)
     open_path = box.addButton("Open path", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+    ButtonIcon.OPEN_FOLDER.apply_to(open_path)
     box.setDefaultButton(QtWidgets.QMessageBox.StandardButton.Ok)
     box.setEscapeButton(QtWidgets.QMessageBox.StandardButton.Ok)
     box.exec()

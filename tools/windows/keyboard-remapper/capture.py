@@ -14,6 +14,7 @@ import sys
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from utils import *
+from utils.qt_button_icons import ButtonIcon
 
 from .catalog import key_label
 from .ui_capture import Ui_CaptureDialog
@@ -95,6 +96,8 @@ class CaptureDialog(QtWidgets.QDialog, Ui_CaptureDialog):
         self.result_key: CapturedKey | None = None
         self.listening = False
         self.setupUi(self)
+        ButtonIcon.RETRY.apply_to(self.retry_button)
+        ButtonIcon.CANCEL.apply_to(self.cancel_button)
         self.retry_button.clicked.connect(self.begin)
         self.use_button.clicked.connect(self.accept)
         self.cancel_button.clicked.connect(self.reject)

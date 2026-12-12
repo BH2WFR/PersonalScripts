@@ -15,6 +15,7 @@ import sys
 from typing import Callable, cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_images import copy_image_to_clipboard
 from utils.gui_colors import TextColor
 from utils.qt_styles import on_theme_change, set_button_style, set_text_style, theme_text_color
@@ -99,6 +100,16 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
     def _build(self, *, preserve_size: bool = False) -> None:
         size = self.size()
         self.setupUi(self)
+        ButtonIcon.OPEN.apply_to(self.open_button)
+        ButtonIcon.CLOSE.apply_to(self.close_pdf_button)
+        ButtonIcon.CLEAR.apply_to(self.clear_toc_button, self.clear_bookmarks, self.label_clear, self.label_clear_all)
+        ButtonIcon.ADD.apply_to(self.add_roots, self.supplement_button)
+        ButtonIcon.UNDO.apply_to(self.undo_bookmarks)
+        ButtonIcon.RETRY.apply_to(self.retry_button, self.retry_all_button, self.information_retry)
+        ButtonIcon.APPLY.apply_to(self.apply_yaml, self.label_numbered)
+        ButtonIcon.COPY.apply_to(self.copy_image)
+        ButtonIcon.DELETE.apply_to(self.delete_pages_button)
+        ButtonIcon.SAVE_AS.apply_to(self.export_button)
         if preserve_size:
             self.resize(size)
         self.open_button.clicked.connect(self._open_dialog)
@@ -368,6 +379,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
         layout.addWidget(QtWidgets.QLabel("Review Information, then retry this page to continue."))
         buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok)
         copy = buttons.addButton("Copy error", QtWidgets.QDialogButtonBox.ButtonRole.ActionRole)
+        ButtonIcon.COPY.apply_to(copy)
         copy.clicked.connect(lambda: QtWidgets.QApplication.clipboard().setText(details.toPlainText()))
         buttons.accepted.connect(dialog.accept)
         layout.addWidget(buttons)
@@ -555,6 +567,7 @@ class BookmarksWindow(LlmWindow, Ui_BookmarksWindow):
                 "If none precedes it, use the first retained page. Retained children are promoted.",
                 buttons.Cancel, self)
             delete = dialog.addButton("Delete bookmarks", QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
+            ButtonIcon.DELETE.apply_to(delete)
             move = dialog.addButton("Move to preceding page", QtWidgets.QMessageBox.ButtonRole.ActionRole)
             dialog.exec()
             if dialog.clickedButton() not in (delete, move):

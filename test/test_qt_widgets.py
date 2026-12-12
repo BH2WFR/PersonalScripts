@@ -12,6 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from utils.gui_colors import BUTTON_COLORS, ButtonTone, button_fills, text_hex
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_styles import button_stylesheet, is_dark_theme, set_button_style, set_text_style, text_stylesheet
 from utils.qt_widgets import (
     NoWheelComboBox, NoWheelSpinBox, NoWheelDoubleSpinBox, install_no_wheel_controls,
@@ -36,6 +37,22 @@ class QtWidgetTests(unittest.TestCase):
                                  QtCore.Qt.KeyboardModifier.NoModifier, QtCore.Qt.ScrollPhase.NoScrollPhase, False)
         QtWidgets.QApplication.sendEvent(widget, event)
         return event
+
+    def test_button_icons_keep_action_text_and_existing_icons(self) -> None:
+        button = QtWidgets.QToolButton()
+        action = QtGui.QAction("Open…", button)
+        button.setDefaultAction(action)
+        button.setText("Open…")
+        with patch.object(QtGui.QIcon, "fromTheme", return_value=QtGui.QIcon()):
+            ButtonIcon.COPY.apply_to(button)
+            self.assertTrue(button.icon().isNull())
+            ButtonIcon.OPEN.apply_to(button)
+        key = action.icon().cacheKey()
+        self.assertFalse(action.icon().isNull())
+        self.assertEqual(button.toolButtonStyle(), QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.assertEqual(button.text(), "Open…")
+        ButtonIcon.DELETE.apply_to(button)
+        self.assertEqual(button.icon().cacheKey(), key)
 
     def test_compact_text_rows_follow_the_table_font(self) -> None:
         table = QtWidgets.QTableWidget(2, 1)

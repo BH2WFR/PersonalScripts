@@ -1,6 +1,7 @@
 """Per-mode transcription, formatting and conversation controls for image OCR."""
 
 from PySide6 import QtCore, QtWidgets
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_widgets import NoWheelComboBox
 from .vision import FEATURES, OUTPUTS, VisionTask
 
@@ -35,6 +36,7 @@ class ModeOptions(QtWidgets.QScrollArea):
         self.context = QtWidgets.QLabel()
         self.reset_each = check("Reset context before each API request", "reset_each", False)
         self.clear = QtWidgets.QPushButton("Clear this context")
+        ButtonIcon.CLEAR.apply_to(self.clear)
         self.clear.clicked.connect(self.clearRequested.emit)
         form.addRow(self.context, self.clear)
         self.content = choice("Image contains", "content", [

@@ -13,6 +13,7 @@ from link_inspection import LinkInfo, LinkType, ScanCounts, absolute_link_path
 from link_jobs import Change, LinkAction, change_batch, scan_batch
 from retarget_dialog import RetargetDialog
 from ui_scan_page import Ui_ScanPage
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_styles import on_theme_change, set_button_style, theme_text_color
 from utils.system import System
 from utils.gui_colors import TextColor
@@ -108,6 +109,10 @@ class ScanPage(W.QWidget):
         self.hardlink_paths: dict[tuple[int, int], set[str]] = {}
         self.file_manager_available = False
         set_button_style(ui.scan, "blue")
+        ButtonIcon.FIND.apply_to(ui.scan)
+        delete_icon = self.style().standardIcon(W.QStyle.StandardPixmap.SP_TrashIcon)
+        ui.removeBroken.setIcon(delete_icon)
+        ui.deleteAll.setIcon(delete_icon)
         set_button_style(ui.repair, "green", tone="light")
         set_button_style(ui.removeBroken, "red", tone="light")
         set_button_style(ui.deleteAll, "red", tone="light")

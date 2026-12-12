@@ -9,6 +9,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtUiTools import QUiLoader
 
 from utils import ConfigStore, Environment, FLYellow
+from utils.qt_button_icons import ButtonIcon
 from utils.gui_colors import TextColor
 from utils.qt_styles import fluorescent_highlight_format, on_theme_change, set_button_style, theme_text_color
 from utils.qt_widgets import monospace_ui_font, set_bold
@@ -217,6 +218,7 @@ class Launcher:
         self.search_text.setClearButtonEnabled(True)
         toolbar.addWidget(self.search_text)
         self.search_button = QtWidgets.QPushButton("Search", toolbar)
+        ButtonIcon.FIND.apply_to(self.search_button)
         set_button_style(self.search_button, "yellow", tone="light")
         toolbar.addWidget(self.search_button)
         self.search_query = ""
@@ -226,10 +228,12 @@ class Launcher:
         self.arguments = required(QtWidgets.QLineEdit, "arguments")
         self.arguments.setFont(monospace_ui_font())
         exit_button = required(QtWidgets.QPushButton, "exitButton")
+        ButtonIcon.EXIT.apply_to(exit_button)
         set_button_style(exit_button, "red")
         exit_button.clicked.connect(self.window.close)
         self.run = required(QtWidgets.QPushButton, "run")
         self.unelevated = required(QtWidgets.QPushButton, "unelevated")
+        ButtonIcon.RUN.apply_to(self.run, self.unelevated)
         self.entries: list[tuple[Path, Tool]] = []
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)

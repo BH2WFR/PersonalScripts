@@ -9,8 +9,9 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 from create_view import CreatePage
 from gui_tasks import Job
-from link_creation import ConflictAction
+from link_creation import ConflictAction, CreationMode
 from scan_view import ScanPage
+from single_view import SinglePage
 from ui_mainwindow import Ui_MainWindow
 from utils.qt_styles import set_text_style
 from utils.qt_widgets import configure_qt_application
@@ -47,11 +48,14 @@ class MainWindow(W.QMainWindow):
         self.ui.statusbar.addPermanentWidget(self.repairable_count)
         self.ui.tabs.currentChanged.connect(self.update_scan_counts)
         self.stop_button = W.QPushButton("Stop", self)
+        self.stop_button.setIcon(self.style().standardIcon(W.QStyle.StandardPixmap.SP_MediaStop))
         self.ui.statusbar.addPermanentWidget(self.stop_button)
         self.stop_button.clicked.connect(self.stop_job)
         self.stop_button.hide()
         self.ui.progress.hide()
         self.creation = CreatePage(self)
+        self.single_page = SinglePage(self)
+        self.ui.tabs.addTab(self.single_page, "Create Links (Single)")
         self.scan_page = ScanPage(self)
         self.ui.tabs.addTab(self.scan_page, "Scan and Repair Links")
         self.update_scan_counts()
@@ -128,7 +132,10 @@ class MainWindow(W.QMainWindow):
             ConflictAction.OVERWRITE: "Overwrite", ConflictAction.OVERWRITE_ALL: "Overwrite all",
         }
         buttons = {}
+        one_link = self.ui.tabs.currentWidget() is self.single_page and self.single_page.directory_mode is CreationMode.DIRECT
         for action, label in labels.items():
+            if one_link and action in (ConflictAction.SKIP_ALL, ConflictAction.OVERWRITE_ALL):
+                continue
             role = (W.QMessageBox.ButtonRole.RejectRole if action in (ConflictAction.SKIP, ConflictAction.SKIP_ALL)
                     else W.QMessageBox.ButtonRole.DestructiveRole)
             button = box.addButton(label, role)
@@ -220,6 +227,9 @@ def run(sources: list[str]) -> int:
     configure_qt_application(application)
     window = MainWindow()
     window.show()
-    if sources:
+    if len(sources) == 1:
+        window.ui.tabs.setCurrentWidget(window.single_page)
+        window.single_page.select_source(sources[0])
+    elif sources:
         window.creation.add([os.path.expanduser(source) for source in sources])
     return application.exec()

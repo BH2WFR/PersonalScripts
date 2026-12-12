@@ -15,13 +15,31 @@
   </property>
   <widget class="QWidget" name="centralwidget">
    <layout class="QVBoxLayout" name="mainLayout">
+    <property name="leftMargin">
+     <number>5</number>
+    </property>
+    <property name="topMargin">
+     <number>6</number>
+    </property>
     <item>
      <widget class="QTabWidget" name="tabs">
       <widget class="QWidget" name="createPage">
        <attribute name="title">
-        <string>Create Links</string>
+        <string>Create Links (Multiple)</string>
        </attribute>
        <layout class="QVBoxLayout" name="createLayout">
+        <property name="leftMargin">
+         <number>6</number>
+        </property>
+        <property name="topMargin">
+         <number>3</number>
+        </property>
+        <property name="rightMargin">
+         <number>6</number>
+        </property>
+        <property name="bottomMargin">
+         <number>6</number>
+        </property>
         <item>
          <layout class="QHBoxLayout" name="sourcesBar">
           <item>
@@ -61,8 +79,12 @@
           </item>
           <item>
            <widget class="QCheckBox" name="deduplicateSources">
-            <property name="text"><string>Deduplicate sources</string></property>
-            <property name="toolTip"><string>Keep the first occurrence of each path in the current lists and future additions.</string></property>
+            <property name="toolTip">
+             <string>Keep the first occurrence of each path in the current lists and future additions.</string>
+            </property>
+            <property name="text">
+             <string>Deduplicate sources</string>
+            </property>
            </widget>
           </item>
          </layout>
@@ -76,8 +98,7 @@
             </property>
             <layout class="QVBoxLayout" name="folderLayout">
              <item>
-              <widget class="PathList" name="folderList">
-              </widget>
+              <widget class="PathList" name="folderList"/>
              </item>
              <item>
               <layout class="QHBoxLayout" name="folderTypeRow">
@@ -89,26 +110,7 @@
                 </widget>
                </item>
                <item>
-                <widget class="QComboBox" name="folderType">
-                </widget>
-               </item>
-              </layout>
-             </item>
-             <item>
-              <layout class="QHBoxLayout" name="folderNameRow">
-               <item>
-                <widget class="QLabel" name="folderNameLabel">
-                 <property name="text">
-                  <string>Link name</string>
-                 </property>
-                </widget>
-               </item>
-               <item>
-                <widget class="QLineEdit" name="folderName">
-                 <property name="placeholderText">
-                  <string>Use source name</string>
-                 </property>
-                </widget>
+                <widget class="QComboBox" name="folderType"/>
                </item>
               </layout>
              </item>
@@ -122,8 +124,7 @@
             </property>
             <layout class="QVBoxLayout" name="fileLayout">
              <item>
-              <widget class="PathList" name="fileList">
-              </widget>
+              <widget class="PathList" name="fileList"/>
              </item>
              <item>
               <layout class="QHBoxLayout" name="fileTypeRow">
@@ -135,56 +136,11 @@
                 </widget>
                </item>
                <item>
-                <widget class="QComboBox" name="fileType">
-                </widget>
-               </item>
-              </layout>
-             </item>
-             <item>
-              <layout class="QHBoxLayout" name="fileNameRow">
-               <item>
-                <widget class="QLabel" name="fileNameLabel">
-                 <property name="text">
-                  <string>Link name</string>
-                 </property>
-                </widget>
-               </item>
-               <item>
-                <widget class="QLineEdit" name="fileName">
-                 <property name="placeholderText">
-                  <string>Use source name</string>
-                 </property>
-                </widget>
+                <widget class="QComboBox" name="fileType"/>
                </item>
               </layout>
              </item>
             </layout>
-           </widget>
-          </item>
-         </layout>
-        </item>
-        <item>
-         <layout class="QHBoxLayout" name="modeRow">
-          <item>
-           <widget class="QLabel" name="modeLabel">
-            <property name="text">
-             <string>Directory mode</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QComboBox" name="mode">
-           </widget>
-          </item>
-          <item>
-           <widget class="QLabel" name="pathModeLabel">
-            <property name="text">
-             <string>Target path</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QComboBox" name="pathMode">
            </widget>
           </item>
          </layout>
@@ -199,19 +155,21 @@
            </widget>
           </item>
           <item>
-           <widget class="DirectoryPicker" name="destination">
-           </widget>
+           <widget class="DirectoryPicker" name="destination" native="true"/>
           </item>
          </layout>
         </item>
         <item>
          <layout class="QHBoxLayout" name="createActions">
           <item>
-           <widget class="QPushButton" name="create">
+           <widget class="QLabel" name="pathModeLabel">
             <property name="text">
-             <string>Create links…</string>
+             <string>Target path</string>
             </property>
            </widget>
+          </item>
+          <item>
+           <widget class="QComboBox" name="pathMode"/>
           </item>
           <item>
            <widget class="QCheckBox" name="openOutput">
@@ -220,11 +178,17 @@
             </property>
            </widget>
           </item>
+          <item>
+           <widget class="QPushButton" name="create">
+            <property name="text">
+             <string>Create links…</string>
+            </property>
+           </widget>
+          </item>
          </layout>
         </item>
         <item>
-         <widget class="QTableView" name="creationResults">
-         </widget>
+         <widget class="QTableView" name="creationResults"/>
         </item>
        </layout>
       </widget>
@@ -239,8 +203,7 @@
     </item>
    </layout>
   </widget>
-  <widget class="QStatusBar" name="statusbar">
-  </widget>
+  <widget class="QStatusBar" name="statusbar"/>
  </widget>
  <customwidgets>
   <customwidget>

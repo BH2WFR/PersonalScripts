@@ -21,6 +21,15 @@ Implementations: [qt_widgets.py](../qt_widgets.py) and [qt_images.py](../qt_imag
 | Use a monospaced UI font | `monospace_ui_font() -> QFont` uses the configured application size on macOS and the system fixed-font size on Windows and Linux. It prefers Consolas, then the platform fixed family, Menlo and DejaVu Sans Mono, with the shared regional glyph fallbacks. |
 | Qt inputs without wheel edits | Explicitly import `NoWheelComboBox`, `NoWheelSpinBox`, `NoWheelDoubleSpinBox`, `install_no_wheel_controls` from `utils.qt_widgets`; subclasses ignore wheel edits even with focus; idempotent `install_no_wheel_controls(application)` also protects native dialog editors without blocking popup-list scrolling |
 
+## Button icons
+
+Import `ButtonIcon` from [qt_button_icons.py](../qt_button_icons.py) and bind
+matching actions after form setup, e.g. `ButtonIcon.COPY.apply_to(copy_button, copy_all_button)`.
+The helper uses the current Qt icon theme and falls back to the widget style
+when it provides an equivalent icon. It preserves existing icons and keeps
+text beside icons on labeled tool buttons. For buttons that change action,
+update the icon together with the caption.
+
 ## Theme colors
 
 Import Qt styling helpers from [qt_styles.py](../qt_styles.py). After creating

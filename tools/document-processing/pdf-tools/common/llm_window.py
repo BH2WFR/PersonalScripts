@@ -4,6 +4,7 @@ from dataclasses import asdict, replace
 from typing import Callable
 from PySide6 import QtCore, QtWidgets
 from utils import Llm, LlmProfile, LlmProfiles, LlmSettings, LlmReasoning
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_styles import set_text_style
 from .preferences import report_config_error
 from .jobs import JobRunner
@@ -18,6 +19,10 @@ class ApiSettingsForm(QtWidgets.QScrollArea):
         self.ui = Ui_ApiForm()
         page = QtWidgets.QWidget()
         self.ui.setupUi(page)
+        ButtonIcon.SAVE.apply_to(self.ui.save_api_button)
+        ButtonIcon.REFRESH.apply_to(self.ui.load_api_button, self.ui.balance_button)
+        ButtonIcon.RESET.apply_to(self.ui.reset_api_parameters_button)
+        ButtonIcon.COPY.apply_to(self.ui.copy_prompt)
         self.ui.refresh_balance_after_toc.hide()
         self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         self.setWidgetResizable(True)

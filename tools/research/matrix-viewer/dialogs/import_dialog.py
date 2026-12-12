@@ -10,6 +10,7 @@ from functools import partial
 
 from PySide6 import QtCore, QtWidgets
 
+from utils.qt_button_icons import ButtonIcon
 from ..application.jobs import Job, JobKind
 from ..formats.csv_loader import WHITESPACE
 from ..formats.import_catalog import ImportCatalog, ImportChoice, ImportMember, SplitAxis, inspect_text
@@ -57,6 +58,7 @@ class ImportDialog(QtWidgets.QDialog, Ui_ImportDialog):
     def __init__(self, catalog: ImportCatalog, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self.setupUi(self)
+        ButtonIcon.SELECT_ALL.apply_to(self.select_all)
         self.catalog = catalog
         self._current = -1
         self._choices = [ImportChoice(item.key) for item in catalog.members]

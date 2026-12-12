@@ -359,18 +359,21 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.ui.fileList.items.paths, [str(first), str(hardlink)])
 
     def test_paste_custom_name_and_conflict_dialog(self) -> None:
+        page = self.window.single_page
+        self.ui.tabs.setCurrentWidget(page)
+        ui = page.ui
         source = self.root / "原始.txt"
         source.touch()
         out = self.root / "result"
-        self.ui.destination.edit.setText(str(out))
+        ui.destination.edit.setText(str(out))
         self.application.clipboard().setText(f'"{source}"')
-        self.ui.pastePaths.click()
+        ui.paste.click()
         self.wait()
-        self.assertEqual(self.ui.fileList.items.paths, [str(source)])
-        self.ui.fileName.setText("alias.txt")
-        self.ui.fileType.setCurrentIndex(self.ui.fileType.findData(LinkType.HARDLINK))
-        self.assertFalse(self.ui.pathMode.isEnabled())
-        self.ui.create.click()
+        self.assertEqual(ui.source.text(), str(source))
+        ui.linkName.setText("alias.txt")
+        ui.linkType.setCurrentIndex(ui.linkType.findData(LinkType.HARDLINK))
+        self.assertFalse(ui.pathMode.isEnabled())
+        ui.create.click()
         self.wait()
         alias = out / "alias.txt"
         self.assertTrue(alias.samefile(source))
@@ -381,18 +384,53 @@ class GuiTests(unittest.TestCase):
             dialog = self.application.activeModalWidget()
             if isinstance(dialog, W.QMessageBox):
                 for button in dialog.buttons():
-                    if button.text() == "Overwrite all":
+                    if button.text() == "Overwrite":
                         button.click()
                         timer.stop()
                         return
         timer.timeout.connect(choose_overwrite)
         timer.start(10)
-        self.ui.create.click()
+        ui.create.click()
         self.wait()
         self.assertFalse(timer.isActive())
         self.assertTrue(alias.samefile(source))
-        self.assertEqual(self.window.creation.results.rows[0][0], "Created")
+        self.assertEqual(ui.result.text(), f"Created: {alias}")
         self.assertFalse(self.warnings)
+
+    def test_single_folder_drop_and_batch_state_are_independent(self) -> None:
+        folder = self.root / "folder"
+        folder.mkdir()
+        self.window.creation.add([str(folder)] * 2)
+        self.wait()
+        page = self.window.single_page
+        ui = page.ui
+        self.ui.tabs.setCurrentWidget(page)
+        self.assertFalse(self.drop_urls(ui.source, [folder, self.root]))
+        self.assertTrue(self.drop_urls(ui.source, [folder]))
+        self.assertEqual(ui.linkName.placeholderText(), folder.name)
+        out = self.root / "output"
+        ui.destination.edit.setText(str(out))
+        ui.pathMode.setCurrentIndex(ui.pathMode.findData(TargetPathMode.RELATIVE))
+        ui.linkName.setText("../invalid")
+        ui.create.click()
+        self.assertFalse(out.exists())
+        self.assertIn("Invalid link name", self.warnings.pop()[0])
+        ui.linkName.clear()
+        ui.create.click()
+        self.wait()
+        self.assertTrue((out / folder.name).samefile(folder))
+        self.assertEqual(os.readlink(out / folder.name), os.path.relpath(folder, out))
+        self.ui.tabs.setCurrentWidget(self.ui.createPage)
+        self.assertEqual(self.ui.folderList.items.paths, [str(folder)] * 2)
+        self.assertTrue(self.ui.folderType.isVisible())
+        if os.name != "nt":
+            self.assertEqual(self.ui.folderType.currentText(), "Symbolic link")
+            self.assertFalse(self.ui.folderType.isEnabled())
+        for layout, controls in ((self.ui.createActions, self.ui), (ui.actions, ui)):
+            for control in (controls.pathMode, controls.pathModeLabel, controls.create):
+                self.assertGreaterEqual(layout.indexOf(control), 0)
+        self.assertFalse(self.ui.deduplicateSources.isChecked())
+        self.assertFalse(self.ui.destination.path())
 
     def test_flat_and_recursive_previews_use_actual_contents(self) -> None:
         folder = self.root / "source"
@@ -401,28 +439,31 @@ class GuiTests(unittest.TestCase):
         original = nested / "sample.txt"
         original.touch()
         self.make_symlink("nested/sample.txt", folder / "skip")
-        self.window.creation.add([str(folder)])
+        page = self.window.single_page
+        self.ui.tabs.setCurrentWidget(page)
+        ui = page.ui
+        page.select_source(str(folder))
         self.wait()
-        self.ui.mode.setCurrentIndex(self.ui.mode.findData(CreationMode.FLAT))
+        ui.mode.setCurrentIndex(ui.mode.findData(CreationMode.FLAT))
         self.wait()
-        self.assertEqual(self.window.creation.prepared.directories, [str(nested)])
+        self.assertEqual(page.prepared.directories, [str(nested)])
         self.assertEqual(len(self.warnings), 1)
-        self.ui.mode.setCurrentIndex(self.ui.mode.findData(CreationMode.RECURSIVE))
+        ui.mode.setCurrentIndex(ui.mode.findData(CreationMode.RECURSIVE))
         self.wait()
-        self.assertFalse(self.ui.folderType.isEnabled())
-        self.assertTrue(self.ui.fileType.isEnabled())
-        self.ui.fileType.setCurrentIndex(self.ui.fileType.findData(LinkType.HARDLINK))
-        self.assertFalse(self.ui.pathMode.isEnabled())
-        self.ui.fileType.setCurrentIndex(self.ui.fileType.findData(LinkType.SYMLINK))
-        self.assertEqual(self.ui.pathModeLabel.text(), "Target path (files)")
-        self.ui.pathMode.setCurrentIndex(self.ui.pathMode.findData(TargetPathMode.RELATIVE))
+        self.assertFalse(ui.folderType.isEnabled())
+        self.assertTrue(ui.linkType.isEnabled())
+        ui.linkType.setCurrentIndex(ui.linkType.findData(LinkType.HARDLINK))
+        self.assertFalse(ui.pathMode.isEnabled())
+        ui.linkType.setCurrentIndex(ui.linkType.findData(LinkType.SYMLINK))
+        self.assertEqual(ui.pathModeLabel.text(), "Target path")
+        ui.pathMode.setCurrentIndex(ui.pathMode.findData(TargetPathMode.RELATIVE))
         output = self.root / "mirror"
-        self.ui.destination.edit.setText(str(output))
-        self.ui.create.click()
+        ui.destination.edit.setText(str(output))
+        ui.create.click()
         self.wait()
         linked = output / "nested/sample.txt"
         self.assertEqual(os.readlink(linked), os.path.relpath(original, linked.parent))
-        self.assertEqual(self.window.creation.results.rows[0][2], f"Relative: {os.readlink(linked)}")
+        self.assertEqual(page.results.rows[0][2], f"Relative: {os.readlink(linked)}")
         self.assertTrue(linked.samefile(original))
         self.assertFalse(os.path.lexists(output / "skip"))
 
@@ -435,7 +476,7 @@ class GuiTests(unittest.TestCase):
         output = self.root / "links"
         self.window.creation.add([str(file), str(folder)])
         self.wait()
-        self.assertFalse(self.ui.mode.isEnabled())
+        self.assertIsNone(self.ui.createPage.findChild(W.QComboBox, "mode"))
         self.ui.fileType.setCurrentIndex(self.ui.fileType.findData(LinkType.HARDLINK))
         self.assertEqual(self.ui.pathModeLabel.text(), "Target path (folders)")
         self.ui.fileType.setCurrentIndex(self.ui.fileType.findData(LinkType.SYMLINK))
@@ -464,7 +505,8 @@ class GuiTests(unittest.TestCase):
         windows = os.name == "nt"
         broken = 2 if windows else 1
         self.assertEqual(scan.proxy.rowCount(), broken)
-        self.assertEqual(self.ui.tabs.count(), 2)
+        self.assertEqual([self.ui.tabs.tabText(i) for i in range(self.ui.tabs.count())],
+                         ["Create Links (Multiple)", "Create Links (Single)", "Scan and Repair Links"])
         document, = self.summaries
         summary = document.toPlainText()
         for field in (str(self.root), f"Files scanned: {broken}", f"Folders scanned: {int(windows)}",
@@ -795,26 +837,29 @@ class GuiTests(unittest.TestCase):
         folder = self.root / "source"
         (folder / "subdir").mkdir(parents=True)
         (folder / "file.txt").touch()
-        self.window.creation.add([str(folder)])
+        page = self.window.single_page
+        self.ui.tabs.setCurrentWidget(page)
+        page.select_source(str(folder))
         self.wait()
-        self.ui.mode.setCurrentIndex(self.ui.mode.findData(CreationMode.FLAT))
+        page.ui.mode.setCurrentIndex(page.ui.mode.findData(CreationMode.FLAT))
         self.wait()
-        self.ui.fileType.setCurrentIndex(self.ui.fileType.findData(LinkType.HARDLINK))
+        page.ui.linkType.setCurrentIndex(page.ui.linkType.findData(LinkType.HARDLINK))
         if os.name == "nt":
-            self.ui.folderType.setCurrentIndex(self.ui.folderType.findData(LinkType.JUNCTION))
+            page.ui.folderType.setCurrentIndex(page.ui.folderType.findData(LinkType.JUNCTION))
         out = self.root / "flat"
-        self.ui.destination.edit.setText(str(out))
-        self.ui.create.click()
+        page.ui.destination.edit.setText(str(out))
+        page.ui.create.click()
         self.wait()
         self.assertTrue((out / "file.txt").samefile(folder / "file.txt"))
         self.assertTrue((out / "subdir").samefile(folder / "subdir"))
-        self.ui.folderList.selectAll()
-        self.ui.removeSources.click()
+        self.ui.tabs.setCurrentWidget(self.ui.createPage)
+        self.ui.destination.edit.setText(str(out))
         files = [self.root / name for name in ("first.txt", "second.txt")]
         for file in files:
             file.touch()
         self.window.creation.add([str(self.root / "*.txt")], patterns=True)
         self.wait()
+        self.ui.fileType.setCurrentIndex(self.ui.fileType.findData(LinkType.HARDLINK))
         files[0].unlink()
         self.ui.create.click()
         self.wait()

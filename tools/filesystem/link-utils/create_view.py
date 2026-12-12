@@ -1,6 +1,7 @@
 """Create-page interaction for the shared link batch operations."""
 
 import os
+from collections.abc import Callable
 from functools import partial
 from itertools import islice
 from typing import TYPE_CHECKING
@@ -9,12 +10,13 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 from gui_tasks import Job, Rows
 from link_creation import (
-    DIRECTORY_LINK_TYPES, FILE_LINK_TYPES, TARGET_PATH_LABELS, CreationMode, CreationResult, LinkSources,
-    classify_sources, directory_sources, target_path_modes, valid_link_name,
+    DIRECTORY_LINK_TYPES, FILE_LINK_TYPES, TARGET_PATH_LABELS, CreationResult, LinkSources,
+    TargetPathMode, classify_sources, target_path_modes,
 )
 from link_jobs import create_batch
 from link_inspection import LinkType
 from utils.paths import Paths
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_clipboard import copied_paths_from_text, read_clipboard_path_input
 from utils.qt_styles import on_theme_change, set_button_style, theme_text_color
 
@@ -37,6 +39,38 @@ def _source_keys(sources: LinkSources, job: Job) -> _SourceKeys:
     """Resolve comparison keys off the GUI thread only when filtering is enabled."""
     return (Paths.entry_comparison_keys(sources.files, cancelled=job.isInterruptionRequested),
             Paths.entry_comparison_keys(sources.directories, cancelled=job.isInterruptionRequested))
+
+
+def set_target_modes(combo: W.QComboBox, file_type: LinkType | None, folder_type: LinkType | None) -> None:
+    """Keep the selected target spelling when supported by the new link type."""
+    previous = combo.currentData()
+    modes = target_path_modes(file_type, folder_type)
+    combo.clear()
+    for mode in modes:
+        combo.addItem(TARGET_PATH_LABELS[mode], mode)
+    if previous in modes:
+        combo.setCurrentIndex(modes.index(previous))
+    combo.setEnabled(len(modes) > 1)
+
+
+def start_creation(window: "MainWindow", sources: LinkSources, destination: str,
+                   file_type: LinkType | None, folder_type: LinkType | None, path_mode: TargetPathMode,
+                   names: dict[str, str], done: Callable[[list[CreationResult]], None]) -> None:
+    """Run either creation page's request using the selected privileges and conflict handler."""
+    administrator = window.admin_tasks.isChecked()
+
+    def work(job: Job) -> list[CreationResult]:
+        if administrator:
+            from admin_worker import run_admin
+            batch = {"files": sources.files, "directories": sources.directories, "mirror_root": sources.mirror_root}
+            rows = run_admin({"action": "create", "sources": batch, "destination": destination,
+                              "file_type": file_type.name if file_type else None,
+                              "folder_type": folder_type.name if folder_type else None,
+                              "path_mode": path_mode.name, "names": names}, job)
+            return [CreationResult(**row) for row in rows]
+        return create_batch(job, sources, destination, file_type, folder_type, path_mode, names)
+
+    window.start_job("Creating links…", work, done, keep_partial=True)
 
 
 class CreationResultDelegate(W.QStyledItemDelegate):
@@ -86,26 +120,40 @@ class CreationResultDelegate(W.QStyledItemDelegate):
         painter.restore()
 
 
+class CreationResults(Rows):
+    """Display per-entry outcomes for bulk operations on either page."""
+
+    def __init__(self, view: W.QTableView) -> None:
+        super().__init__(view, ("Result", "Link path", "Details"))
+        view.setItemDelegate(CreationResultDelegate(view))
+        on_theme_change(view, view.viewport().update)
+        header = view.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(1, W.QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, W.QHeaderView.ResizeMode.Stretch)
+
+    def display(self, results: list[CreationResult]) -> tuple[int, int, int]:
+        """Show the results and return the created, skipped and failed counts."""
+        rows = []
+        failed = 0
+        skipped = 0
+        for r in results:
+            status = "Failed" if r.error else "Skipped" if r.skipped else "Created"
+            target = f"{RELATIVE_PREFIX} {r.relative_target}" if r.relative_target else ""
+            rows.append((status, r.path, "\n".join(filter(None, (target, r.warning, r.error)))))
+            failed += bool(r.error)
+            skipped += int(r.skipped)
+        self.replace(rows)
+        created = len(results) - failed - skipped
+        return created, skipped, failed
+
+
 class CreatePage:
     def __init__(self, window: "MainWindow") -> None:
         self.owner = window
         self.ui = ui = window.ui
         self.prepared = LinkSources()
-        self.named_sources: tuple[str | None, str | None] = (None, None)
-        self.results = Rows(ui.creationResults, ("Result", "Link path", "Details"))
-        ui.creationResults.setItemDelegate(CreationResultDelegate(ui.creationResults))
-        on_theme_change(ui.creationResults, ui.creationResults.viewport().update)
-        header = ui.creationResults.horizontalHeader()
-        header.setStretchLastSection(False)
-        header.setSectionResizeMode(1, W.QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(2, W.QHeaderView.ResizeMode.Stretch)
-        ui.mode.addItem("Link sources directly", CreationMode.DIRECT)
-        ui.mode.addItem("Link immediate contents", CreationMode.FLAT)
-        ui.mode.addItem("Recursively mirror directory", CreationMode.RECURSIVE)
-        ui.modeLabel.setToolTip("With one source folder, link the folder itself, its immediate contents, or a recursive mirror.")
-        ui.mode.setToolTip(ui.modeLabel.toolTip())
-        ui.folderType.setVisible(len(DIRECTORY_LINK_TYPES) > 1)
-        ui.folderTypeLabel.setVisible(len(DIRECTORY_LINK_TYPES) > 1)
+        self.results = CreationResults(ui.creationResults)
         for combo, types in ((ui.folderType, DIRECTORY_LINK_TYPES), (ui.fileType, FILE_LINK_TYPES)):
             for kind in types:
                 combo.addItem(TYPE_LABELS[kind], kind)
@@ -116,6 +164,13 @@ class CreatePage:
         ui.pastePaths.clicked.connect(self.paste)
         ui.removeSources.clicked.connect(self.remove)
         ui.deduplicateSources.toggled.connect(self.toggle_deduplication)
+        icons = W.QStyle.StandardPixmap
+        style = window.style()
+        ui.addFiles.setIcon(style.standardIcon(icons.SP_FileIcon))
+        ui.addFolders.setIcon(style.standardIcon(icons.SP_DirOpenIcon))
+        ButtonIcon.PASTE.apply_to(ui.pastePaths)
+        ButtonIcon.REMOVE.apply_to(ui.removeSources)
+        ui.create.setIcon(style.standardIcon(icons.SP_FileLinkIcon))
         set_button_style(ui.create, "blue")
         ui.pastePaths.setToolTip("Import files, folders or path text from the clipboard.")
         for view in (ui.fileList, ui.folderList):
@@ -125,7 +180,6 @@ class CreatePage:
             view.removalRequested.connect(self.remove)
             view.setContextMenuPolicy(C.Qt.ContextMenuPolicy.CustomContextMenu)
             view.customContextMenuRequested.connect(partial(self.source_menu, view))
-        ui.mode.currentIndexChanged.connect(self.prepare)
         ui.destination.edit.textChanged.connect(self.update_create)
         ui.create.clicked.connect(self.create)
         self.prepare()
@@ -230,60 +284,22 @@ class CreatePage:
             view.remove_selected()
             self.prepare()
 
-    def mode(self) -> CreationMode:
-        return CreationMode(self.ui.mode.currentData())
-
     def prepare(self) -> None:
         ui = self.ui
         files, folders = ui.fileList.items.paths, ui.folderList.items.paths
-        single_folder = len(folders) == 1 and not files
-        if not single_folder:
-            with C.QSignalBlocker(ui.mode):
-                ui.mode.setCurrentIndex(0)
-        ui.mode.setEnabled(single_folder)
+        self.prepared = LinkSources(files=files, directories=folders)
         ui.folderGroup.setTitle(f"Source folders ({len(folders)})")
         ui.fileGroup.setTitle(f"Source files ({len(files)})")
-        mode = self.mode()
-        if mode is CreationMode.DIRECT:
-            self.use_sources(LinkSources(files=files, directories=folders))
-        else:
-            folder = folders[0]
-            self.use_sources(LinkSources())
-            self.owner.start_job("Reading directory contents…", lambda job: directory_sources(
-                folder, mode, cancelled=job.isInterruptionRequested), self.use_sources)
-
-    def use_sources(self, sources: LinkSources) -> None:
-        self.prepared = sources
-        ui = self.ui
-        recursive = self.mode() is CreationMode.RECURSIVE
-        names = (sources.directories[0] if len(sources.directories) == 1 and not recursive else None,
-                 sources.files[0] if len(sources.files) == 1 and not recursive else None)
-        for edit, path, previous in zip((ui.folderName, ui.fileName), names, self.named_sources):
-            if path != previous:
-                edit.clear()
-            edit.setPlaceholderText(os.path.basename(path) if path else "Use source name")
-            edit.setEnabled(path is not None)
-        self.named_sources = names
-        ui.folderType.setEnabled(bool(sources.directories) and not recursive and len(DIRECTORY_LINK_TYPES) > 1)
-        ui.fileType.setEnabled(bool(sources.files))
+        ui.folderType.setEnabled(bool(folders) and len(DIRECTORY_LINK_TYPES) > 1)
+        ui.fileType.setEnabled(bool(files))
         self.update_types()
-        if self.mode() is not CreationMode.DIRECT:
-            self.owner.status(f"Directory contents: {len(sources.files)} files, {len(sources.directories)} folders.")
-            if sources.skipped:
-                self.owner.warn(f"Skipped {len(sources.skipped)} special path(s).", "\n".join(sources.skipped))
 
     def types(self) -> tuple[LinkType | None, LinkType | None]:
-        sources = self.prepared
-        folder_type = None
-        if sources.directories and self.mode() is not CreationMode.RECURSIVE:
-            folder_type = self.ui.folderType.currentData()
-        return self.ui.fileType.currentData() if sources.files else None, folder_type
+        return (self.ui.fileType.currentData() if self.prepared.files else None,
+                self.ui.folderType.currentData() if self.prepared.directories else None)
 
     def update_types(self) -> None:
-        combo = self.ui.pathMode
-        previous = combo.currentData()
         file_type, folder_type = self.types()
-        modes = target_path_modes(file_type, folder_type)
         applies_to = []
         if file_type is LinkType.SYMLINK:
             applies_to.append("files")
@@ -291,12 +307,7 @@ class CreatePage:
             applies_to.append("folders")
         caption = f"Target path ({' and '.join(applies_to)})" if applies_to else "Symlink target path"
         self.ui.pathModeLabel.setText(caption)
-        combo.clear()
-        for mode in modes:
-            combo.addItem(TARGET_PATH_LABELS[mode], mode)
-        if previous in modes:
-            combo.setCurrentIndex(modes.index(previous))
-        combo.setEnabled(len(modes) > 1)
+        set_target_modes(self.ui.pathMode, file_type, folder_type)
         self.update_create()
 
     def update_create(self) -> None:
@@ -309,55 +320,21 @@ class CreatePage:
             return
         destination = os.path.abspath(destination)
         file_type, folder_type = self.types()
-        mode = self.mode()
         path_mode = self.ui.pathMode.currentData()
-        names = {path: edit.text().strip() for path, edit in
-                 zip(self.named_sources, (self.ui.folderName, self.ui.fileName)) if path and edit.text().strip()}
-        for name in names.values():
-            if not valid_link_name(name):
-                self.owner.warn(f"Invalid link name: {name!r}. Enter a single valid filename.")
-                return
         folder_style = TYPE_LABELS[folder_type] if folder_type else ""
-        if mode is CreationMode.RECURSIVE:
-            folder_style = "real directories"
         summary = (f"Create links in {destination}?\n\n"
                    f"Files: {len(sources.files)}  {TYPE_LABELS[file_type] if file_type else ''}\n"
-                   f"Folders: {len(sources.directories)}  {folder_style}\n"
-                   f"Directory mode: {self.ui.mode.currentText()}")
+                   f"Folders: {len(sources.directories)}  {folder_style}")
         if self.ui.pathMode.isEnabled():
             summary += f"\n{self.ui.pathModeLabel.text()}: {TARGET_PATH_LABELS[path_mode]}"
-        if names:
-            summary += "\n" + "\n".join(f"{os.path.basename(path)} → {name}" for path, name in names.items())
         if not self.owner.confirm(summary):
             return
-        total = len(sources.files) + (0 if mode is CreationMode.RECURSIVE else len(sources.directories))
+        total = len(sources.files) + len(sources.directories)
         open_output = self.ui.openOutput.isChecked()
-        administrator = self.owner.admin_tasks.isChecked()
-
-        def work(job: Job) -> list[CreationResult]:
-            if administrator:
-                from admin_worker import run_admin
-                batch = {"files": sources.files, "directories": sources.directories, "mirror_root": sources.mirror_root}
-                rows = run_admin({"action": "create", "sources": batch, "destination": destination,
-                                  "file_type": file_type.name if file_type else None,
-                                  "folder_type": folder_type.name if folder_type else None,
-                                  "path_mode": path_mode.name, "names": names}, job)
-                return [CreationResult(**row) for row in rows]
-            return create_batch(job, sources, destination, file_type, folder_type, path_mode, names)
 
         def done(results: list[CreationResult]) -> None:
-            rows = []
-            failed = 0
-            skipped = 0
-            for r in results:
-                status = "Failed" if r.error else "Skipped" if r.skipped else "Created"
-                target = f"{RELATIVE_PREFIX} {r.relative_target}" if r.relative_target else ""
-                rows.append((status, r.path, "\n".join(filter(None, (target, r.warning, r.error)))))
-                failed += bool(r.error)
-                skipped += int(r.skipped)
-            self.results.replace(rows)
-            created = len(results) - failed - skipped
-            if created < total and mode is CreationMode.DIRECT:
+            created, skipped, failed = self.results.display(results)
+            if created < total:
                 # Direct creation yields one result per row, files before folders.
                 outcomes = iter(results)
                 for view in (self.ui.fileList, self.ui.folderList):
@@ -368,4 +345,4 @@ class CreatePage:
             if open_output:
                 G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(destination))
 
-        self.owner.start_job("Creating links…", work, done, keep_partial=True)
+        start_creation(self.owner, sources, destination, file_type, folder_type, path_mode, {}, done)

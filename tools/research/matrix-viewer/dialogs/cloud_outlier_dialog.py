@@ -6,6 +6,7 @@ from threading import Event
 from PySide6 import QtCore, QtWidgets
 from pyvistaqt import QtInteractor
 
+from utils.qt_button_icons import ButtonIcon
 from ..application.jobs import Job, JobKind
 from ..processing.cloud_outliers import OutlierMethod, OutlierOptions, OutlierPreview, filter_cloud
 from ..core.data_model import Crop, Document, Limits, Selection
@@ -19,6 +20,7 @@ class CloudOutlierDialog(QtWidgets.QDialog, Ui_CloudOutlierDialog):
                  parent: QtWidgets.QWidget) -> None:
         super().__init__(parent)
         self.setupUi(self)
+        ButtonIcon.CANCEL.apply_to(self.cancel_button)
         self.setWindowTitle(f"Remove point cloud outliers — {label}")
         self._calculate = partial(filter_cloud, document, selection, crop, limits, label)
         self._cancel = Event()

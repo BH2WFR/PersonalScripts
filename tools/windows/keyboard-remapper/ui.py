@@ -12,6 +12,7 @@ from pathlib import Path
 import datetime
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_styles import set_text_style
 from utils.qt_widgets import monospace_ui_font
 from utils import *
@@ -74,6 +75,14 @@ class RemapWindow(QtWidgets.QMainWindow, Ui_RemapWindow):
         self.rows: tuple[Mapping, ...] = ()
         self.restart_required = False
         self.setupUi(self)
+        ButtonIcon.COPY.apply_to(self.copy_hex_button)
+        ButtonIcon.ADD.apply_to(self.add_button)
+        ButtonIcon.EDIT.apply_to(self.edit_button)
+        ButtonIcon.REMOVE.apply_to(self.remove_button)
+        ButtonIcon.CLEAR.apply_to(self.clear_button)
+        ButtonIcon.REFRESH.apply_to(self.reload_button)
+        ButtonIcon.SAVE_AS.apply_to(self.backup_button)
+        ButtonIcon.OPEN.apply_to(self.restore_button)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)

@@ -285,6 +285,9 @@ can print `HELP` directly. Private implementation modules do not need a CLI.
   `.ui` may promote a `QWidget` placeholder (or a matching Qt base widget)
   to a Python widget class. In Designer, set Header file to its importable
   Python module. The class must accept the parent passed by `pyside6-uic`.
+- When a Qt standard or theme icon matches a button's label and action,
+  show it alongside the text. Reuse [ButtonIcon](utils/docs/qt.md#button-icons)
+  for shared actions.
 - Use one light/dark mode per window for all custom button and text colors. Qt
   follows the system color scheme. If it is unknown, use the top-level window's
   background. Refresh open windows when the system scheme or palette changes.

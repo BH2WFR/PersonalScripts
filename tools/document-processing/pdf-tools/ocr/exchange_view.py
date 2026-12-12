@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_styles import set_text_style
 from utils.qt_widgets import NoWheelComboBox
 
@@ -43,6 +44,7 @@ class ExchangeView(QtWidgets.QWidget):
         self.direction.setEnabled(False)
         row.addWidget(self.direction)
         self.copy = QtWidgets.QPushButton("Copy raw body")
+        ButtonIcon.COPY.apply_to(self.copy)
         self.copy.setEnabled(False)
         row.addWidget(self.copy)
         self.status = QtWidgets.QLabel()

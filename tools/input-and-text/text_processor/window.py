@@ -9,6 +9,7 @@ from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox, QPlainTextEdit, QStyle, QWidget
 
 from utils import ConfigStore, path_text as paths, text_transforms as transforms
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_clipboard import original_mime_text, read_clipboard_paths
 from utils.qt_file_drops import FileDropTarget
 from utils.qt_styles import set_button_style
@@ -58,6 +59,12 @@ class TextProcessor(QWidget, Ui_TextProcessor):
     def __init__(self, *, from_clipboard: bool = False) -> None:
         super().__init__()
         self.setupUi(self)
+        ButtonIcon.PASTE.apply_to(self.load_paths, self.load_text)
+        ButtonIcon.APPLY.apply_to(self.apply_path_action, self.apply_text_action)
+        ButtonIcon.INDENT.apply_to(self.indent_lines)
+        ButtonIcon.UNINDENT.apply_to(self.unindent_lines)
+        ButtonIcon.CLEAR.apply_to(self.clear_result, self.clear_all)
+        ButtonIcon.COPY.apply_to(self.copy_result)
         self.regex = RegexDialog(self)
         self.source.pasted.connect(self._sync_result_from_input)
         self.file_drops = FileDropTarget(self, self._append_paths, whole_window=True)

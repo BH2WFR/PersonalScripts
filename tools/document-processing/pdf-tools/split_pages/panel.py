@@ -1,6 +1,7 @@
 """Compact global/current-page group boxes; geometry edits commit on editingFinished."""
 
 from PySide6 import QtCore, QtWidgets
+from utils.qt_button_icons import ButtonIcon
 from .model import Axis, Box, Settings, MAX_PIECES, dividers
 from .ui_settings import Ui_SplitPanel
 
@@ -49,6 +50,7 @@ class SplitPanel(QtWidgets.QWidget, Ui_SplitPanel):
         self._boxes: tuple[Box, ...] = ()
         self._axis = Axis.LEFT_RIGHT
         self.setupUi(self)
+        ButtonIcon.RESET.apply_to(self.reset)
         self.count.setRange(1, MAX_PIECES)
         self.count.setKeyboardTracking(False)
         self.count.setValue(2)

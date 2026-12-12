@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QHeaderView,
     QLineEdit, QMessageBox, QToolTip, QTreeWidget, QTreeWidgetItem, QWidget,
 )
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_widgets import NoWheelComboBox, NoWheelSpinBox, configure_qt_application, show_cursor_tooltip, show_foreground_tool
 
 from .model import (
@@ -56,6 +57,9 @@ class Inspector(QWidget, Ui_Inspector):
         self.preview_tick.setTimerType(Qt.TimerType.PreciseTimer)
         self.preview_tick.timeout.connect(self._update_countdown)
         self.setupUi(self)
+        ButtonIcon.REFRESH.apply_to(self.list_button, self.refresh_button)
+        ButtonIcon.FIND.apply_to(self.find_button)
+        ButtonIcon.COPY.apply_to(self.copy_button)
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, top)
         if screen := self.screen():
             self.resize(self.size().boundedTo(screen.availableGeometry().size() * 0.95))

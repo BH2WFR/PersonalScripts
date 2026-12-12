@@ -12,6 +12,7 @@ import sys
 from typing import Callable, cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_styles import set_button_style, set_text_style
 from utils.qt_widgets import configure_qt_application, on_layout_metrics_change
 
@@ -122,6 +123,8 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
     def _build(self, *, preserve_size: bool = False) -> None:
         size = self.size()
         self.setupUi(self)
+        ButtonIcon.ADD.apply_to(self.add_profile_button)
+        ButtonIcon.APPLY.apply_to(self.apply_profile_button)
         if preserve_size:
             self.resize(size)
         self.file_toolbar.setStyleSheet(TOOLBAR_STYLE)
@@ -130,6 +133,10 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self.save_project_button = self._button("Save", self._save_project, compact=True)
         self.save_as_button = self._button("Save as...", lambda: self._save_project(True), compact=True)
         self.close_pdf_button = self._button("Close", self._close_pdf, compact=True)
+        ButtonIcon.OPEN.apply_to(self.open_pdf_button, self.open_project_button)
+        ButtonIcon.SAVE.apply_to(self.save_project_button)
+        ButtonIcon.SAVE_AS.apply_to(self.save_as_button)
+        ButtonIcon.CLOSE.apply_to(self.close_pdf_button)
         self.open_pdf_button.setToolTip(ADMIN_DROP_HINT if self._elevated else "Open a PDF or drop one anywhere in this window")
         self.save_project_button.setToolTip("Save project")
         for button in (self.open_pdf_button, self.open_project_button):
@@ -205,6 +212,8 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         scroll = QtWidgets.QScrollArea()
         ui = Ui_OutputTab()
         ui.setupUi(scroll)
+        ButtonIcon.OPEN.apply_to(ui.browse_regions)
+        ButtonIcon.CLEAR.apply_to(ui.clear_regions)
         self.workers = ui.workers
         self.workers.setRange(1, MAX_WORKERS)
         self.workers.setKeyboardTracking(False)
@@ -351,6 +360,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
                 f"This project expects {self._pending_project.page_count} pages; the PDF has {count}.", parent=self)
             choose = dialog.addButton("Choose PDF again", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
             another = dialog.addButton("Open another project", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+            ButtonIcon.OPEN.apply_to(choose, another)
             dialog.addButton("Exit", QtWidgets.QMessageBox.ButtonRole.RejectRole)
             dialog.exec()
             if dialog.clickedButton() is choose:

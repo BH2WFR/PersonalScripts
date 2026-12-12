@@ -5,6 +5,7 @@ from typing import cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from utils import *
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_styles import set_button_style
 from utils.qt_widgets import configure_qt_application, monospace_ui_font
 from ..common.file_actions import choose_pdf_output
@@ -34,6 +35,8 @@ class MetadataWindow(QtWidgets.QWidget, Ui_MetadataWindow):
         self._keep_plain_title = False
         self.dirty = False
         self.setupUi(self)
+        ButtonIcon.OPEN.apply_to(self.open_button)
+        ButtonIcon.SAVE_AS.apply_to(self.save)
         self.open_button.clicked.connect(self._choose)
         self.info.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.properties.edit_titles.clicked.connect(self._edit_titles)

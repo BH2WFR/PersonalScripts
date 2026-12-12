@@ -4,6 +4,7 @@ import re
 
 from PySide6 import QtCore, QtWidgets
 
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_styles import on_theme_change, theme_text_color, theme_tint
 from .ui_titles import Ui_TitleDialog
 
@@ -24,6 +25,8 @@ class TitleDialog(QtWidgets.QDialog, Ui_TitleDialog):
     def __init__(self, titles: dict[str, str], parent: QtWidgets.QWidget, *, has_property: bool) -> None:
         super().__init__(parent)
         self.setupUi(self)
+        ButtonIcon.ADD.apply_to(self.add_language)
+        ButtonIcon.CLEAR.apply_to(self.clear_one)
         self.titles = dict(titles)
         self.removed_all = False
         self._has_property = has_property
@@ -41,6 +44,7 @@ class TitleDialog(QtWidgets.QDialog, Ui_TitleDialog):
         self.split.setChildrenCollapsible(False)
         self.split.setStretchFactor(1, 2)
         self.clear_all = self.buttons.addButton("Remove all multilingual titles", QtWidgets.QDialogButtonBox.ButtonRole.ResetRole)
+        ButtonIcon.REMOVE.apply_to(self.clear_all)
         self.clear_all.setToolTip("Remove the entire XMP title property. Keep the ordinary PDF title.")
         self.clear_all.clicked.connect(self._clear_all)
         self.buttons.accepted.connect(self.accept)

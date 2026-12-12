@@ -11,6 +11,7 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from utils.qt_button_icons import ButtonIcon
 from ..views.figure_export import (FigureFormat, FigureOptions, FigureSource, FigureView,
                             figure_size, render_figure, save_figure)
 from ..forms.ui_figure_export_dialog import Ui_FigureExportDialog
@@ -62,6 +63,7 @@ class FigureExportDialog(QtWidgets.QDialog, Ui_FigureExportDialog):
         self.annotation_size.setSuffix(" pt")
         buttons = self.form_buttons
         self.save_button = buttons.addButton("Save figure…", QtWidgets.QDialogButtonBox.ButtonRole.ActionRole)
+        ButtonIcon.SAVE_AS.apply_to(self.save_button)
         buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Close).setDefault(True)
         self.save_button.setEnabled(False)
         self.save_button.clicked.connect(self._save)

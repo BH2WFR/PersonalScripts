@@ -16,10 +16,9 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGroupBox,
-    QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QMainWindow, QProgressBar, QPushButton, QSizePolicy,
-    QStatusBar, QTabWidget, QTableView, QVBoxLayout,
-    QWidget)
+    QHBoxLayout, QHeaderView, QLabel, QMainWindow,
+    QProgressBar, QPushButton, QSizePolicy, QStatusBar,
+    QTabWidget, QTableView, QVBoxLayout, QWidget)
 
 from filesystem_widgets.paths import (DirectoryPicker, PathList)
 
@@ -32,12 +31,14 @@ class Ui_MainWindow(object):
         self.centralwidget.setObjectName(u"centralwidget")
         self.mainLayout = QVBoxLayout(self.centralwidget)
         self.mainLayout.setObjectName(u"mainLayout")
+        self.mainLayout.setContentsMargins(5, 6, -1, -1)
         self.tabs = QTabWidget(self.centralwidget)
         self.tabs.setObjectName(u"tabs")
         self.createPage = QWidget()
         self.createPage.setObjectName(u"createPage")
         self.createLayout = QVBoxLayout(self.createPage)
         self.createLayout.setObjectName(u"createLayout")
+        self.createLayout.setContentsMargins(6, 3, 6, 6)
         self.sourcesBar = QHBoxLayout()
         self.sourcesBar.setObjectName(u"sourcesBar")
         self.addFolders = QPushButton(self.createPage)
@@ -99,21 +100,6 @@ class Ui_MainWindow(object):
 
         self.folderLayout.addLayout(self.folderTypeRow)
 
-        self.folderNameRow = QHBoxLayout()
-        self.folderNameRow.setObjectName(u"folderNameRow")
-        self.folderNameLabel = QLabel(self.folderGroup)
-        self.folderNameLabel.setObjectName(u"folderNameLabel")
-
-        self.folderNameRow.addWidget(self.folderNameLabel)
-
-        self.folderName = QLineEdit(self.folderGroup)
-        self.folderName.setObjectName(u"folderName")
-
-        self.folderNameRow.addWidget(self.folderName)
-
-
-        self.folderLayout.addLayout(self.folderNameRow)
-
 
         self.sourcesRow.addWidget(self.folderGroup)
 
@@ -141,51 +127,11 @@ class Ui_MainWindow(object):
 
         self.fileLayout.addLayout(self.fileTypeRow)
 
-        self.fileNameRow = QHBoxLayout()
-        self.fileNameRow.setObjectName(u"fileNameRow")
-        self.fileNameLabel = QLabel(self.fileGroup)
-        self.fileNameLabel.setObjectName(u"fileNameLabel")
-
-        self.fileNameRow.addWidget(self.fileNameLabel)
-
-        self.fileName = QLineEdit(self.fileGroup)
-        self.fileName.setObjectName(u"fileName")
-
-        self.fileNameRow.addWidget(self.fileName)
-
-
-        self.fileLayout.addLayout(self.fileNameRow)
-
 
         self.sourcesRow.addWidget(self.fileGroup)
 
 
         self.createLayout.addLayout(self.sourcesRow)
-
-        self.modeRow = QHBoxLayout()
-        self.modeRow.setObjectName(u"modeRow")
-        self.modeLabel = QLabel(self.createPage)
-        self.modeLabel.setObjectName(u"modeLabel")
-
-        self.modeRow.addWidget(self.modeLabel)
-
-        self.mode = QComboBox(self.createPage)
-        self.mode.setObjectName(u"mode")
-
-        self.modeRow.addWidget(self.mode)
-
-        self.pathModeLabel = QLabel(self.createPage)
-        self.pathModeLabel.setObjectName(u"pathModeLabel")
-
-        self.modeRow.addWidget(self.pathModeLabel)
-
-        self.pathMode = QComboBox(self.createPage)
-        self.pathMode.setObjectName(u"pathMode")
-
-        self.modeRow.addWidget(self.pathMode)
-
-
-        self.createLayout.addLayout(self.modeRow)
 
         self.destinationRow = QHBoxLayout()
         self.destinationRow.setObjectName(u"destinationRow")
@@ -204,15 +150,25 @@ class Ui_MainWindow(object):
 
         self.createActions = QHBoxLayout()
         self.createActions.setObjectName(u"createActions")
-        self.create = QPushButton(self.createPage)
-        self.create.setObjectName(u"create")
+        self.pathModeLabel = QLabel(self.createPage)
+        self.pathModeLabel.setObjectName(u"pathModeLabel")
 
-        self.createActions.addWidget(self.create)
+        self.createActions.addWidget(self.pathModeLabel)
+
+        self.pathMode = QComboBox(self.createPage)
+        self.pathMode.setObjectName(u"pathMode")
+
+        self.createActions.addWidget(self.pathMode)
 
         self.openOutput = QCheckBox(self.createPage)
         self.openOutput.setObjectName(u"openOutput")
 
         self.createActions.addWidget(self.openOutput)
+
+        self.create = QPushButton(self.createPage)
+        self.create.setObjectName(u"create")
+
+        self.createActions.addWidget(self.create)
 
 
         self.createLayout.addLayout(self.createActions)
@@ -249,23 +205,18 @@ class Ui_MainWindow(object):
         self.pastePaths.setText(QCoreApplication.translate("MainWindow", u"Paste paths", None))
         self.enterPaths.setText(QCoreApplication.translate("MainWindow", u"Enter paths\u2026", None))
         self.removeSources.setText(QCoreApplication.translate("MainWindow", u"Remove selected", None))
-        self.deduplicateSources.setText(QCoreApplication.translate("MainWindow", u"Deduplicate sources", None))
 #if QT_CONFIG(tooltip)
         self.deduplicateSources.setToolTip(QCoreApplication.translate("MainWindow", u"Keep the first occurrence of each path in the current lists and future additions.", None))
 #endif // QT_CONFIG(tooltip)
+        self.deduplicateSources.setText(QCoreApplication.translate("MainWindow", u"Deduplicate sources", None))
         self.folderGroup.setTitle(QCoreApplication.translate("MainWindow", u"Folders", None))
         self.folderTypeLabel.setText(QCoreApplication.translate("MainWindow", u"Link type", None))
-        self.folderNameLabel.setText(QCoreApplication.translate("MainWindow", u"Link name", None))
-        self.folderName.setPlaceholderText(QCoreApplication.translate("MainWindow", u"Use source name", None))
         self.fileGroup.setTitle(QCoreApplication.translate("MainWindow", u"Files", None))
         self.fileTypeLabel.setText(QCoreApplication.translate("MainWindow", u"Link type", None))
-        self.fileNameLabel.setText(QCoreApplication.translate("MainWindow", u"Link name", None))
-        self.fileName.setPlaceholderText(QCoreApplication.translate("MainWindow", u"Use source name", None))
-        self.modeLabel.setText(QCoreApplication.translate("MainWindow", u"Directory mode", None))
-        self.pathModeLabel.setText(QCoreApplication.translate("MainWindow", u"Target path", None))
         self.destLabel.setText(QCoreApplication.translate("MainWindow", u"Create links in", None))
-        self.create.setText(QCoreApplication.translate("MainWindow", u"Create links\u2026", None))
+        self.pathModeLabel.setText(QCoreApplication.translate("MainWindow", u"Target path", None))
         self.openOutput.setText(QCoreApplication.translate("MainWindow", u"Open output folder after creation", None))
-        self.tabs.setTabText(self.tabs.indexOf(self.createPage), QCoreApplication.translate("MainWindow", u"Create Links", None))
+        self.create.setText(QCoreApplication.translate("MainWindow", u"Create links\u2026", None))
+        self.tabs.setTabText(self.tabs.indexOf(self.createPage), QCoreApplication.translate("MainWindow", u"Create Links (Multiple)", None))
     # retranslateUi
 

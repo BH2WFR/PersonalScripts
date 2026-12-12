@@ -3,6 +3,7 @@
 from pymupdf import mupdf
 from PySide6 import QtCore, QtWidgets
 from utils import PdfProtection
+from utils.qt_button_icons import ButtonIcon
 from ..common.protocol import Json
 from .engine import Property
 from .xmp import FIELDS, PROFILES
@@ -18,6 +19,8 @@ class Properties(QtWidgets.QWidget, Ui_Properties):
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self.setupUi(self)
+        ButtonIcon.ADD.apply_to(self.add)
+        ButtonIcon.REMOVE.apply_to(self.remove)
         self.fields = {
             "Title": self.title_field,
             "Author": self.author_field,

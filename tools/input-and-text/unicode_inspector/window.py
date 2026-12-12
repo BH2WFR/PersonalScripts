@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QHeaderView, QMessageBox, QWidget
 
 from utils import System, UnicodeReport, UnicodeText
+from utils.qt_button_icons import ButtonIcon
 from utils.gui_colors import TextColor
 from utils.qt_styles import on_theme_change, set_button_style, theme_text_color
 from utils.qt_widgets import configure_qt_application, on_layout_metrics_change, set_compact_table_rows
@@ -62,6 +63,9 @@ class UnicodeInspector(QWidget, Ui_UnicodeInspector):
     def __init__(self, text: str) -> None:
         super().__init__()
         self.setupUi(self)
+        ButtonIcon.PASTE.apply_to(self.paste_button)
+        ButtonIcon.CLEAR.apply_to(self.clear_button)
+        ButtonIcon.COPY.apply_to(self.copy_original_button, self.copy_rows_button, self.copy_report_button)
         self.paste_button.clicked.connect(self.paste)
         self.clear_button.clicked.connect(lambda: self.set_text(""))
         self.analyze_button.clicked.connect(self.analyze)

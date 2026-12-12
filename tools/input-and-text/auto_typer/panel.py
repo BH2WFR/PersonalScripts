@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_clipboard import original_mime_text
 from utils.qt_styles import set_text_style
 from utils.qt_widgets import configure_qt_application
@@ -27,6 +28,10 @@ class TypingPanel(QWidget, Ui_TypingPanel):
                          | Qt.WindowType.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setupUi(self)
+        ButtonIcon.PASTE.apply_to(self.paste)
+        ButtonIcon.EDIT.apply_to(self.edit)
+        ButtonIcon.KEYBOARD.apply_to(self.start)
+        ButtonIcon.STOP.apply_to(self.stop)
         self._key_sender: Sender = sender
         self.recipient = 0
         self.sent = 0

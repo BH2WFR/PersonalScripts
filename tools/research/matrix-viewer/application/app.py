@@ -53,6 +53,7 @@ from typing import Protocol, cast
 
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_styles import color_swatch_icon
 from utils.qt_widgets import configure_qt_application
 
@@ -239,6 +240,11 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self._rebuild.timeout.connect(self._request_frame)
 
         self.setupUi(self)
+        ButtonIcon.OPEN.apply_to(self.open_file_button)
+        ButtonIcon.FIT.apply_to(self.fit_views_button)
+        ButtonIcon.APPLY.apply_to(self.crop_apply, self.viewer_controls_apply_filter)
+        ButtonIcon.RESET.apply_to(self.crop_reset)
+        ButtonIcon.REVERT.apply_to(self.revert_value_bounds)
         self.right_layout = self.right_panel.right_layout
         self.vertical = self.right_panel.vertical
         self.tabs = self.right_panel.tabs
@@ -355,6 +361,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         display_box = QtWidgets.QGroupBox(self.appearance_storage)
         color_settings_ui = Ui_ColorSettings()
         color_settings_ui.setupUi(display_box)
+        ButtonIcon.RESET.apply_to(color_settings_ui.reset_limits)
         display = color_settings_ui.display
         self.display_box, self.display_form = display_box, display
         self.db_floor.setRange(-600, -1)
@@ -558,6 +565,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.export_box = QtWidgets.QGroupBox()
         ui = Ui_ExportControls()
         ui.setupUi(self.export_box)
+        ButtonIcon.SAVE_AS.apply_to(ui.export_save)
         self.export_form = ui.export_form
         self.export_target = ui.export_target
         self.export_target.addItems([target.value for target in ExportTarget])

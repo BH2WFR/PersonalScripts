@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from utils import ConfigStore
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_region_frame import RegionFrame
 from utils.qt_widgets import NoWheelSpinBox, configure_qt_application
 
@@ -74,6 +75,7 @@ class Mask(RegionFrame):
         layout.addWidget(QLabel("Opacity"), 1, 0)
         layout.addWidget(opacity, 1, 1)
         reset = QPushButton("Reset")
+        ButtonIcon.RESET.apply_to(reset)
         reset.setToolTip("Restore 100% opacity")
         reset.clicked.connect(lambda: opacity.setValue(FULL_OPACITY))
         layout.addWidget(reset, 1, 2)

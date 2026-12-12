@@ -2,6 +2,7 @@
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from utils import *
+from utils.qt_button_icons import ButtonIcon
 from .engine import _Embedding
 from .model import ReplacementRule
 from .ui_settings import Ui_RulePanel
@@ -28,6 +29,8 @@ class RulePanel(QtWidgets.QWidget, Ui_RulePanel):
         self._selected_face: FontFace | None = None
         self._loading = False
         self.setupUi(self)
+        ButtonIcon.OPEN.apply_to(self.file_button)
+        ButtonIcon.ADD.apply_to(self.add)
 
         self.names.setPlaceholderText("All fonts; or PDF names separated by ;")
         self.names.setToolTip("Exact original PDF font names, without the subset prefix. Separate names with semicolons. Blank matches all fonts.")

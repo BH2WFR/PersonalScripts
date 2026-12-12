@@ -19,8 +19,8 @@ from utils import *  # noqa: E402
 
 HELP = """LINK UTILITIES
 
-Create and mirror filesystem links, check their immediate targets and choose new
-destinations. Scans flag cycles among scanned links. Windows can also correct mismatched link types.
+Create a named link to one file or folder, create links in batches, or mirror a directory.
+Scan immediate targets and link cycles, and retarget broken links. Windows also supports link type repair.
 
 Requirements:
   PySide6. Windows can request administrator privileges for individual file operations.

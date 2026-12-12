@@ -2,6 +2,7 @@
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from utils.qt_button_icons import ButtonIcon
 from .capture import CaptureDialog
 from .catalog import choices, key_label, parse_key
 from .ui_key_picker import Ui_KeyPicker
@@ -113,6 +114,7 @@ class KeyPicker(QtWidgets.QWidget, Ui_KeyPicker):
         super().__init__(parent)
         self.allow_disable = allow_disable
         self.setupUi(self)
+        ButtonIcon.KEYBOARD.apply_to(self.capture_button)
         self.combo.setInsertPolicy(QtWidgets.QComboBox.InsertPolicy.NoInsert)
         self.combo.setMaxVisibleItems(18)
         if allow_disable:

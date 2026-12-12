@@ -10,6 +10,7 @@ from stat import S_ISREG
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from utils import *
+from utils.qt_button_icons import ButtonIcon
 from utils.gui_colors import TextColor
 from utils.qt_styles import on_theme_change, set_button_style, theme_text_color
 from utils.qt_widgets import configure_qt_application
@@ -42,6 +43,9 @@ class BatchWindow(QtWidgets.QWidget):
         super().__init__()
         self.ui = ui = Ui_BatchWindow()
         ui.setupUi(self)
+        ButtonIcon.ADD.apply_to(ui.add)
+        ButtonIcon.REMOVE.apply_to(ui.remove, ui.remove_all)
+        ButtonIcon.SELECT_ALL.apply_to(ui.select_all)
         self.runner = JobRunner(entry, self)
         self.rows: dict[Path, QtWidgets.QTreeWidgetItem] = {}
         self.pending_items: list[QtWidgets.QTreeWidgetItem] = []

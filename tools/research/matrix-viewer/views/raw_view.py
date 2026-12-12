@@ -12,6 +12,7 @@ Requirements: PySide6 and numpy. Usage: embedded as the Raw data tab.
 from typing import cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_widgets import set_compact_table_rows
 
 from ..core.data_model import Frame, ImageMember, ImageSource, IndexArray, SourceArray
@@ -177,6 +178,7 @@ class RawDataView(QtWidgets.QWidget, Ui_RawDataView):
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self.setupUi(self)
+        ButtonIcon.COPY.apply_to(self.form_copy)
         self.frame: Frame | None = None
         self.source_name = ""
         self.hex_checkbox.setVisible(False)

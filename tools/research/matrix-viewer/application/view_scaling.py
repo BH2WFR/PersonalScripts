@@ -33,6 +33,7 @@ import numpy as np
 from PySide6 import QtCore, QtWidgets
 from pyqtgraph.graphicsItems.ViewBox.ViewBox import ViewBox
 
+from utils.qt_button_icons import ButtonIcon
 from ..core.data_model import ViewMode
 from ..views.figure_export import FigureView
 from ..views.image_view import IMAGE_FIT_PADDING
@@ -446,6 +447,7 @@ class ScalingDialog(QtWidgets.QDialog, Ui_ScalingDialog):
     def __init__(self, controller: ViewScaling, view: FigureView) -> None:
         super().__init__(controller.window)
         self.setupUi(self)
+        ButtonIcon.APPLY.apply_to(self.form_auto, self.form_apply, self.apply_geometry, self.apply_colors)
         self.controller, self.view = controller, view
         self.setWindowTitle(f"Scaling — {view.value}")
         self.setModal(True)

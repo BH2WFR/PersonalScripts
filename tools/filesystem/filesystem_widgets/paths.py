@@ -42,6 +42,7 @@ class DirectoryPicker(W.QWidget):
         self.edit = DirectoryEdit(self)
         self.edit.setPlaceholderText("Enter, choose or drop a folder")
         button = W.QPushButton("Browse…", self)
+        button.setIcon(self.style().standardIcon(W.QStyle.StandardPixmap.SP_DirOpenIcon))
         button.clicked.connect(self.browse)
         layout = W.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

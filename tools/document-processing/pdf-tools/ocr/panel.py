@@ -3,6 +3,7 @@
 import numpy as np
 from collections.abc import Sequence
 from PySide6 import QtCore, QtGui, QtWidgets
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_styles import color_swatch_icon
 from utils.qt_widgets import NoWheelSpinBox, NoWheelDoubleSpinBox, on_layout_metrics_change, with_cjk_fallbacks
 from .models import inventory
@@ -25,6 +26,9 @@ class OcrSettingsTabs(QtWidgets.QTabWidget, Ui_SettingsPanel):
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self.setupUi(self)
+        ButtonIcon.ADD.apply_to(self.add_pages, self.add_current)
+        ButtonIcon.REMOVE.apply_to(self.remove_pages)
+        ButtonIcon.CLEAR.apply_to(self.clear_pages)
 
     def configure(self, settings: Settings, *, images: bool = False) -> None:
         """Initialize the form once with the saved settings for this OCR tool."""

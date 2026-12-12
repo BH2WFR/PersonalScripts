@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_styles import set_button_style, on_theme_change, theme_text_color, theme_tint
 from utils.qt_widgets import configure_qt_application
 from utils import *
@@ -68,6 +69,8 @@ class SplitWindow(QtWidgets.QMainWindow, Ui_SplitWindow):
 
     def _build(self) -> None:
         self.setupUi(self)
+        ButtonIcon.OPEN.apply_to(self.open_button)
+        ButtonIcon.CLOSE.apply_to(self.close_button)
         self.open_button.clicked.connect(self._open_dialog)
         self.close_button.clicked.connect(self._close_pdf)
         self.page_info.setTextFormat(QtCore.Qt.TextFormat.PlainText)

@@ -25,8 +25,10 @@ class RetargetDialog(W.QDialog):
         self.destination.setPlaceholderText("New destination")
         row.addWidget(self.destination)
         self.directory = os.path.dirname(link.path)
+        icons = W.QStyle.StandardPixmap
         for label, folder in (("File…", False), ("Folder…", True)):
             button = W.QPushButton(label, self)
+            button.setIcon(self.style().standardIcon(icons.SP_DirOpenIcon if folder else icons.SP_FileIcon))
             button.clicked.connect(lambda checked=False, folder=folder: self.browse(folder))
             row.addWidget(button)
         self.relative = W.QCheckBox("Store the path relative to the link", self)

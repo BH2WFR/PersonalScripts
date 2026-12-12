@@ -110,6 +110,7 @@ from typing import TYPE_CHECKING, cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_file_drops import FileDropTarget
 
 from .app import FILE_FILTER
@@ -363,6 +364,7 @@ class WorkspaceWindow(ChannelWindow):
         self.add_file_action.triggered.connect(self._choose_overlay)
         self.addAction(self.add_file_action)
         self.add_overlay.setDefaultAction(self.add_file_action)
+        ButtonIcon.OPEN.apply_to(self.add_overlay)
         self.add_overlay.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         file_menu = QtWidgets.QMenu(self.add_overlay)
         file_menu.addActions([self.add_file_action, self.open_file_action])
@@ -378,6 +380,7 @@ class WorkspaceWindow(ChannelWindow):
         self.remove_action.setToolTip("Close the highlighted matrices and all their channels.")
         self.remove_action.triggered.connect(self._remove_selected)
         self.remove_matrix.setDefaultAction(self.remove_action)
+        ButtonIcon.CLOSE.apply_to(self.remove_matrix)
         self.remove_matrix.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self.remove_all = QtGui.QAction("Close all", self)
         self.remove_all.triggered.connect(self._remove_all)
@@ -966,6 +969,7 @@ class WorkspaceWindow(ChannelWindow):
                 layout.addWidget(QtWidgets.QLabel("Matrix to replace:"), row, 0, 1, 2)
                 layout.addWidget(target, row + 1, 0, 1, layout.columnCount())
         new_button = dialog.addButton("Open as new matrix", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        ButtonIcon.OPEN.apply_to(new_button)
         replace_button = dialog.addButton("Replace", QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
         skip_button = dialog.addButton("Do not open", QtWidgets.QMessageBox.ButtonRole.RejectRole)
         dialog.setDefaultButton(skip_button)

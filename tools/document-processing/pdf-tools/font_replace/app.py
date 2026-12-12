@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from utils.qt_button_icons import ButtonIcon
 from utils.qt_styles import set_button_style, color_swatch_icon, set_text_style
 from utils.qt_widgets import configure_qt_application
 from utils import *
@@ -79,6 +80,10 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
 
     def _build(self) -> None:
         self.setupUi(self)
+        ButtonIcon.OPEN.apply_to(self.open_button)
+        ButtonIcon.CLOSE.apply_to(self.close_button)
+        ButtonIcon.REMOVE.apply_to(self.delete_button)
+        ButtonIcon.CLEAR.apply_to(self.clear_button)
         self.open_button.clicked.connect(self._open_dialog)
         self.close_button.clicked.connect(self._close_pdf)
         self.rule_list.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
