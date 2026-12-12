@@ -40,6 +40,7 @@ class Ui_MainWindow(object):
         self.createLayout.setObjectName(u"createLayout")
         self.createLayout.setContentsMargins(6, 3, 6, 6)
         self.sourcesBar = QHBoxLayout()
+        self.sourcesBar.setSpacing(6)
         self.sourcesBar.setObjectName(u"sourcesBar")
         self.addFolders = QPushButton(self.createPage)
         self.addFolders.setObjectName(u"addFolders")
@@ -79,7 +80,9 @@ class Ui_MainWindow(object):
         self.folderGroup = QGroupBox(self.createPage)
         self.folderGroup.setObjectName(u"folderGroup")
         self.folderLayout = QVBoxLayout(self.folderGroup)
+        self.folderLayout.setSpacing(4)
         self.folderLayout.setObjectName(u"folderLayout")
+        self.folderLayout.setContentsMargins(3, 3, 3, 3)
         self.folderList = PathList(self.folderGroup)
         self.folderList.setObjectName(u"folderList")
 
@@ -106,7 +109,9 @@ class Ui_MainWindow(object):
         self.fileGroup = QGroupBox(self.createPage)
         self.fileGroup.setObjectName(u"fileGroup")
         self.fileLayout = QVBoxLayout(self.fileGroup)
+        self.fileLayout.setSpacing(4)
         self.fileLayout.setObjectName(u"fileLayout")
+        self.fileLayout.setContentsMargins(3, -1, 3, 3)
         self.fileList = PathList(self.fileGroup)
         self.fileList.setObjectName(u"fileList")
 
@@ -133,45 +138,55 @@ class Ui_MainWindow(object):
 
         self.createLayout.addLayout(self.sourcesRow)
 
+        self.operationGroup = QGroupBox(self.createPage)
+        self.operationGroup.setObjectName(u"operationGroup")
+        self.operationLayout = QVBoxLayout(self.operationGroup)
+        self.operationLayout.setSpacing(5)
+        self.operationLayout.setObjectName(u"operationLayout")
+        self.operationLayout.setContentsMargins(5, 3, 5, 3)
         self.destinationRow = QHBoxLayout()
         self.destinationRow.setObjectName(u"destinationRow")
-        self.destLabel = QLabel(self.createPage)
+        self.destLabel = QLabel(self.operationGroup)
         self.destLabel.setObjectName(u"destLabel")
 
         self.destinationRow.addWidget(self.destLabel)
 
-        self.destination = DirectoryPicker(self.createPage)
+        self.destination = DirectoryPicker(self.operationGroup)
         self.destination.setObjectName(u"destination")
 
         self.destinationRow.addWidget(self.destination)
 
 
-        self.createLayout.addLayout(self.destinationRow)
+        self.operationLayout.addLayout(self.destinationRow)
 
         self.createActions = QHBoxLayout()
+        self.createActions.setSpacing(6)
         self.createActions.setObjectName(u"createActions")
-        self.pathModeLabel = QLabel(self.createPage)
+        self.pathModeLabel = QLabel(self.operationGroup)
         self.pathModeLabel.setObjectName(u"pathModeLabel")
 
         self.createActions.addWidget(self.pathModeLabel)
 
-        self.pathMode = QComboBox(self.createPage)
+        self.pathMode = QComboBox(self.operationGroup)
         self.pathMode.setObjectName(u"pathMode")
 
         self.createActions.addWidget(self.pathMode)
 
-        self.openOutput = QCheckBox(self.createPage)
+        self.openOutput = QCheckBox(self.operationGroup)
         self.openOutput.setObjectName(u"openOutput")
 
         self.createActions.addWidget(self.openOutput)
 
-        self.create = QPushButton(self.createPage)
+        self.create = QPushButton(self.operationGroup)
         self.create.setObjectName(u"create")
 
         self.createActions.addWidget(self.create)
 
 
-        self.createLayout.addLayout(self.createActions)
+        self.operationLayout.addLayout(self.createActions)
+
+
+        self.createLayout.addWidget(self.operationGroup)
 
         self.creationResults = QTableView(self.createPage)
         self.creationResults.setObjectName(u"creationResults")
@@ -213,6 +228,7 @@ class Ui_MainWindow(object):
         self.folderTypeLabel.setText(QCoreApplication.translate("MainWindow", u"Link type", None))
         self.fileGroup.setTitle(QCoreApplication.translate("MainWindow", u"Files", None))
         self.fileTypeLabel.setText(QCoreApplication.translate("MainWindow", u"Link type", None))
+        self.operationGroup.setTitle(QCoreApplication.translate("MainWindow", u"Operation", None))
         self.destLabel.setText(QCoreApplication.translate("MainWindow", u"Create links in", None))
         self.pathModeLabel.setText(QCoreApplication.translate("MainWindow", u"Target path", None))
         self.openOutput.setText(QCoreApplication.translate("MainWindow", u"Open output folder after creation", None))

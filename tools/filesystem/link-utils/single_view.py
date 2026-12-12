@@ -126,7 +126,6 @@ class SinglePage(W.QWidget):
         ui.folderTypeLabel.setVisible(show_folder_type)
         ui.folderType.setVisible(show_folder_type)
         ui.folderType.setEnabled(show_folder_type and bool(sources.directories) and len(DIRECTORY_LINK_TYPES) > 1)
-        ui.creationResults.setVisible(not direct)
         self.results.replace([])
         self.update_types()
         if not direct:
@@ -172,8 +171,8 @@ class SinglePage(W.QWidget):
         open_output = ui.openOutput.isChecked()
 
         def done(results: list[CreationResult]) -> None:
+            created, skipped, failed = self.results.display(results)
             if not direct:
-                created, skipped, failed = self.results.display(results)
                 ui.result.setText(f"Links created: {created}. Skipped: {skipped}. Failed: {failed}.")
                 if open_output and os.path.isdir(destination):
                     G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(destination))

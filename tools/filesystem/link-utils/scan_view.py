@@ -23,6 +23,11 @@ if TYPE_CHECKING:
 
 
 REPAIRABLE = "auto-repairable"
+TYPE_COLORS: dict[str, TextColor] = {
+    LinkType.HARDLINK.name: "magenta",
+    LinkType.SYMLINKD.name: "green",
+    LinkType.JUNCTION.name: "blue",
+}
 
 
 def describe(link: LinkInfo, status: str = "") -> tuple[str, ...]:
@@ -38,23 +43,26 @@ def describe(link: LinkInfo, status: str = "") -> tuple[str, ...]:
     return (link.path, link.kind.name, link.target, str(link.hardlink_count) if link.kind is LinkType.HARDLINK else "", status)
 
 
-class StatusDelegate(W.QStyledItemDelegate):
-    """Emphasize broken statuses while keeping the native selection palette."""
+class ScanResultDelegate(W.QStyledItemDelegate):
+    """Color link types, targets and statuses using the current window theme."""
 
     def initStyleOption(self, option: W.QStyleOptionViewItem, index: C.QModelIndex | C.QPersistentModelIndex) -> None:
         super().initStyleOption(option, index)
-        status = option.text if index.column() == 4 else index.sibling(index.row(), 4).data()
+        column = index.column()
         color: TextColor | None = None
-        if index.column() == 4 and status.startswith("Broken"):
+        if column == 1:
+            color = TYPE_COLORS.get(option.text)
+        elif column == 4 and option.text.startswith("Broken"):
             option.font.setBold(True)
             option.fontMetrics = G.QFontMetrics(option.font)
-            color = "orange" if REPAIRABLE in status else "red"
-        elif index.column() == 2 and option.text and status != "Removed":
+            color = "orange" if REPAIRABLE in option.text else "red"
+        elif column == 2 and option.text:
+            status = index.sibling(index.row(), 4).data()
             if REPAIRABLE in status:
                 color = "orange"
             elif status.startswith("Broken"):
                 color = "red"
-            elif not os.path.isabs(option.text):
+            elif status != "Removed" and not os.path.isabs(option.text):
                 color = "blue"
         state = W.QStyle.StateFlag
         if color and option.state & state.State_Enabled and not option.state & state.State_Selected:
@@ -85,8 +93,8 @@ class ScanPage(W.QWidget):
         self.proxy.setSourceModel(self.table)
         self.proxy.setFilterKeyColumn(4)
         ui.results.setModel(self.proxy)
-        for column in (2, 4):
-            ui.results.setItemDelegateForColumn(column, StatusDelegate(ui.results))
+        for column in (1, 2, 4):
+            ui.results.setItemDelegateForColumn(column, ScanResultDelegate(ui.results))
         on_theme_change(ui.results, ui.results.viewport().update)
         ui.results.setContextMenuPolicy(C.Qt.ContextMenuPolicy.CustomContextMenu)
         ui.results.customContextMenuRequested.connect(self.show_menu)

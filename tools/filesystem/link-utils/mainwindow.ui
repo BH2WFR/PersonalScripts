@@ -42,6 +42,9 @@
         </property>
         <item>
          <layout class="QHBoxLayout" name="sourcesBar">
+          <property name="spacing">
+           <number>6</number>
+          </property>
           <item>
            <widget class="QPushButton" name="addFolders">
             <property name="text">
@@ -97,6 +100,21 @@
              <string>Folders</string>
             </property>
             <layout class="QVBoxLayout" name="folderLayout">
+             <property name="spacing">
+              <number>4</number>
+             </property>
+             <property name="leftMargin">
+              <number>3</number>
+             </property>
+             <property name="topMargin">
+              <number>3</number>
+             </property>
+             <property name="rightMargin">
+              <number>3</number>
+             </property>
+             <property name="bottomMargin">
+              <number>3</number>
+             </property>
              <item>
               <widget class="PathList" name="folderList"/>
              </item>
@@ -123,6 +141,18 @@
              <string>Files</string>
             </property>
             <layout class="QVBoxLayout" name="fileLayout">
+             <property name="spacing">
+              <number>4</number>
+             </property>
+             <property name="leftMargin">
+              <number>3</number>
+             </property>
+             <property name="rightMargin">
+              <number>3</number>
+             </property>
+             <property name="bottomMargin">
+              <number>3</number>
+             </property>
              <item>
               <widget class="PathList" name="fileList"/>
              </item>
@@ -146,46 +176,73 @@
          </layout>
         </item>
         <item>
-         <layout class="QHBoxLayout" name="destinationRow">
-          <item>
-           <widget class="QLabel" name="destLabel">
-            <property name="text">
-             <string>Create links in</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="DirectoryPicker" name="destination" native="true"/>
-          </item>
-         </layout>
-        </item>
-        <item>
-         <layout class="QHBoxLayout" name="createActions">
-          <item>
-           <widget class="QLabel" name="pathModeLabel">
-            <property name="text">
-             <string>Target path</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QComboBox" name="pathMode"/>
-          </item>
-          <item>
-           <widget class="QCheckBox" name="openOutput">
-            <property name="text">
-             <string>Open output folder after creation</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QPushButton" name="create">
-            <property name="text">
-             <string>Create links…</string>
-            </property>
-           </widget>
-          </item>
-         </layout>
+         <widget class="QGroupBox" name="operationGroup">
+          <property name="title">
+           <string>Operation</string>
+          </property>
+          <layout class="QVBoxLayout" name="operationLayout">
+           <property name="spacing">
+            <number>5</number>
+           </property>
+           <property name="leftMargin">
+            <number>5</number>
+           </property>
+           <property name="topMargin">
+            <number>3</number>
+           </property>
+           <property name="rightMargin">
+            <number>5</number>
+           </property>
+           <property name="bottomMargin">
+            <number>3</number>
+           </property>
+           <item>
+            <layout class="QHBoxLayout" name="destinationRow">
+             <item>
+              <widget class="QLabel" name="destLabel">
+               <property name="text">
+                <string>Create links in</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="DirectoryPicker" name="destination" native="true"/>
+             </item>
+            </layout>
+           </item>
+           <item>
+            <layout class="QHBoxLayout" name="createActions">
+             <property name="spacing">
+              <number>6</number>
+             </property>
+             <item>
+              <widget class="QLabel" name="pathModeLabel">
+               <property name="text">
+                <string>Target path</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QComboBox" name="pathMode"/>
+             </item>
+             <item>
+              <widget class="QCheckBox" name="openOutput">
+               <property name="text">
+                <string>Open output folder after creation</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="create">
+               <property name="text">
+                <string>Create links…</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </item>
+          </layout>
+         </widget>
         </item>
         <item>
          <widget class="QTableView" name="creationResults"/>
