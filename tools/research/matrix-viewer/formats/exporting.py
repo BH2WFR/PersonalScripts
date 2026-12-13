@@ -1,9 +1,9 @@
 """Prepare full-resolution arrays, numeric files and grayscale/color images.
 
-PNG preserves RGB/RGBA/MA uint8 channel values without per-channel normalization.
-Scalar matrices retain normalized grayscale output; BMP supports RGB only.
+Image samples use the same explicit input range for every channel, including alpha.
+Only non-image matrices use min/max normalization for grayscale output.
 
-Requirements: numpy, scipy, Pillow and openpyxl (already used by the viewer).
+Requirements: numpy, scipy, Pillow, openpyxl, OpenCV and VTK for multichannel 16-bit PNG.
 Usage: imported by app; functions never modify source arrays or open dialogs.
 """
 
@@ -20,10 +20,17 @@ from PIL import Image
 from scipy.io import savemat
 
 from ..core.coordinates import coordinate_table
+from ..core.array_types import ColorArray
+from ..core.mesh_geometry import MeshTopology
+from .ply_export import serialize_ply
 from ..core.data_model import (Array, Crop, Document, ExportMode, FilterMode, Frame, RealArray,
                          Selection, ViewMode, apply_value_limits, export_array, prepare_frame)
 from .excel_io import serialize_excel
 from ..processing.normalization import Normalization, normalize_values
+
+
+UINT16_PER_BYTE = 65535 // 255
+IMAGE_BLOCK_SAMPLES = 1 << 20
 
 
 class ExportTarget(StrEnum):
@@ -58,6 +65,34 @@ class ExportFormat(StrEnum):
     BMP = "bmp"
 
 
+class ImageDepth(StrEnum):
+    """Per-channel storage choices for image files."""
+
+    UINT16 = "uint16 (16 bits per channel)"
+    UINT8 = "uint8 (8 bits per channel)"
+
+
+def image_depths(dtype: np.dtype[np.generic], format_: ExportFormat) -> tuple[ImageDepth, ...]:
+    """List output depths with the default first, preserving integer precision."""
+    if dtype == np.uint16 and format_ == ExportFormat.PNG:
+        return ImageDepth.UINT16, ImageDepth.UINT8
+    if dtype.kind == "f" and format_ == ExportFormat.PNG:
+        return ImageDepth.UINT8, ImageDepth.UINT16
+    return (ImageDepth.UINT8,)
+
+
+@dataclass(frozen=True)
+class ImageRange:
+    """Finite float samples at these limits map to black and full scale."""
+
+    lower: float = 0.0
+    upper: float = 1.0
+
+    def __post_init__(self) -> None:
+        if not (math.isfinite(self.lower) and math.isfinite(self.upper) and self.lower < self.upper):
+            raise ValueError("Enter finite limits with the minimum below the maximum.")
+
+
 @dataclass(frozen=True)
 class ExportOptions:
     """Export choices captured before any modal dialog or background work."""
@@ -74,10 +109,25 @@ class ExportOptions:
 
 @dataclass(frozen=True)
 class ExportSnapshot:
-    """Owned array and descriptive name, isolated from subsequent GUI changes."""
+    """Owned values with original image units or model attributes in vertex order."""
 
     values: Array
     stem: str
+    vertex_colors: ColorArray | None = None
+    topology: MeshTopology | None = None
+    image_dtype: np.dtype[np.generic] | None = None
+    image_depth: ImageDepth | None = None
+    image_range: ImageRange = ImageRange()
+
+    def serialize(self, format_: ExportFormat, *, include_colors: bool = True) -> bytes:
+        """Encode numeric data, image samples or geometry with the captured settings."""
+        if format_ == ExportFormat.PLY:
+            mesh = self.topology
+            if mesh is not None and not include_colors:
+                mesh = mesh.without_colors()
+            return serialize_ply(self.values, mesh, self.vertex_colors if include_colors else None)
+        return serialize_array(self.values, format_, image_dtype=self.image_dtype,
+                               image_depth=self.image_depth, image_range=self.image_range)
 
 
 def prepare_export(document: Document, selection: Selection, frame: Frame,
@@ -105,6 +155,8 @@ def prepare_export(document: Document, selection: Selection, frame: Frame,
     cloud = False
     xy = False
     selected = frame
+    vertex_colors = None
+    topology = None
     if not document.supports_crop:
         options = replace(options, crop_xy=False, bound_values=False)
     all_channels = options.preserve_channels and options.target != ExportTarget.SLICE
@@ -211,9 +263,30 @@ def prepare_export(document: Document, selection: Selection, frame: Frame,
                                        cast(RealArray, values).ravel()))
         else:
             raise ValueError("Point-cloud export requires a real 2D matrix or an XYZ view.")
-        table = table[np.all(np.isfinite(table), axis=1)]
+        finite = np.all(np.isfinite(table), axis=1)
+        complete = bool(finite.all())
+        if not complete:
+            table = table[finite]
         if not len(table):
             raise ValueError("No finite points remain to export.")
+        if cloud and selection.coordinate_axis == 1 and options.layout == ExportLayout.XYZ_COLUMNS:
+            vertex_colors, topology = document.vertex_colors, document.topology
+            count = len(document.array)
+            if len(table) != count and (vertex_colors is not None or topology is not None):
+                # Original ignores the current crop. A result can have a sparse
+                # source-row map even before nonfinite and hidden Z rows drop.
+                original = options.target == ExportTarget.ORIGINAL
+                source_ids = None if original else selected.point_source_indices
+                if source_ids is None:
+                    rows = np.flatnonzero(finite).astype(np.int64, copy=False)
+                    if not original:
+                        rows += selected.x_start
+                else:
+                    rows = source_ids if complete else source_ids[finite]
+                if vertex_colors is not None:
+                    vertex_colors = vertex_colors[rows]
+                if topology is not None:
+                    topology = topology.remapped(count, rows)
         values = table.T if options.layout == ExportLayout.XYZ_ROWS else table
         parts.append("xyz-rows" if options.layout == ExportLayout.XYZ_ROWS else "xyz-columns")
     elif options.layout != ExportLayout.ARRAY:
@@ -221,7 +294,8 @@ def prepare_export(document: Document, selection: Selection, frame: Frame,
     stem = re.sub(r'[^\w.\-]+', "_", "_".join(parts)).strip(". _")[:180]
     # All branches already own their buffers (slice/transpose views reference
     # those copies). Avoid another full-size copy for large XYZ exports.
-    return ExportSnapshot(values, stem or "matrix_export")
+    image_dtype = document.image_source.pixels.dtype if document.image_source is not None else None
+    return ExportSnapshot(values, stem or "matrix_export", vertex_colors, topology, image_dtype=image_dtype)
 
 
 def output_paths(path: Path, values: Array, format_: ExportFormat) -> tuple[Path, ...]:
@@ -240,12 +314,18 @@ def output_paths(path: Path, values: Array, format_: ExportFormat) -> tuple[Path
     return (path,)
 
 
-def serialize_array(values: Array, format_: ExportFormat) -> bytes:
+def serialize_array(values: Array, format_: ExportFormat, *,
+                    image_dtype: np.dtype[np.generic] | None = None,
+                    image_depth: ImageDepth | None = None, image_range: ImageRange = ImageRange()) -> bytes:
     """Serialize a numeric array without silently discarding complex components.
 
     Args:
         values: Numeric snapshot; complex text must be split by the caller.
-        format_: NPY, MATLAB Level 5, XLSX, CSV/TXT, XYZ PLY, or normalized PNG/BMP.
+        format_: NPY, MATLAB Level 5, XLSX, CSV/TXT, XYZ PLY, PNG or BMP.
+        image_dtype: Decoded image dtype before channel calculations or bounds.
+            Without it, a 2D array is a numeric matrix for grayscale visualization.
+        image_depth: Requested image depth. Defaults to 8 bits for floats and BMP.
+        image_range: Fixed input interval for float images, including alpha.
 
     Returns:
         Complete file contents. MAT/XLSX store 'matrix' and 1D as a column.
@@ -256,26 +336,7 @@ def serialize_array(values: Array, format_: ExportFormat) -> bytes:
             precision, or unsupported format. Use NPY for exact arbitrary dtypes.
     """
     if format_ == ExportFormat.PLY:
-        if values.ndim != 2 or values.shape[1] != 3 or not len(values) or values.dtype.kind not in "biuf":
-            raise ValueError("PLY point-cloud export requires a nonempty N × 3 real XYZ table.")
-        if not np.isfinite(values).all():
-            raise ValueError("PLY export requires finite XYZ coordinates.")
-        kind = values.dtype.kind
-        types = {"i1": "char", "i2": "short", "i4": "int", "u1": "uchar", "u2": "ushort", "u4": "uint",
-                 "f4": "float", "f8": "double"}
-        code = "u1" if kind == "b" else f"{kind}{values.dtype.itemsize}"
-        if code not in types:
-            code = "f4" if code == "f2" else "f8"
-        coordinates = np.ascontiguousarray(values, dtype="<" + code)
-        if not np.can_cast(values.dtype, coordinates.dtype, casting="safe") or (kind in "iu" and values.dtype.itemsize > 4):
-            with np.errstate(invalid="ignore", over="ignore"):
-                if not np.array_equal(coordinates.astype(values.dtype), values):
-                    raise ValueError("These coordinates exceed the precision of PLY. Use NPY to preserve them.")
-        buffer = BytesIO()
-        properties = "".join(f"property {types[code]} {axis}\n" for axis in "xyz")
-        buffer.write(f"ply\nformat binary_little_endian 1.0\nelement vertex {len(values)}\n{properties}end_header\n".encode("ascii"))
-        buffer.write(memoryview(coordinates).cast("B"))
-        return buffer.getvalue()
+        return serialize_ply(values)
     if format_ == ExportFormat.NPY:
         buffer = BytesIO()
         np.save(buffer, values, allow_pickle=False)
@@ -288,14 +349,24 @@ def serialize_array(values: Array, format_: ExportFormat) -> bytes:
     if format_ == ExportFormat.XLSX:
         return serialize_excel((("matrix", values),))
     if format_ in (ExportFormat.PNG, ExportFormat.BMP):
-        if values.ndim == 3 and values.shape[-1] in (2, 3, 4):
-            if values.dtype != np.uint8:
-                raise ValueError("Color PNG/BMP requires uint8 pixels. Disable value bounds or export the original image.")
-            if format_ == ExportFormat.BMP and values.shape[-1] != 3:
-                raise ValueError("Use PNG to preserve monochrome-alpha or RGBA channels.")
-            pixels = values
-        else:
+        if image_dtype is None and values.ndim == 3 and values.dtype in (np.uint8, np.uint16):
+            image_dtype = values.dtype
+        pixels: RealArray
+        if image_dtype is None:
             pixels = normalized_grayscale(values)
+        else:
+            channels = 1 if values.ndim == 2 else values.shape[-1] if values.ndim == 3 else 0
+            if not values.size or values.dtype.kind not in "iuf" or (values.ndim == 3 and channels == 1):
+                raise ValueError("Expected nonempty real M, MA, RGB or RGBA pixels.")
+            issue = image_export_error(image_dtype, channels, format_)
+            if issue:
+                raise ValueError(issue)
+            depths = image_depths(image_dtype, format_)
+            if image_depth is not None and image_depth not in depths:
+                raise ValueError("16-bit output requires a uint16 or floating-point image and PNG format.")
+            pixels = _image_pixels(cast(RealArray, values), image_dtype, image_depth or depths[0], image_range)
+            if pixels.dtype == np.uint16 and channels > 1:
+                return _multichannel_png16(pixels)
         buffer = BytesIO()
         Image.fromarray(pixels).save(buffer, format=format_.value.upper())
         return buffer.getvalue()
@@ -314,6 +385,78 @@ def serialize_array(values: Array, format_: ExportFormat) -> bytes:
     np.savetxt(text, values, fmt=f"%.{precision}g" if precision else "%d",
                delimiter="," if format_ == ExportFormat.CSV else "\t")
     return text.getvalue().encode("utf-8")
+
+
+def image_export_error(dtype: np.dtype[np.generic], channels: int, format_: ExportFormat) -> str | None:
+    """Return the image encoder restriction for the dialog and worker, if any."""
+    if channels not in (1, 2, 3, 4) or (dtype.kind != "f" and dtype not in (np.uint8, np.uint16)):
+        return "Expected uint8, uint16 or floating-point M, MA, RGB or RGBA pixels."
+    if format_ == ExportFormat.BMP and channels in (2, 4):
+        return "Use PNG to preserve alpha. BMP supports only 8-bit grayscale or RGB."
+    return None
+
+
+def _image_pixels(values: RealArray, source_dtype: np.dtype[np.generic], depth: ImageDepth,
+                  image_range: ImageRange) -> RealArray:
+    """Keep integer units even when bounds or luminance promoted values to float."""
+    output = np.uint16 if depth == ImageDepth.UINT16 else np.uint8
+    if values.dtype == source_dtype and source_dtype == output:
+        return values
+    if values.dtype == np.uint16 and source_dtype == np.uint16 and output == np.uint8:
+        # Unsigned inputs need no clipping. OpenCV rounds directly into the output.
+        import cv2
+
+        return cast(RealArray, cv2.convertScaleAbs(values, alpha=1 / UINT16_PER_BYTE))
+    floating = source_dtype.kind == "f"
+    low = image_range.lower if floating else 0.0
+    high = image_range.upper if floating else 65535.0 if source_dtype == np.uint16 else 255.0
+    full_scale = 65535 if depth == ImageDepth.UINT16 else 255
+    # Opposite finite endpoints may have an infinite difference in float64.
+    halve = not math.isfinite(high - low)
+    origin = low * 0.5 if halve else low
+    span = high * 0.5 - origin if halve else high - low
+    pixels = np.empty(values.shape, dtype=output)
+    # Work in row blocks to limit scratch space for full-resolution float images.
+    rows = max(1, IMAGE_BLOCK_SAMPLES // (values.size // len(values)))
+    for start in range(0, len(values), rows):
+        block = slice(start, start + rows)
+        scaled = np.fmax(values[block], low, dtype=np.float64)  # Hidden/NaN samples become zero.
+        np.minimum(scaled, high, out=scaled)
+        if floating:
+            if halve:
+                scaled *= 0.5
+            if origin:
+                scaled -= origin
+            if span != full_scale:
+                if span != 1:
+                    scaled /= span
+                scaled *= full_scale
+        elif source_dtype == np.uint16 and output == np.uint8:
+            scaled /= UINT16_PER_BYTE
+        np.rint(scaled, out=scaled)
+        pixels[block] = scaled
+    return pixels
+
+
+def _multichannel_png16(pixels: RealArray) -> bytes:
+    """Encode 16-bit MA/RGB/RGBA without Pillow's multichannel depth conversion."""
+    from vtkmodules.util.numpy_support import numpy_to_vtk, vtk_to_numpy
+    from vtkmodules.vtkCommonDataModel import vtkImageData
+    from vtkmodules.vtkIOImage import vtkPNGWriter
+
+    height, width, channels = pixels.shape
+    image = vtkImageData()
+    image.SetDimensions(width, height, 1)
+    # VTK's image origin is at the bottom left. Keep straight alpha and RGB order.
+    samples = np.ascontiguousarray(pixels[::-1]).reshape(-1, channels)
+    image.GetPointData().SetScalars(numpy_to_vtk(samples))
+    writer = vtkPNGWriter()
+    writer.SetInputData(image)
+    writer.WriteToMemoryOn()
+    writer.Write()
+    if writer.GetErrorCode() or writer.GetResult() is None:
+        raise ValueError("Could not encode 16-bit PNG pixels.")
+    return vtk_to_numpy(writer.GetResult()).tobytes()
 
 
 def normalized_grayscale(values: Array) -> np.ndarray[tuple[int, ...], np.dtype[np.uint8]]:

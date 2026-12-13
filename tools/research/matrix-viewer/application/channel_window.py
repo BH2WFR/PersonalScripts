@@ -11,7 +11,7 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from utils.qt_button_icons import ButtonIcon
-from .app import DEFAULT_MAX_EDGE, ViewerWindow
+from .app import DEFAULT_MAX_EDGE, PLY_EXPORT_HINT, ViewerWindow
 from .channel_controls import ChannelControls
 from .jobs import JobKind
 from ..core.overlay_layers import build_overlay_layers
@@ -30,7 +30,7 @@ from ..core.data_model import (Component, Document, Frame, Selection, ViewMode,
 from ..processing.complex_merge import MergeInput
 from ..processing.conversion_batch import ConversionSource
 from ..dialogs.export_dialog import ComplexExportChoice, choose_complex_export
-from ..formats.exporting import ExportFormat, ExportLayout, ExportSnapshot, ExportTarget
+from ..formats.exporting import ExportFormat, ExportLayout, ExportOptions, ExportSnapshot, ExportTarget
 from ..formats.excel_io import serialize_excel
 from ..dialogs.figure_dialog import FigureExportDialog
 from ..views.figure_export import FigureSource, FigureView, figure_stem, plot_source, surface_source
@@ -997,6 +997,9 @@ class ChannelWindow(ViewerWindow):
                 self.export_xy.setChecked(False)
                 self.export_z.setChecked(False)
             self.export_target.setCurrentText(selected_target)
+            if entry.document.image_source is not None and self.export_format.currentData() in (ExportFormat.PNG, ExportFormat.BMP):
+                # The previous visible-matrices scope only offered coordinate tables.
+                self.export_layout.setCurrentText(ExportLayout.ARRAY)
             if complex_choice == ComplexExportChoice.COMPLEX and self.export_format.currentData() in (ExportFormat.PNG, ExportFormat.BMP):
                 self.export_format.setCurrentIndex(self.export_format.findData(ExportFormat.NPY))
         self._sync_export_controls()
@@ -1016,6 +1019,7 @@ class ChannelWindow(ViewerWindow):
         self.export_dialog.setWindowTitle("Export — all visible matrices")
         self.export_dialog.source_info.setText("Sources: all visible matrices / channels, exported as displayed scalar values.")
         self.export_form.setRowVisible(self.export_complex, False)
+        self.export_save.setText("Export…")
         layers = self._visible_export_layers()
         first = self._entry(layers[0].uid) if layers else None
         mode = family(first.selection.mode) if first is not None else self._layout_mode
@@ -1029,6 +1033,9 @@ class ChannelWindow(ViewerWindow):
                    else (ExportLayout.XYZ_COLUMNS, ExportLayout.XYZ_ROWS))
         format_ = ExportFormat(self.export_format.currentData())
         ply_supported = ExportLayout.XYZ_COLUMNS in choices
+        self.export_form.setRowVisible(self.export_ply_colors, format_ == ExportFormat.PLY and ply_supported
+                                       and any(layer.frame.surface is not None and layer.frame.surface.has_model_colors
+                                               for layer in layers))
         if format_ == ExportFormat.PLY and ply_supported:
             choices = (ExportLayout.XYZ_COLUMNS,)
         with QtCore.QSignalBlocker(self.export_layout):
@@ -1052,20 +1059,18 @@ class ChannelWindow(ViewerWindow):
         if image_format:
             hint = f"{hint}\nPNG/BMP need one real 2D array: choose Selected matrix/channel. Use Export figure for an image of the overlay."
         if format_ == ExportFormat.PLY:
-            hint += "\nBinary PLY saves XYZ vertices only." if ply_supported else "\nPLY requires XYZ geometry."
+            hint += f"\n{PLY_EXPORT_HINT}" if ply_supported else "\nPLY requires XYZ geometry."
         self.export_hint.setText(hint)
         pending = bool(self._preparing) or self._rebuild.isActive() or not self._export_ready
         self.export_save.setEnabled(bool(layers) and not pending and not self._export_busy and not image_format
                                     and (format_ != ExportFormat.PLY or ply_supported)
                                     and (not sliced or self._profile_selected))
 
-    def _export_stem(self, suggested: str) -> str:
+    def _export_stem(self, suggested: str, options: ExportOptions) -> str:
         entry = self._entry()
         if entry is not None and entry.name:
-            return default_stem(entry, ExportTarget(self.export_target.currentText()),
-                                row=self.profile_direction.currentIndex() == 0, index=self._export_profile_index(),
-                                preserve_complex=self.export_complex.isChecked() and not self._export_channel_only(),
-                                preserve_channels=self._export_all_channels())
+            return default_stem(entry, options.target, row=options.row, index=options.index,
+                                preserve_complex=options.preserve_complex, preserve_channels=options.preserve_channels)
         return suggested
 
     def _export_figure(self, checked: bool = False, *, preferred: FigureView | None = None) -> None:
@@ -1253,9 +1258,10 @@ class ChannelWindow(ViewerWindow):
                 return f"Saved: {paths[0]} | {len(captured)} matrix worksheets"
             self._submit(JobKind.EXPORT, write_excel)
         else:
-            outputs = tuple((snapshot.values, path, selected_format)
+            outputs = tuple((snapshot, path, selected_format)
                             for snapshot, (path, selected_format) in zip(captured, choices, strict=True))
-            self._submit(JobKind.EXPORT, lambda: self._write_arrays(outputs))
+            include_colors = self.export_ply_colors.isChecked()
+            self._submit(JobKind.EXPORT, lambda: self._write_snapshots(outputs, include_colors=include_colors))
 
     def _single_surface_entry(self) -> MatrixEntry | None:
         """Keep each single 3D source's material choice with its matrix entry."""

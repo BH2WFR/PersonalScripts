@@ -5,6 +5,7 @@ Usage: imported by the workspace. Each source remains an independent numeric
 table; no resampling, blending, screen-resolution sampling or derivative work.
 """
 
+from dataclasses import replace
 from io import BytesIO
 from enum import StrEnum
 from pathlib import Path
@@ -101,7 +102,7 @@ def prepare_displayed_export(entry: MatrixEntry, layer: RenderLayer, target: Exp
     else:
         values = coordinate_table((_mapped(table[:, 0], layer.x),
                                     _mapped(table[:, 1], layer.y), table[:, 2]))
-    return ExportSnapshot(values, default_stem(entry, target, displayed=True, row=row, index=index))
+    return replace(snapshot, values=values, stem=default_stem(entry, target, displayed=True, row=row, index=index))
 
 
 def mat_variable_names(snapshots: tuple[ExportSnapshot, ...]) -> tuple[str, ...]:

@@ -78,9 +78,9 @@ including hidden and generated matrices. Full original arrays are copied in a
 worker; view settings, bounds and crops are excluded. Images split native channels,
 complex arrays stay intact in NPZ/MAT and use paired real/imag sheets in XLSX.
 Multichannel sources offer Export channel, retaining just the selected component.
-Whole image/numeric-channel exports preserve source channels; PNG/BMP normalize
-one real 2D matrix to grayscale. PNG also preserves RGB/RGBA/MA uint8 pixels,
-independently of plot image exports.
+Whole image exports preserve source channels. PNG retains alpha and offers
+16- or 8-bit output for uint16 and float images. Floats use a preset or custom range.
+Only non-image matrices use min/max scaling for grayscale PNG/BMP export.
 Native context menus reuse processing/export controls. Tree right-click chooses
 an editing target without altering visibility; canvas clicks open menus while
 right drags retain the existing 3D camera gesture.

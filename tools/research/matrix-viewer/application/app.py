@@ -17,8 +17,9 @@ The Transform menu also provides 1D Laplace planes (sigma/omega) and inverse
 contour reconstruction, retaining sampling metadata in the current session.
 Pointwise dB, angle, logarithm and affine conversions create separate matrices.
 The modal Export dialog saves originals, processed results or slices as numeric
-files, real 2D matrices as normalized PNG/BMP, or uint8 RGB/RGBA/MA images as
-PNG with stored channel values (including alpha). Export settings stay
+files, real 2D matrices as normalized PNG/BMP, or images in fixed pixel units.
+PNG retains alpha and offers 16- or 8-bit output for uint16 and float images.
+The image dialog maps floating-point samples with explicit input limits. Settings stay
 outside the left sidebar; save workers report their status inside the dialog.
 Workspace bundles reuse the save-file dialog and atomic writer; NPZ is offered
 by the workspace bundle menu, not by the single-array export format selector.
@@ -63,8 +64,9 @@ from ..core.data_model import (ALPHA_GRAYSCALE, WHITE_BACKGROUND, COLORMAPS, DEF
                          is_phase_view, prepare_frame, select_image_member)
 from ..core.source_types import EXCEL_EXTENSIONS
 from ..dialogs.export_dialog import MatrixExportDialog
-from ..formats.exporting import (ExportFormat, ExportLayout, ExportOptions, ExportTarget,
-                        output_paths, prepare_export, serialize_array)
+from ..dialogs.image_export_dialog import ImageExportDialog, ImageExportSettings
+from ..formats.exporting import (ExportFormat, ExportLayout, ExportOptions, ExportSnapshot, ExportTarget,
+                                image_export_error, output_paths, prepare_export)
 from ..views.qt_widgets import NoWheelSpinBox
 from ..core.render_style import (DEFAULT_POINT_SIZE, FaceEdges, ImageStyle, SurfaceColoring, SurfaceStyle,
                                 MIN_POINT_SIZE, MAX_POINT_SIZE)
@@ -85,6 +87,7 @@ from ..forms.ui_value_markers import Ui_ValueMarkers
 
 DEFAULT_MAX_EDGE = AUTO_EDGE
 MAX_QT_INDEX = 2_147_483_647
+PLY_EXPORT_HINT = "Binary PLY saves XYZ points and any complete imported edges and faces."
 REBUILD_DELAY_MS = 120
 HEIGHT_SLIDER_STEPS_PER_DECADE = 100
 HEIGHT_MIN_EXPONENT = -9
@@ -281,6 +284,9 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.hint.setText(f"{SIGNAL_HINT} · {SURFACE_HINT}")
         self.export_dialog = MatrixExportDialog(self.export_box, self)
         self.statusBar().messageChanged.connect(self.export_dialog.status.setText)
+        self.image_export_dialog = ImageExportDialog(self)
+        self.image_export_dialog.buttons.accepted.connect(self._save_image_export)
+        self.statusBar().messageChanged.connect(self.image_export_dialog.status.setText)
         self.statusBar().showMessage("Open or drop an NPY, NPZ, MAT, CSV, TXT or image file. All indices are zero-based.")
         self.controls.setEnabled(False)
         self.profile_controls.setEnabled(False)
@@ -704,6 +710,8 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.export_complex.setChecked(True)
         self.export_complex.hide()
         self.export_layout = ui.export_layout
+        self.export_ply_colors = ui.export_ply_colors
+        self.export_form.setRowVisible(self.export_ply_colors, False)
         self.export_format = ui.export_format
         for format_ in ExportFormat:
             if format_ != ExportFormat.NPZ:
@@ -760,6 +768,9 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
                 choices.extend((ExportLayout.XYZ_COLUMNS, ExportLayout.XYZ_ROWS))
         format_ = ExportFormat(self.export_format.currentData())
         ply_supported = ExportLayout.XYZ_COLUMNS in choices
+        self.export_form.setRowVisible(self.export_ply_colors, format_ == ExportFormat.PLY and ply_supported
+                                       and selection.mode == ViewMode.POINTS and selection.coordinate_axis == 1
+                                       and document.has_model_colors)
         if format_ == ExportFormat.PLY and ply_supported:
             choices = [ExportLayout.XYZ_COLUMNS]
         previous_layout = self.export_layout.currentText()
@@ -797,25 +808,30 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             hint = f"{hint}\n{description} Nonfinite points are omitted."
         if format_ == ExportFormat.PLY:
             supported = ply_supported
-            hint += ("\nBinary PLY saves XYZ vertices only." if supported else
+            hint += (f"\n{PLY_EXPORT_HINT}" if supported else
                      "\nPLY requires a point cloud or a real 2D matrix in XYZ layout.")
         if format_ == ExportFormat.MAT:
             hint = f"{hint}\nMAT variable: matrix. 1D arrays are saved as column vectors."
         if format_ == ExportFormat.XLSX:
             hint = f"{hint}\n1D arrays become columns. Large integers and NaN/Inf use numeric text to preserve values."
         if image_format:
-            channels = shape[2] if len(shape) == 3 else None
-            color_image = (all_channels and document.image_source is not None
-                           and document.image_source.pixels.dtype == np.uint8
-                           and channels in (2, 3, 4))
-            supported = matrix and target != ExportTarget.SLICE and (len(shape) == 2 or color_image) and not keep_complex and self.export_layout.currentText() == ExportLayout.ARRAY
-            if color_image:
-                supported = supported and (format_ == ExportFormat.PNG or channels == 3)
-                hint = f"{hint}\n8-bit image pixels retain their channel values; PNG preserves alpha. No normalization. Use Original matrix (or disable value bounds) for exact colors."
+            source = document.image_source
+            supported = (matrix and target != ExportTarget.SLICE and not keep_complex
+                         and (len(shape) == 2 or (all_channels and source is not None))
+                         and self.export_layout.currentText() == ExportLayout.ARRAY)
+            if not supported:
+                hint += "\nChoose a real 2D matrix or image in Array layout. For plots or overlays, use Export figure."
+            elif source is not None:
+                dtype = source.pixels.dtype
+                issue = image_export_error(dtype, len(source.channels) if all_channels else 1, format_)
+                if issue:
+                    supported = False
+                    hint += f"\n{issue}"
+                else:
+                    hint += "\nContinue to image settings to choose bit depth and pixel mapping."
             else:
                 hint = f"{hint}\nPNG/BMP: 8-bit grayscale, finite min/max normalized to 0/255 after crop/bounds. Constant values and NaN/Inf are black. One source cell per pixel; no axes or colormap."
-            if not supported:
-                hint = f"{hint}\nRequires a real 2D array or uint8 image in Array layout. Use PNG for alpha. For plots or overlays, use Export figure."
+        self.export_save.setText("Image settings…" if image_format and document.image_source is not None else "Export…")
         self.export_hint.setText(hint)
         self.export_save.setEnabled(supported and not self._export_busy
                                     and (target != ExportTarget.SLICE or self._profile_selected))
@@ -830,6 +846,8 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
 
     def _export_parent(self) -> QtWidgets.QWidget:
         """Parent save dialogs to the visible modal export window, if any."""
+        if self.image_export_dialog.isVisible():
+            return self.image_export_dialog
         return self.export_dialog if self.export_dialog.isVisible() else self
 
     def _configure_crop(self) -> None:
@@ -988,9 +1006,29 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         """Return the selected source index, independently of display alignment."""
         return self.profile_index.value()
 
-    def _export_stem(self, suggested: str) -> str:
+    def _export_stem(self, suggested: str, options: ExportOptions) -> str:
         """Allow the workspace to include a session alias in the default name."""
         return suggested
+
+    def _open_image_export(self, options: ExportOptions = ExportOptions(target=ExportTarget.ORIGINAL),
+                           format_: ExportFormat = ExportFormat.PNG) -> None:
+        """Open native pixel settings from the context menu or matrix dialog."""
+        document = self.document
+        if document is None or document.image_source is None or self._export_busy or not self._export_ready:
+            return
+        source = document.image_source
+        channel = source.member_label(document.key) if document.key else source.layout
+        dialog = self.image_export_dialog
+        dialog.configure(source, document.path.name, channel, options, format_)
+        dialog.exec()
+
+    def _save_image_export(self) -> None:
+        try:
+            settings = self.image_export_dialog.capture()
+        except ValueError as exc:
+            QtWidgets.QMessageBox.warning(self.image_export_dialog, "Invalid image range", str(exc))
+            return
+        self._save_selection(settings.options, settings.format, settings)
 
     def _save_export(self) -> None:
         """Capture export choices, confirm actual destinations, and save in a worker.
@@ -1016,13 +1054,26 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
                                 all_channels)
         if options.target == ExportTarget.SLICE and not self._profile_selected:
             return
+        format_ = ExportFormat(self.export_format.currentData())
+        if document.image_source is not None and format_ in (ExportFormat.PNG, ExportFormat.BMP):
+            self._open_image_export(options, format_)
+            return
+        self._save_selection(options, format_)
+
+    def _save_selection(self, options: ExportOptions, format_: ExportFormat,
+                        image: ImageExportSettings | None = None) -> None:
+        """Share snapshot preparation, destination checks and staging across both dialogs."""
+        document, frame, selection = self.document, self.frame, self.frame_selection
+        if document is None or frame is None or selection is None or self._export_busy or not self._export_ready:
+            return
         try:
             snapshot = prepare_export(document, selection, frame, options)
-            snapshot = replace(snapshot, stem=self._export_stem(snapshot.stem))
+            snapshot = replace(snapshot, stem=self._export_stem(snapshot.stem, options))
+            if image is not None:
+                snapshot = replace(snapshot, image_depth=image.depth, image_range=image.input_range)
         except (ValueError, MemoryError) as exc:
             QtWidgets.QMessageBox.warning(self._export_parent(), "Cannot export array", str(exc))
             return
-        format_ = ExportFormat(self.export_format.currentData())
         directory = self._export_directory or document.path.parent
         default_path = directory / f"{snapshot.stem}.{format_.value}"
         # Avoid suggesting a name that already exists, including split text files.
@@ -1031,7 +1082,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             default_path = directory / f"{snapshot.stem}_{suffix}.{format_.value}"
             suffix += 1
         defaults = output_paths(default_path, snapshot.values, format_)
-        choices = self._choose_export_files(defaults, format_, "Export array")
+        choices = self._choose_export_files(defaults, format_, "Export image" if image else "Export array")
         if choices is None:
             return
         destinations = tuple(path for path, _ in choices)
@@ -1039,12 +1090,15 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             return
         self._export_directory = destinations[-1].parent
         self._export_busy = True
+        if image is not None:
+            self.image_export_dialog.set_busy(True)
         self.export_box.setEnabled(False)
         self.statusBar().showMessage(f"Exporting {snapshot.values.shape} as {format_.value.upper()}…")
         arrays = (snapshot.values.real, snapshot.values.imag) if len(choices) == 2 else (snapshot.values,)
-        outputs = tuple((array, path, selected_format)
+        outputs = tuple((replace(snapshot, values=array), path, selected_format)
                         for array, (path, selected_format) in zip(arrays, choices, strict=True))
-        self._submit(JobKind.EXPORT, lambda: self._write_arrays(outputs))
+        include_colors = self.export_ply_colors.isChecked()
+        self._submit(JobKind.EXPORT, lambda: self._write_snapshots(outputs, include_colors=include_colors))
 
     def _choose_export_files(self, defaults: tuple[Path, ...], format_: ExportFormat,
                              title: str) -> tuple[tuple[Path, ExportFormat], ...] | None:
@@ -1129,14 +1183,17 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             ValueError: The selected format cannot represent this array.
         """
         arrays = (values.real, values.imag) if len(destinations) == 2 else (values,)
-        return ViewerWindow._write_arrays(tuple((array, path, format_)
-                                               for path, array in zip(destinations, arrays, strict=True)))
+        return ViewerWindow._write_snapshots(tuple((ExportSnapshot(array, path.stem), path, format_)
+                                                   for path, array in zip(destinations, arrays, strict=True)))
 
     @staticmethod
-    def _write_arrays(outputs: tuple[tuple[Array, Path, ExportFormat], ...]) -> str:
-        """Write already-confirmed arrays, allowing CSV/TXT choices per destination."""
-        ViewerWindow._write_payloads((path, serialize_array(array, format_)) for array, path, format_ in outputs)
-        saved = ", ".join(f"{path} [{array.shape}, {array.dtype}]" for array, path, _ in outputs)
+    def _write_snapshots(outputs: tuple[tuple[ExportSnapshot, Path, ExportFormat], ...], *,
+                         include_colors: bool = True) -> str:
+        """Stage snapshots with source image units, geometry and color choices intact."""
+        ViewerWindow._write_payloads((path, item.serialize(format_, include_colors=include_colors))
+                                     for item, path, format_ in outputs)
+        saved = ", ".join(f"{path} [{item.values.shape}, {item.image_depth.name.lower() if item.image_depth else item.values.dtype}]"
+                          for item, path, _ in outputs)
         return f"Saved: {saved}"
 
     @staticmethod
@@ -1200,6 +1257,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             return
         if kind == JobKind.EXPORT:
             self._export_busy = False
+            self.image_export_dialog.set_busy(False)
             self.export_box.setEnabled(self._export_ready)
             self._sync_export_controls()
             self.statusBar().showMessage(str(result))
@@ -1219,6 +1277,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             return
         if kind == JobKind.EXPORT:
             self._export_busy = False
+            self.image_export_dialog.set_busy(False)
             self.export_box.setEnabled(self._export_ready)
             self._sync_export_controls()
             self.statusBar().showMessage(f"Export failed: {message}")

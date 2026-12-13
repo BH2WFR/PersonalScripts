@@ -189,6 +189,18 @@ class Document:
     alpha_background: tuple[int, int, int] = WHITE_BACKGROUND
 
     @property
+    def has_model_colors(self) -> bool:
+        """Whether any source vertex, explicit edge or face has a color table."""
+        mesh = self.topology
+        return self.vertex_colors is not None or (mesh is not None and
+                (mesh.face_colors is not None or mesh.edge_colors is not None))
+
+    def without_model_colors(self) -> "Document":
+        """Create a colorless document sharing the immutable XYZ and connectivity buffers."""
+        return replace(self, vertex_colors=None, topology=self.topology.without_colors() if self.topology else None,
+                       conversion_provenance="Removed vertex, edge and face colors from the full geometry.")
+
+    @property
     def supports_crop(self) -> bool:
         """PLY opened with connectivity keeps its complete geometry in every view."""
         return self.topology is None or self.path.suffix.lower() != ".ply"

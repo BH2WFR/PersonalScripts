@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>ImageExportDialog</class>
+ <widget class="QDialog" name="ImageExportDialog">
+  <property name="windowTitle"><string>Export image</string></property>
+  <layout class="QVBoxLayout" name="main_layout">
+   <item>
+    <widget class="QLabel" name="source_info">
+     <property name="wordWrap"><bool>true</bool></property>
+     <property name="textFormat"><enum>Qt::PlainText</enum></property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QFormLayout" name="settings">
+     <item row="0" column="0">
+      <widget class="QLabel" name="data_selector_label">
+       <property name="text"><string>Data</string></property>
+       <property name="buddy"><cstring>data_selector</cstring></property>
+      </widget>
+     </item>
+     <item row="0" column="1">
+      <widget class="NoWheelComboBox" name="data_selector"></widget>
+     </item>
+     <item row="1" column="0" colspan="2">
+      <widget class="QCheckBox" name="apply_crop">
+       <property name="text"><string>Apply current X / Y crop</string></property>
+      </widget>
+     </item>
+     <item row="2" column="0" colspan="2">
+      <widget class="QCheckBox" name="apply_bounds">
+       <property name="text"><string>Apply current value bounds</string></property>
+      </widget>
+     </item>
+     <item row="3" column="0">
+      <widget class="QLabel" name="format_selector_label">
+       <property name="text"><string>Format</string></property>
+       <property name="buddy"><cstring>format_selector</cstring></property>
+      </widget>
+     </item>
+     <item row="3" column="1">
+      <widget class="NoWheelComboBox" name="format_selector"></widget>
+     </item>
+     <item row="4" column="0">
+      <widget class="QLabel" name="depth_selector_label">
+       <property name="text"><string>Bit depth</string></property>
+       <property name="buddy"><cstring>depth_selector</cstring></property>
+      </widget>
+     </item>
+     <item row="4" column="1">
+      <widget class="NoWheelComboBox" name="depth_selector"></widget>
+     </item>
+     <item row="5" column="0">
+      <widget class="QLabel" name="range_selector_label">
+       <property name="text"><string>Input range</string></property>
+       <property name="buddy"><cstring>range_selector</cstring></property>
+      </widget>
+     </item>
+     <item row="5" column="1">
+      <widget class="NoWheelComboBox" name="range_selector"></widget>
+     </item>
+     <item row="6" column="0">
+      <widget class="QLabel" name="lower_input_label">
+       <property name="text"><string>Minimum</string></property>
+       <property name="buddy"><cstring>lower_input</cstring></property>
+      </widget>
+     </item>
+     <item row="6" column="1">
+      <widget class="QLineEdit" name="lower_input">
+       <property name="text"><string>0</string></property>
+      </widget>
+     </item>
+     <item row="7" column="0">
+      <widget class="QLabel" name="upper_input_label">
+       <property name="text"><string>Maximum</string></property>
+       <property name="buddy"><cstring>upper_input</cstring></property>
+      </widget>
+     </item>
+     <item row="7" column="1">
+      <widget class="QLineEdit" name="upper_input">
+       <property name="text"><string>1</string></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QLabel" name="hint">
+     <property name="wordWrap"><bool>true</bool></property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="status">
+     <property name="wordWrap"><bool>true</bool></property>
+     <property name="textFormat"><enum>Qt::PlainText</enum></property>
+     <property name="textInteractionFlags"><set>Qt::TextSelectableByMouse</set></property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QDialogButtonBox" name="buttons">
+     <property name="standardButtons"><set>QDialogButtonBox::Close|QDialogButtonBox::Save</set></property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>NoWheelComboBox</class>
+   <extends>QComboBox</extends>
+   <header>utils.qt_widgets</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>

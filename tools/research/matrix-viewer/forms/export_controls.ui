@@ -67,13 +67,20 @@
     <widget class="NoWheelComboBox" name="export_format" />
    </item>
    <item row="6" column="0" colspan="2">
+    <widget class="QCheckBox" name="export_ply_colors">
+     <property name="text"><string>Include original colors</string></property>
+     <property name="toolTip"><string>Save colors stored on points, edges and faces. Clear this option to export geometry only. Display colors and lighting are never baked into the file.</string></property>
+     <property name="checked"><bool>true</bool></property>
+    </widget>
+   </item>
+   <item row="7" column="0" colspan="2">
     <widget class="QLabel" name="export_hint">
      <property name="wordWrap">
       <bool>true</bool>
      </property>
     </widget>
    </item>
-   <item row="7" column="0" colspan="2">
+   <item row="8" column="0" colspan="2">
     <widget class="QPushButton" name="export_save">
      <property name="text">
       <string>Export…</string>

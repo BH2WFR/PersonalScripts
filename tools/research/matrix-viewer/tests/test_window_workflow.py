@@ -371,6 +371,57 @@ class WindowWorkflowTests(unittest.TestCase):
                 window.close()
                 app.processEvents()
 
+    def test_ply_geometry_export_and_remove_model_colors(self) -> None:
+        with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
+            module = import_module("personal_matrix_viewer.application.workspace_window")
+            exports = import_module("personal_matrix_viewer.formats.exporting")
+            scopes = import_module("personal_matrix_viewer.formats.workspace_export").ExportScope
+            loader = import_module("personal_matrix_viewer.formats.document_loader")
+            app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+            assert isinstance(app, QtWidgets.QApplication)
+            configure_qt_application(app)
+
+        with TemporaryDirectory() as directory, patch.object(ConfigStore, "directory", return_value=Path(directory)), \
+                patch.object(module, "choose_ply_geometry", return_value=(module.PlyAction.GEOMETRY, False)):
+            window = module.WorkspaceWindow()
+            window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+            window.show()
+            try:
+                def ready() -> bool:
+                    return window.frame is not None and not window._jobs and not window._rebuild.isActive()
+
+                window.open_path(PACKAGE / "test-matrixes" / "mesh_torus_hue.ply")
+                self._wait_until(ready)
+                source = window.document
+                self.assertTrue(window.export_ply_colors.isChecked())
+                for scope, colors in ((scopes.SELECTED, True), (scopes.VISIBLE, False)):
+                    window.export_scope.setCurrentText(scope)
+                    self.assertEqual(window.export_scope.currentData(), scope)
+                    window.export_format.setCurrentText("PLY")
+                    self.assertTrue(window.export_form.isRowVisible(window.export_ply_colors))
+                    window.export_ply_colors.setChecked(colors)
+                    path = Path(directory) / f"mesh-{colors}.ply"
+                    with patch.object(window, "_choose_export_files", return_value=((path, exports.ExportFormat.PLY),)):
+                        window._save_export()
+                    self._wait_until(lambda: not window._jobs and not window._export_busy)
+                    saved = loader.load_document(path, ply_vertices_only=False)
+                    np.testing.assert_array_equal(saved.array, source.array)
+                    np.testing.assert_array_equal(saved.topology.face_groups[0], source.topology.face_groups[0])
+                    self.assertEqual(saved.has_model_colors, colors)
+                action = next(a for a in window.fourier_button.menu().actions() if a.text() == "Remove model colors")
+                self.assertTrue(action.isEnabled())
+                with patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.StandardButton.Yes):
+                    action.trigger()
+                self._wait_until(ready)
+                self.assertTrue(source.has_model_colors)
+                self.assertFalse(window.document.has_model_colors)
+                self.assertIs(window.document.topology.face_groups, source.topology.face_groups)
+                self.assertFalse(action.isEnabled())
+                self.assertLess(window.model_color_mode.findText("Original colors (unlit)"), 0)
+            finally:
+                window.close()
+                app.processEvents()
+
     def test_glossy_face_edges_and_original_mesh_colors(self) -> None:
         with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
             module = import_module("personal_matrix_viewer.application.workspace_window")
@@ -457,6 +508,133 @@ class WindowWorkflowTests(unittest.TestCase):
             finally:
                 window.close()
                 app.processEvents()
+
+    def test_image_dialog_float_alpha_and_channel_choices(self) -> None:
+        """Opening the actual modal keeps alpha in PNG and allows BMP for a single channel."""
+        with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
+            dialogs = import_module("personal_matrix_viewer.dialogs.image_export_dialog")
+            exports = import_module("personal_matrix_viewer.formats.exporting")
+            model = import_module("personal_matrix_viewer.core.data_model")
+            loader = import_module("personal_matrix_viewer.formats.document_loader")
+            app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+            assert isinstance(app, QtWidgets.QApplication)
+            configure_qt_application(app)
+        parent = QtWidgets.QWidget()
+        dialog = dialogs.ImageExportDialog(parent)
+        try:
+            image = loader.load_document(PACKAGE / "test-matrixes" / "image_rgba8_b.png").image_source
+            source = model.ImageSource(image.pixels.astype(np.float32) / 255, image.channels, image.metadata)
+            options = exports.ExportOptions(target=exports.ExportTarget.ORIGINAL)
+            dialog.configure(source, "RGBA.tiff", "R", options, exports.ExportFormat.PNG)
+            dialog.range_selector.setCurrentText("Custom")
+            dialog.depth_selector.setCurrentText(exports.ImageDepth.UINT16)
+            QtCore.QTimer.singleShot(50, dialog.reject)
+            dialog.exec()
+            self.assertTrue(dialog.lower_input.geometry().isValid())
+            self.assertTrue(dialog.upper_input.geometry().isValid())
+            self.assertEqual(dialog.format_selector.count(), 1)
+            self.assertTrue(dialog.capture().options.preserve_channels)
+            dialog.data_selector.setCurrentIndex(1)
+            self.assertEqual(dialog.format_selector.count(), 2)
+            dialog.format_selector.setCurrentText("BMP")
+            dialog.apply_crop.setChecked(True)
+            choice = dialog.capture()
+            self.assertEqual(choice.depth, exports.ImageDepth.UINT8)
+            self.assertFalse(choice.options.preserve_channels)
+            self.assertTrue(choice.options.crop_xy)
+            dialog.data_selector.setCurrentIndex(0)
+            self.assertEqual(dialog.capture().format, exports.ExportFormat.PNG)
+            self.assertEqual(dialog.capture().depth, exports.ImageDepth.UINT16)
+        finally:
+            dialog.close()
+            parent.close()
+            app.processEvents()
+
+    def test_image_png_menu_preserves_source_units(self) -> None:
+        """Exercise the tree action, export controls and background writer together."""
+        from PIL import Image
+
+        with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
+            module = import_module("personal_matrix_viewer.application.workspace_window")
+            exports = import_module("personal_matrix_viewer.formats.exporting")
+            app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+            assert isinstance(app, QtWidgets.QApplication)
+            configure_qt_application(app)
+
+        with TemporaryDirectory() as directory, patch.object(ConfigStore, "directory", return_value=Path(directory)):
+            for dtype, peak in ((np.uint8, 77), (np.float32, .5), (np.uint16, 17001)):
+                source = Path(directory) / f"{dtype.__name__}.tiff"
+                target = source.with_suffix(".png")
+                Image.fromarray(np.full((4, 5), peak, dtype=dtype)).save(source)
+                window = module.WorkspaceWindow()
+                window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+                window.show()
+                try:
+                    window.open_path(source)
+                    self._wait_until(lambda: window.frame is not None and not window._jobs and not window._rebuild.isActive())
+                    menu = window.context_menus.matrix_menu(window._entry())
+                    export = next(item for item in menu.findChildren(QtWidgets.QMenu) if item.title() == "Export")
+                    action = next(a for a in export.actions() if a.text() == "Image…")
+                    self.assertTrue(action.isEnabled())
+                    dialog = window.image_export_dialog
+                    with patch.object(dialog, "exec") as opened:
+                        action.trigger()
+                        opened.assert_called_once()
+                    self.assertEqual(dialog.capture().options.target, exports.ExportTarget.ORIGINAL)
+                    self.assertEqual(dialog.depth_selector.count(), 1 if dtype == np.uint8 else 2)
+                    self.assertEqual(dialog.depth_selector.isEnabled(), dtype != np.uint8)
+                    self.assertEqual(dialog.settings.isRowVisible(dialog.range_selector), dtype == np.float32)
+
+                    def save(path: Path) -> np.ndarray:
+                        format_ = dialog.capture().format
+                        with patch.object(window, "_choose_export_destination", return_value=(path, format_)):
+                            dialog.save_button.click()
+                        self._wait_until(lambda: not window._jobs and not window._export_busy)
+                        with Image.open(path) as saved:
+                            return np.asarray(saved)
+
+                    np.testing.assert_array_equal(save(target), np.full((4, 5), 128 if dtype == np.float32 else peak))
+                    dialog.format_selector.setCurrentText("BMP")
+                    self.assertEqual(dialog.depth_selector.count(), 1)
+                    self.assertEqual(dialog.capture().depth, exports.ImageDepth.UINT8)
+                    dialog.format_selector.setCurrentText("PNG")
+                    if dtype == np.uint16:
+                        self.assertEqual(dialog.capture().depth, exports.ImageDepth.UINT16)
+                        dialog.depth_selector.setCurrentText(exports.ImageDepth.UINT8)
+                        for name in ("BMP", "PNG"):
+                            dialog.format_selector.setCurrentText(name)
+                            self.assertEqual(dialog.capture().depth, exports.ImageDepth.UINT8)
+                            data = save(source.with_name(f"reduced.{name.lower()}"))
+                            self.assertEqual(data.dtype, np.uint8)
+                            np.testing.assert_array_equal(data, np.full((4, 5), 66))
+                    if dtype == np.float32:
+                        dialog.depth_selector.setCurrentText(exports.ImageDepth.UINT16)
+                        for index, high in enumerate((1, 255, 65535)):
+                            dialog.range_selector.setCurrentIndex(index)
+                            self.assertEqual(dialog.capture().input_range.upper, high)
+                        dialog.range_selector.setCurrentText("Custom")
+                        dialog.upper_input.setText("0")
+                        self.assertFalse(dialog.save_button.isEnabled())
+                        dialog.upper_input.setText("inf")
+                        self.assertFalse(dialog.save_button.isEnabled())
+                        dialog.lower_input.setText("-1e0")
+                        dialog.upper_input.setText("1")
+                        self.assertTrue(dialog.save_button.isEnabled())
+                        data = save(source.with_name("custom.png"))
+                        self.assertEqual(data.dtype, np.uint16)
+                        np.testing.assert_array_equal(data, np.full((4, 5), 49151))
+                        dialog.format_selector.setCurrentText("BMP")
+                        self.assertEqual(dialog.capture().depth, exports.ImageDepth.UINT8)
+                        dialog.format_selector.setCurrentText("PNG")
+                        self.assertEqual(dialog.capture().depth, exports.ImageDepth.UINT16)
+                        self.assertEqual(dialog.capture().input_range, exports.ImageRange(-1, 1))
+                        window.export_format.setCurrentText("PNG")
+                        with patch.object(dialog, "exec") as opened:
+                            window.export_save.click()
+                            opened.assert_called_once()
+                finally:
+                    window.close()
+                    app.processEvents()
 
     def test_alpha_background_and_image_material_modes(self) -> None:
         with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):

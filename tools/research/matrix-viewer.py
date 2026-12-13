@@ -16,7 +16,7 @@ from utils import *  # noqa: E402
 HELP = f"""{FLYellow}MATRIX AND SIGNAL VIEWER{CRst}
 
 Explore arrays, tables, images and 3D geometry in linked raw-data, 1D, 2D and 3D views.
-Supports complex data, slices, derivatives, transforms and numeric/figure exports.
+Supports complex data, slices, derivatives, transforms and numeric, image, PLY and figure exports.
 Plain array exports do not retain inverse-transform metadata.
 
 {FLYellow}Requirements:{CRst}
@@ -269,8 +269,11 @@ the light until the pointer moves away, even if the marker becomes occluded.
 Live material edits reuse the current geometry and normals. All model coloring
 modes share a face edge setting for black or inverted RGB outlines. Imported
 line segments have a separate visibility switch. Glossy meshes keep sharp
-creases while smoothing adjacent facets on curved surfaces. Numeric PLY
-exports contain XYZ only. Slice navigation keeps only its selection controls.
+creases while smoothing adjacent facets on curved surfaces. Binary PLY exports
+preserve XYZ, explicit edges, complete polygons and optional source colors.
+STEP inputs export their tessellated display mesh. The Transform menu can
+create a colorless copy while retaining the full geometry and source entry.
+Slice navigation keeps only its selection controls.
 Colors, slice lift/opacity, rendering styles and point sizes live in the dialog;
 consistent Appearance submenus retain common shortcuts in every canvas menu.
 Discrete points preserve sample positions and scalar/image colors. Each channel
@@ -379,10 +382,18 @@ zoom, 3D height multipliers and Z alignment are excluded. MAT packs separate nam
 XLSX packs separate worksheets; NPY/CSV/TXT use one file per matrix. Separate files (including complex text's
 real/imaginary pair) each get a save dialog with a descriptive default filename.
 All destinations are collected before writing; cancelling cancels the batch.
-Real 2D arrays in Array layout also support normalized PNG/BMP: one source cell
-per pixel, 8-bit grayscale, finite minimum/maximum mapped to 0/255 after crop/bounds.
-Constants and nonfinite gaps become black; entirely nonfinite inputs are rejected.
-Complex or multichannel sources require a scalar channel. No axes, colormap,
+Image and channel exports use fixed pixel units, including after cropping.
+PNG keeps M, MA, RGB and RGBA at their original 8- or 16-bit integer depth
+by default. For uint16, choosing 8-bit divides all channels by 257 and rounds.
+Export > Image opens a separate pixel export dialog for all channels or the
+current scalar channel. Float images use [0, 1], [0, 255], [0, 65535] or
+finite custom limits. Values are clipped to that range, mapped linearly and
+rounded to the requested depth, including alpha. Float PNG defaults to 8 bits
+and supports 16 bits. The input range defaults to [0, 1].
+BMP always uses 8-bit grayscale or RGB. Hidden samples become zero.
+For non-image matrices, grayscale PNG/BMP maps the finite minimum and maximum
+to 0 and 255 after crop/bounds. Constants and nonfinite gaps become black.
+Entirely nonfinite matrices are rejected. No axes, colormap,
 camera or overlay alignment is baked into these matrix images; use Export figure
 for the rendered view. Saves report progress/completion inside the export dialog.
 Export figure opens a separate preview dialog for the current 2D image, 3D

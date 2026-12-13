@@ -36,7 +36,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from .processing_controller import CommandMenu
 from ..core.data_model import ViewMode
 from ..formats.bundle_export import BUNDLE_FORMATS
-from ..formats.exporting import ExportFormat, ExportTarget
+from ..formats.exporting import ExportFormat, ExportTarget, image_export_error
 from ..views.figure_export import FigureView
 from ..views.plot_support import pyside_graphics_view
 from ..views.qt_widgets import NoWheelDoubleSpinBox, NoWheelSpinBox
@@ -235,13 +235,6 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
     def _export_settings(self) -> None:
         self.window._open_export_dialog()
 
-    def _export_image_png(self) -> None:
-        """Open the normal exporter with native image channels and PNG selected."""
-        window = self.window
-        window.export_format.setCurrentIndex(window.export_format.findData(ExportFormat.PNG))
-        window._open_export_dialog(ExportTarget.ORIGINAL)
-
-
     def _data_exports(self, menu: QtWidgets.QMenu) -> None:
         """Add numeric exports for the active entry, retaining scope choices."""
         window = self.window
@@ -251,8 +244,9 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
                  and not window._export_busy)
         menu.addSection("Active matrix")
         if entry is not None and entry.document.image_source is not None:
-            self._add(menu, "Image as PNG…", self._export_image_png,
-                      enabled=ready and entry.document.image_source.pixels.dtype.name == "uint8")
+            source = entry.document.image_source
+            issue = image_export_error(source.pixels.dtype, len(source.channels), ExportFormat.PNG)
+            self._add(menu, "Image…", lambda: window._open_image_export(), enabled=ready and issue is None)
         self._add(menu, "Matrix…", partial(self._export, ExportTarget.RESULT), enabled=ready)
         if window._has_export_channels():
             self._add(menu, "Current channel…", partial(self._export, ExportTarget.RESULT, channel=True), enabled=ready)

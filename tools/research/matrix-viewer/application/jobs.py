@@ -22,6 +22,7 @@ class JobKind(StrEnum):
     IMAGE_MERGE = "image_merge"
     DATA_CONVERSION = "data_conversion"
     CLOUD_OUTLIERS = "cloud_outliers"
+    REMOVE_COLORS = "remove_colors"
 
 
 class JobSignals(QtCore.QObject):

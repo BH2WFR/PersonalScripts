@@ -12,6 +12,7 @@ from test_data_model import model
 
 catalog = import_module("personal_matrix_viewer.formats.import_catalog")
 loader = import_module("personal_matrix_viewer.formats.document_loader")
+exports = import_module("personal_matrix_viewer.formats.exporting")
 
 
 class PlyImportTests(unittest.TestCase):
@@ -85,14 +86,17 @@ class PlyImportTests(unittest.TestCase):
                     np.testing.assert_array_equal(frame.display_scalar, [2] if points_only else [1, 2, 3])
                     self.assertEqual(frame.value_limits, limits if points_only else model.Limits())
 
-    def test_colors_follow_face_groups_edges_and_cropped_vertices(self) -> None:
+    def colored_mesh(self) -> Path:
         rgb = "property uchar red\nproperty uchar green\nproperty uchar blue"
         header = ("element vertex 5\nproperty float x\nproperty float y\nproperty float z\n"
                   f"{rgb}\nelement edge 1\nproperty int vertex1\nproperty int vertex2\n{rgb}\n"
                   f"element face 3\nproperty list uchar int vertex_indices\n{rgb}")
         data = (b"0 0 0 1 2 3\n1 0 0 4 5 6\n1 1 0 7 8 9\n0 1 0 10 11 12\n2 0 1 13 14 15\n"
                 b"0 2 21 22 23\n3 0 1 2 255 0 0\n4 0 1 2 3 0 255 0\n3 1 2 4 0 0 255\n")
-        path = self.fixture("ascii", header, data)
+        return self.fixture("ascii", header, data)
+
+    def test_colors_follow_face_groups_edges_and_cropped_vertices(self) -> None:
+        path = self.colored_mesh()
         doc = loader.load_document(path, ply_vertices_only=False)
         assert doc.topology is not None
         np.testing.assert_array_equal(doc.topology.face_colors, [[255, 0, 0], [0, 0, 255], [0, 255, 0]])
@@ -105,6 +109,79 @@ class PlyImportTests(unittest.TestCase):
                                     model.Crop(x_start=1, point_x=(1, None)), max_points=2)
         assert frame.surface is not None
         np.testing.assert_array_equal(frame.surface.colors, [[4, 5, 6], [13, 14, 15]])
+        options = exports.ExportOptions(layout=exports.ExportLayout.XYZ_COLUMNS)
+        snapshot = exports.prepare_export(cloud, model.default_selection(cloud), frame, options)
+        output = path.with_suffix(".cloud.ply")
+        output.write_bytes(snapshot.serialize(exports.ExportFormat.PLY))
+        saved = loader.load_document(output)
+        np.testing.assert_array_equal(saved.array, cloud.array[[1, 2, 4]])
+        np.testing.assert_array_equal(saved.vertex_colors, [[4, 5, 6], [7, 8, 9], [13, 14, 15]])
+
+    def test_normalized_rgb_and_byte_alpha_use_independent_scales(self) -> None:
+        header = ("element vertex 2\nproperty float x\nproperty float y\nproperty float z\n"
+                  "property float red\nproperty float green\nproperty float blue\nproperty uchar alpha")
+        path = self.fixture("ascii", header, b"0 0 0 1 0.5 0 255\n1 1 1 0 0 1 0\n")
+        np.testing.assert_array_equal(loader.load_document(path).vertex_colors, [[255, 128, 0, 255], [0, 0, 255, 0]])
+
+    def test_export_complete_mesh_with_and_without_colors(self) -> None:
+        path = self.colored_mesh()
+        source = loader.load_document(path, ply_vertices_only=False)
+        mesh = source.topology
+        assert mesh is not None
+        selection = model.default_selection(source)
+        options = exports.ExportOptions(layout=exports.ExportLayout.XYZ_COLUMNS)
+        output = path.with_suffix(".saved.ply")
+        for doc, include in ((source, True), (source, False), (source.without_model_colors(), True)):
+            frame = model.prepare_frame(doc, selection, model.Limits(), 0)
+            snapshot = exports.prepare_export(doc, selection, frame, options)
+            data = snapshot.serialize(exports.ExportFormat.PLY, include_colors=include)
+            output.write_bytes(data)
+            saved = loader.load_document(output, ply_vertices_only=False)
+            colored = include and doc is source
+            self.assertEqual(b"property uchar red" in data.split(b"end_header")[0], colored)
+            self.assertEqual(saved.has_model_colors, colored)
+            np.testing.assert_array_equal(saved.array, source.array)
+            assert saved.topology is not None
+            np.testing.assert_array_equal(saved.topology.edges, mesh.edges)
+            for actual, expected in zip(saved.topology.face_groups, mesh.face_groups, strict=True):
+                np.testing.assert_array_equal(actual, expected)
+            if colored:
+                np.testing.assert_array_equal(saved.vertex_colors, source.vertex_colors)
+                np.testing.assert_array_equal(saved.topology.edge_colors, mesh.edge_colors)
+                np.testing.assert_array_equal(saved.topology.face_colors, mesh.face_colors)
+        self.assertTrue(source.has_model_colors)
+
+    def test_filtered_step_retains_complete_cells_and_color_validity(self) -> None:
+        path = self.colored_mesh()
+        doc = loader.load_document(path, ply_vertices_only=False)
+        assert doc.topology is not None
+        rgba = np.array([[1, 2, 3, 255], [0, 0, 0, 0], [4, 5, 6, 255]], dtype=np.uint8)
+        mesh = replace(doc.topology, face_colors=rgba, edges=np.array([[0, 2], [1, 4]]),
+                       edge_colors=rgba[[0, 2]])
+        doc = replace(doc, path=path.with_suffix(".step"), topology=mesh)
+        selection = model.default_selection(doc)
+        frame = model.prepare_frame(doc, selection, model.Limits(), 0, model.Crop(point_x=(1, None)))
+        options = exports.ExportOptions(layout=exports.ExportLayout.XYZ_COLUMNS)
+        snapshot = exports.prepare_export(doc, selection, frame, options)
+        output = path.with_suffix(".filtered.ply")
+        output.write_bytes(snapshot.serialize(exports.ExportFormat.PLY))
+        saved = loader.load_document(output, ply_vertices_only=False)
+        np.testing.assert_array_equal(saved.array, doc.array[[1, 2, 4]])
+        assert saved.topology is not None
+        np.testing.assert_array_equal(saved.topology.edges, [[0, 2]])
+        np.testing.assert_array_equal(saved.topology.edge_colors, rgba[[2]])
+        np.testing.assert_array_equal(saved.topology.face_groups[0], [[0, 1, 2]])
+        np.testing.assert_array_equal(saved.topology.face_colors, rgba[[1]])
+        original = exports.prepare_export(doc, selection, frame, replace(options, target=exports.ExportTarget.ORIGINAL))
+        np.testing.assert_array_equal(original.values, doc.array)
+        self.assertIs(original.topology, mesh)
+        hidden = model.prepare_frame(doc, selection, model.Limits(None, 0, model.FilterMode.HIDE), 0,
+                                     model.Crop(point_x=(1, None)))
+        result = exports.prepare_export(doc, selection, hidden, options)
+        output.write_bytes(result.serialize(exports.ExportFormat.PLY))
+        saved = loader.load_document(output)
+        self.assertIsNone(saved.topology)
+        np.testing.assert_array_equal(saved.vertex_colors, [[4, 5, 6], [7, 8, 9]])
 
     def test_invalid_connectivity_can_still_open_as_points(self) -> None:
         header = ("element vertex 3\nproperty float x\nproperty float y\nproperty float z\n"

@@ -10,6 +10,7 @@ import importlib
 from pathlib import Path
 import unittest
 
+import cv2
 import numpy as np
 from PIL import Image
 from scipy.io import loadmat
@@ -208,6 +209,121 @@ class ExportFormatTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 exports.serialize_array(source, exports.ExportFormat.PNG)
 
+    def test_gray_image_uses_source_units_for_original_crop_and_bounds(self) -> None:
+        """Constant gray levels and low contrast survive PNG and BMP exports."""
+        source = np.array([[30, 60, 60, 95], [40, 60, 60, 80]], dtype=np.uint8)
+        path = self.folder / "gray.png"
+        Image.fromarray(source).save(path)
+        document = loader.load_document(path)
+        selection = model.default_selection(document)
+        frame = model.prepare_frame(document, selection, model.Limits(35, 85), 2, model.Crop(1, 2))
+        cases = (
+            (exports.ExportOptions(target=exports.ExportTarget.ORIGINAL), source),
+            (exports.ExportOptions(), source[:, 1:3]),
+            (exports.ExportOptions(crop_xy=False), [[0, 60, 60, 0], [40, 60, 60, 80]]),
+        )
+        for options, expected in cases:
+            snapshot = exports.prepare_export(document, selection, frame, options)
+            for format_ in (exports.ExportFormat.PNG, exports.ExportFormat.BMP):
+                with Image.open(BytesIO(snapshot.serialize(format_))) as image:
+                    np.testing.assert_array_equal(np.asarray(image), expected)
+        np.testing.assert_array_equal(document.image_source.pixels, source)
+
+    def test_float_image_uses_fixed_unit_range(self) -> None:
+        """A dim TIFF stays dim even when its brightest value is only 0.5."""
+        source = np.array([[0, .25, .5], [-.25, .5, .5]], dtype=np.float32)
+        path = self.folder / "gray.tiff"
+        Image.fromarray(source).save(path)
+        document = loader.load_document(path)
+        selection = model.default_selection(document)
+        frame = model.prepare_frame(document, selection, model.Limits(), 2)
+        snapshot = exports.prepare_export(document, selection, frame, exports.ExportOptions())
+        for format_ in (exports.ExportFormat.PNG, exports.ExportFormat.BMP):
+            with Image.open(BytesIO(snapshot.serialize(format_))) as image:
+                np.testing.assert_array_equal(np.asarray(image), [[0, 64, 128], [0, 128, 128]])
+        np.testing.assert_array_equal(snapshot.values, source)
+        for channels in (2, 3, 4):
+            values = np.array([[[.25, .5, 1.5, .125], [np.nan, .5, -.25, 0]]], dtype=np.float32)[..., :channels]
+            payload = exports.serialize_array(values, exports.ExportFormat.PNG, image_dtype=values.dtype)
+            with Image.open(BytesIO(payload)) as image:
+                np.testing.assert_array_equal(np.asarray(image), np.array([[[64, 128, 255, 32], [0, 128, 0, 0]]])[..., :channels])
+
+    def test_float_image_range_and_depth_across_all_channels(self) -> None:
+        """Presets and signed custom limits map all channels, including alpha, identically."""
+        for channels in (1, 2, 3, 4):
+            for low, high in ((0, 1), (0, 255), (0, 65535), (-7.5, 2.5)):
+                unit = np.array([[-1, 0, .25], [.5, 1, 1.5]], dtype=np.float64)
+                if channels > 1:
+                    unit = np.stack([np.roll(unit, i, axis=1) for i in range(channels)], axis=-1)
+                values = low + unit * (high - low)
+                for depth, maximum in ((exports.ImageDepth.UINT8, 255), (exports.ImageDepth.UINT16, 65535)):
+                    with self.subTest(channels=channels, low=low, high=high, depth=depth):
+                        payload = exports.serialize_array(values, exports.ExportFormat.PNG, image_dtype=values.dtype,
+                                                          image_depth=depth, image_range=exports.ImageRange(low, high))
+                        decoded = cv2.imdecode(np.frombuffer(payload, np.uint8), cv2.IMREAD_UNCHANGED)
+                        if channels > 1:
+                            # OpenCV returns BGRA for MA, expanding gray into all color planes.
+                            order = {2: [0, 3], 3: [2, 1, 0], 4: [2, 1, 0, 3]}
+                            decoded = decoded[..., order[channels]]
+                        self.assertEqual(decoded.dtype, np.uint8 if maximum == 255 else np.uint16)
+                        np.testing.assert_array_equal(decoded, np.rint(np.clip(unit, 0, 1) * maximum))
+
+    def test_float_image_custom_range_validation_and_extremes(self) -> None:
+        """Reject invalid intervals and avoid overflow with opposite finite endpoints."""
+        for low, high in ((0, 0), (1, 0), (0, np.inf), (np.nan, 1), (-np.inf, 1)):
+            with self.assertRaises(ValueError):
+                exports.ImageRange(low, high)
+        limit = float(np.finfo(np.float64).max)
+        samples = np.array([[-limit, 0, limit, np.nan, -np.inf, np.inf]])
+        payload = exports.serialize_array(samples, exports.ExportFormat.PNG, image_dtype=samples.dtype,
+                                          image_depth=exports.ImageDepth.UINT16, image_range=exports.ImageRange(-limit, limit))
+        with Image.open(BytesIO(payload)) as image:
+            np.testing.assert_array_equal(np.asarray(image), [[0, 32768, 65535, 0, 0, 65535]])
+        with self.assertRaisesRegex(ValueError, "16-bit"):
+            exports.serialize_array(samples, exports.ExportFormat.BMP, image_dtype=samples.dtype,
+                                    image_depth=exports.ImageDepth.UINT16)
+
+    def test_16bit_png_retains_depth_layout_and_orientation(self) -> None:
+        """Round-trip all four PNG layouts through the viewer's decoder."""
+        for channels in (1, 2, 3, 4):
+            with self.subTest(channels=channels):
+                values = np.arange(12 * channels, dtype=np.uint16).reshape(3, 4, channels) * 1025 + 73
+                if channels == 1:
+                    values = values[..., 0]
+                path = self.folder / f"channels-{channels}.png"
+                path.write_bytes(exports.serialize_array(values, exports.ExportFormat.PNG, image_dtype=values.dtype))
+                document = loader.load_document(path)
+                loaded = document.image_source.pixels
+                self.assertEqual(loaded.dtype, np.uint16)
+                np.testing.assert_array_equal(loaded, values)
+                selection = model.default_selection(document)
+                frame = model.prepare_frame(document, selection, model.Limits(), 2)
+                options = exports.ExportOptions(target=exports.ExportTarget.ORIGINAL, preserve_channels=channels > 1)
+                snapshot = exports.prepare_export(document, selection, frame, options)
+                reduced = replace(snapshot, image_depth=exports.ImageDepth.UINT8).serialize(exports.ExportFormat.PNG)
+                expected = ((values.astype(np.uint32) + 128) // 257).astype(np.uint8)
+                with Image.open(BytesIO(reduced)) as image:
+                    np.testing.assert_array_equal(np.asarray(image), expected)
+                if channels in (2, 4):
+                    with self.assertRaisesRegex(ValueError, "Use PNG"):
+                        snapshot.serialize(exports.ExportFormat.BMP)
+                else:
+                    bmp = snapshot.serialize(exports.ExportFormat.BMP)
+                    with Image.open(BytesIO(bmp)) as image:
+                        np.testing.assert_array_equal(np.asarray(image), expected)
+                    with self.assertRaisesRegex(ValueError, "16-bit"):
+                        replace(snapshot, image_depth=exports.ImageDepth.UINT16).serialize(exports.ExportFormat.BMP)
+
+    def test_uint16_rounding_for_all_levels_and_promoted_channels(self) -> None:
+        """All codes map to the nearest byte, including after a float promotion."""
+        levels = np.arange(65536, dtype=np.uint16).reshape(256, 256)
+        expected = ((levels.astype(np.uint32) + 128) // 257).astype(np.uint8)
+        for samples in (levels, levels.astype(np.float64)):
+            payload = exports.serialize_array(samples, exports.ExportFormat.PNG, image_dtype=levels.dtype,
+                                              image_depth=exports.ImageDepth.UINT8)
+            with Image.open(BytesIO(payload)) as image:
+                np.testing.assert_array_equal(np.asarray(image), expected)
+
     def test_image_matrix_keeps_all_channels_and_channel_export_is_scalar(self) -> None:
         """RGBA original/result exports retain channels even with R active."""
         source = np.arange(80, dtype=np.uint8).reshape(4, 5, 4)
@@ -226,6 +342,8 @@ class ExportFormatTests(unittest.TestCase):
         np.testing.assert_array_equal(original.values, source)
         channel = exports.prepare_export(document, selection, frame, replace(options, preserve_channels=False))
         np.testing.assert_array_equal(channel.values, np.clip(source[1:3, 1:4, 0], 25, 45))
+        with Image.open(BytesIO(channel.serialize(exports.ExportFormat.PNG))) as image:
+            np.testing.assert_array_equal(np.asarray(image), channel.values)
         assert document.image_source is not None
         self.assertFalse(np.shares_memory(result.values, document.image_source.pixels))
 

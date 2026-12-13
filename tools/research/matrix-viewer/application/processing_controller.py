@@ -90,6 +90,8 @@ class ProcessingController:
         self._register("Laplace…", self._choose_laplace, self._can_laplace, CommandGroup.TRANSFORM)
         self._register("Remove point cloud outliers…", self._choose_cloud_outliers, self._can_filter_cloud, CommandGroup.TRANSFORM,
                        hide_unavailable=True)
+        self._register("Remove model colors", self._remove_model_colors, self._can_remove_model_colors,
+                       CommandGroup.TRANSFORM, hide_unavailable=True)
         self._register("Complex matrix merge…", self._choose_complex_merge, self._can_merge, CommandGroup.MERGE)
         self._register("Image merge (selected rows)…", self._choose_image_merge,
             lambda: window.matrix_box.isEnabled() and bool(window._image_merge_sources()), CommandGroup.MERGE, menus=CommandMenu.TRANSFORM | CommandMenu.TREE)
@@ -123,6 +125,19 @@ class ProcessingController:
     def _can_filter_cloud(self) -> bool:
         active = self.window._entry()
         return active is not None and active.selection.mode == ViewMode.POINTS and active.document.topology is None
+
+    def _can_remove_model_colors(self) -> bool:
+        active = self.window._entry()
+        return active is not None and active.selection.mode == ViewMode.POINTS and active.document.has_model_colors
+
+    def _remove_model_colors(self) -> None:
+        """Publish a colorless copy of the full source, retaining its XYZ interpretation."""
+        self.window._store_entry()
+        entry = self.window._entry()
+        if entry is None or not self._can_remove_model_colors():
+            return
+        result = TransformResult(entry.document.without_model_colors(), f"{entry.label} (no colors)", entry.selection)
+        self.window.derived_matrix.emit(result, JobKind.REMOVE_COLORS, "Remove model colors")
 
     def _can_merge(self) -> bool:
         active = self.window._entry()

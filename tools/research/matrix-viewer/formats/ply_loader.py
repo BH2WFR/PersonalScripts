@@ -122,11 +122,24 @@ def inspect_ply(path: Path) -> PlyGeometry:
 
 
 def _rgb_fields(element: _Element) -> tuple[str, ...]:
-    """Accept complete scalar RGB triples in common PLY naming conventions."""
+    """Read complete RGB triples and optional alpha, including CAD color validity."""
     for names in (("red", "green", "blue"), ("r", "g", "b"), ("diffuse_red", "diffuse_green", "diffuse_blue")):
         if all(name in element.properties and element.properties[name][1] is None for name in names):
+            if "alpha" in element.properties and element.properties["alpha"][1] is None:
+                return (*names, "alpha")
             return names
     return ()
+
+
+def _element_colors(values: np.ndarray, element: _Element, fields: tuple[str, ...]) -> ColorArray:
+    """Keep the alpha scale independent of the RGB triple, including mixed storage types."""
+    if len(fields) == 3 or values.dtype == np.uint8:
+        return _rgb_bytes(values)
+    rgb_type = np.result_type(*(np.dtype(element.properties[name][0]) for name in fields[:3]))
+    alpha_type = np.dtype(element.properties["alpha"][0])
+    rgb = _rgb_bytes(values[:, :3].astype(rgb_type, copy=False))
+    alpha = _rgb_bytes(values[:, 3:].astype(alpha_type, copy=False))
+    return np.column_stack((rgb, alpha))
 
 
 def _rgb_bytes(values: np.ndarray) -> ColorArray:
@@ -259,7 +272,7 @@ def read_colored_ply(path: Path, *, vertices_only: bool | None = None) -> tuple[
             colors = None
             if fields:
                 dtype = np.result_type(*(np.dtype(element.properties[name][0]) for name in fields))
-                colors = np.empty((element.count, 3), dtype=dtype)
+                colors = np.empty((element.count, len(fields)), dtype=dtype)
             index_property = None
             if face or edge:
                 index_property = next((name for name in ("vertex_indices", "vertex_index")
@@ -275,7 +288,7 @@ def read_colored_ply(path: Path, *, vertices_only: bool | None = None) -> tuple[
                                edges=edge_ids if edge else None, colors=colors, fields=fields,
                                face_rows=face_rows if face and fields else None)
                 if colors is not None:
-                    rgb[element.name] = _rgb_bytes(colors)
+                    rgb[element.name] = _element_colors(colors, element, fields)
                 continue
             dtype = np.dtype([(name, order + value) for name, (value, _) in element.properties.items()])
             if encoding != "ascii" and element.count * dtype.itemsize > end - stream.tell():
@@ -297,7 +310,7 @@ def read_colored_ply(path: Path, *, vertices_only: bool | None = None) -> tuple[
                     for column, name in enumerate(("vertex1", "vertex2")):
                         edge_ids[start:start + n, column] = records[name]
             if colors is not None:
-                rgb[element.name] = _rgb_bytes(colors)
+                rgb[element.name] = _element_colors(colors, element, fields)
         if any(chunk.strip() for chunk in iter(lambda: stream.read(8192), b"")):
             raise ValueError("Extra PLY data after the declared elements.")
     topology = None
