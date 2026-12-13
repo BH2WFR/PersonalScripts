@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>MaterialDialog</class>
+ <widget class="QDialog" name="MaterialDialog">
+  <property name="windowTitle"><string>Material properties</string></property>
+  <layout class="QGridLayout" name="controls" columnstretch="0,1,0">
+   <item row="0" column="0">
+    <widget class="QLabel" name="ambient_label">
+     <property name="text"><string>Ambient</string></property>
+     <property name="buddy"><cstring>ambient</cstring></property>
+    </widget>
+   </item>
+   <item row="0" column="1">
+    <widget class="QSlider" name="ambient_slider">
+     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+     <property name="accessibleName"><string>Ambient</string></property>
+     <property name="toolTip"><string>Set the minimum brightness of the base color. Stronger diffuse lighting takes precedence.</string></property>
+    </widget>
+   </item>
+   <item row="0" column="2"><widget class="NoWheelSpinBox" name="ambient"/></item>
+   <item row="1" column="0">
+    <widget class="QLabel" name="diffuse_label">
+     <property name="text"><string>Diffuse</string></property>
+     <property name="buddy"><cstring>diffuse</cstring></property>
+    </widget>
+   </item>
+   <item row="1" column="1">
+    <widget class="QSlider" name="diffuse_slider">
+     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+     <property name="accessibleName"><string>Diffuse</string></property>
+     <property name="toolTip"><string>Control how strongly the base color responds to the direction of the light.</string></property>
+    </widget>
+   </item>
+   <item row="1" column="2"><widget class="NoWheelSpinBox" name="diffuse"/></item>
+   <item row="2" column="0">
+    <widget class="QLabel" name="specular_label">
+     <property name="text"><string>Specular</string></property>
+     <property name="buddy"><cstring>specular</cstring></property>
+    </widget>
+   </item>
+   <item row="2" column="1">
+    <widget class="QSlider" name="specular_slider">
+     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+     <property name="accessibleName"><string>Specular</string></property>
+     <property name="toolTip"><string>Control how far highlights blend toward white. Set to zero for a matte surface.</string></property>
+    </widget>
+   </item>
+   <item row="2" column="2"><widget class="NoWheelSpinBox" name="specular"/></item>
+   <item row="3" column="0">
+    <widget class="QLabel" name="shininess_label">
+     <property name="text"><string>Shininess</string></property>
+     <property name="buddy"><cstring>shininess</cstring></property>
+    </widget>
+   </item>
+   <item row="3" column="1">
+    <widget class="QSlider" name="shininess_slider">
+     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+     <property name="accessibleName"><string>Shininess</string></property>
+     <property name="toolTip"><string>Higher values concentrate the highlight into a smaller area.</string></property>
+    </widget>
+   </item>
+   <item row="3" column="2"><widget class="NoWheelSpinBox" name="shininess"/></item>
+   <item row="4" column="0">
+    <widget class="QLabel" name="fill_label">
+     <property name="text"><string>Fill light</string></property>
+     <property name="buddy"><cstring>fill</cstring></property>
+    </widget>
+   </item>
+   <item row="4" column="1">
+    <widget class="QSlider" name="fill_slider">
+     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+     <property name="accessibleName"><string>Fill light</string></property>
+     <property name="toolTip"><string>Lift shadows with soft light from the camera without adding a second highlight. Set to zero to use only the movable light and ambient floor.</string></property>
+    </widget>
+   </item>
+   <item row="4" column="2"><widget class="NoWheelSpinBox" name="fill"/></item>
+   <item row="5" column="0" colspan="3">
+    <widget class="QDialogButtonBox" name="buttons">
+     <property name="standardButtons"><set>QDialogButtonBox::Cancel|QDialogButtonBox::Ok|QDialogButtonBox::RestoreDefaults</set></property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget><class>NoWheelSpinBox</class><extends>QSpinBox</extends><header>utils.qt_widgets</header></customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>

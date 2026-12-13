@@ -288,20 +288,26 @@ class Ui_ViewerWindow(object):
 
         self.model_coloring_form.setLayout(2, QFormLayout.FieldRole, self.model_material_controls)
 
+        self.model_properties_button = QPushButton(self.model_coloring)
+        self.model_properties_button.setObjectName(u"model_properties_button")
+        self.model_properties_button.setEnabled(False)
+
+        self.model_coloring_form.setWidget(3, QFormLayout.SpanningRole, self.model_properties_button)
+
         self.model_edges_label = QLabel(self.model_coloring)
         self.model_edges_label.setObjectName(u"model_edges_label")
 
-        self.model_coloring_form.setWidget(3, QFormLayout.LabelRole, self.model_edges_label)
+        self.model_coloring_form.setWidget(4, QFormLayout.LabelRole, self.model_edges_label)
 
         self.model_edges = NoWheelComboBox(self.model_coloring)
         self.model_edges.setObjectName(u"model_edges")
 
-        self.model_coloring_form.setWidget(3, QFormLayout.FieldRole, self.model_edges)
+        self.model_coloring_form.setWidget(4, QFormLayout.FieldRole, self.model_edges)
 
         self.model_background_label = QLabel(self.model_coloring)
         self.model_background_label.setObjectName(u"model_background_label")
 
-        self.model_coloring_form.setWidget(4, QFormLayout.LabelRole, self.model_background_label)
+        self.model_coloring_form.setWidget(5, QFormLayout.LabelRole, self.model_background_label)
 
         self.model_background_controls = QHBoxLayout()
         self.model_background_controls.setObjectName(u"model_background_controls")
@@ -316,7 +322,7 @@ class Ui_ViewerWindow(object):
         self.model_background_controls.addWidget(self.reset_model_background)
 
 
-        self.model_coloring_form.setLayout(4, QFormLayout.FieldRole, self.model_background_controls)
+        self.model_coloring_form.setLayout(5, QFormLayout.FieldRole, self.model_background_controls)
 
 
         self.viewer_controls_layout.addWidget(self.model_coloring)
@@ -727,6 +733,10 @@ class Ui_ViewerWindow(object):
 #endif // QT_CONFIG(accessibility)
 #if QT_CONFIG(tooltip)
         self.model_clear_material.setToolTip(QCoreApplication.translate("ViewerWindow", u"Restore original colors or the default material.", None))
+#endif // QT_CONFIG(tooltip)
+        self.model_properties_button.setText(QCoreApplication.translate("ViewerWindow", u"Material properties\u2026", None))
+#if QT_CONFIG(tooltip)
+        self.model_properties_button.setToolTip(QCoreApplication.translate("ViewerWindow", u"Adjust ambient, diffuse and specular reflection and shininess for this channel.", None))
 #endif // QT_CONFIG(tooltip)
         self.model_edges_label.setText(QCoreApplication.translate("ViewerWindow", u"Face edges", None))
 #if QT_CONFIG(tooltip)

@@ -70,7 +70,8 @@ class ChannelControls:
             image_equal_xy=self.window.image_view.equal_xy_override,
             signal_equal_xy=profile.signal_pane.view_box.state["aspectLocked"] is not False,
             derivative_equal_xy=profile.derivative_pane.view_box.state["aspectLocked"] is not False,
-            material_color=material.color, light_offset=(float(dx), float(dy), float(dz)),
+            material_color=material.color, material_properties=material.properties,
+            light_offset=(float(dx), float(dy), float(dz)),
             mesh_lines=surface.mesh_line_preferences, face_edges=surface.face_edges,
             parallel=self.window.parallel.isChecked(),
             axis_scale=surface.canvas.axis_scale, equal_xy=surface.equal_xy_locked, z_range=surface.z_view_range)
@@ -81,6 +82,7 @@ class ChannelControls:
         surface = window.surface_view
         material = surface.canvas.material
         material.color = state.material_color
+        material.properties = state.material_properties
         material.offset = np.array(state.light_offset)
         surface.mesh_line_preferences = state.mesh_lines
         surface.set_face_edges(state.face_edges)

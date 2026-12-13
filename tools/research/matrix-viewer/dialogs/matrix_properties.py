@@ -64,11 +64,17 @@ def capture_view_properties(window: "ChannelWindow", entry: MatrixEntry) -> View
         color_rows.append(("Alpha background", "#%02X%02X%02X" % entry.document.alpha_background))
     if glossy:
         material = window.surface_view.canvas.material.color
+        properties = window.surface_view.canvas.material.properties
         if window._overlay():
-            material = entry.presentation.material_color if entry.presentation else None
+            state = entry.presentation or window._default_presentation
+            material = state.material_color
+            properties = state.material_properties
             if entry.selection.mode == ViewMode.MATRIX and material is None:
                 material = entry.color
         color_rows.append(("3D glossy material", material or "Auto (source colors or default material)"))
+        color_rows.extend((("Ambient", f"{properties.ambient:.0%}"), ("Diffuse", f"{properties.diffuse:.0%}"),
+                           ("Specular", f"{properties.specular:.0%}"), ("Shininess", str(properties.shininess)),
+                           ("Fill light", f"{properties.fill:.0%}")))
     if window.face_edges.isEnabled():
         color_rows.append(("Face edges", window.face_edges.currentText()))
     if not entry.visible:

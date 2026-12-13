@@ -379,6 +379,7 @@ class Frame:
     cloud_index: CloudIndex | None = None
     xy_color_limits: tuple[tuple[float, float], tuple[float, float]] | None = None
     vertex_colors: ColorArray | None = None
+    raw_topology: MeshTopology | None = None
 
     def color_limits(self, axis: Axis) -> tuple[float, float]:
         """Return full-resolution automatic bounds for the selected color coordinate."""
@@ -848,6 +849,7 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
     tiles: GridTiles | None = None
     cloud_index: CloudIndex | None = None
     vertex_colors = None
+    topology = None
     if selection.mode == ViewMode.MATRIX:
         if not composite:
             display = np.where(valid, display_scalar, np.nan)
@@ -894,6 +896,11 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
 
         xy_color_limits = axis_limits(coordinates[:, Axis.X]), axis_limits(coordinates[:, Axis.Y])
         topology = document.topology if selection.coordinate_axis == 1 else None
+        if topology is not None and len(coordinates) != len(document.array):
+            # Raw data follows the point crop but precedes display filtering and VTK remapping.
+            rows = (point_source_indices if point_source_indices is not None
+                    else slice(crop.x_start, crop.x_start + len(coordinates)))
+            topology = topology.cropped(len(document.array), rows)
         if topology is None and max_points == AUTO_POINTS and len(indices) > OVERVIEW_POINTS:
             cloud_index = CloudIndex.build(coordinates, display_scalar, indices)
             indices = cloud_index.overview()
@@ -906,7 +913,7 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
                  display_scalar, clip_kind, limits, outline,
                  crop.x_start, crop.y_start if selection.mode == ViewMode.MATRIX else 0,
                  raw, x_values, coordinates, x_grid, y_grid, selection.mode == ViewMode.XY,
-                 point_source_indices, visible_bounds, tiles, cloud_index, xy_color_limits, vertex_colors)
+                 point_source_indices, visible_bounds, tiles, cloud_index, xy_color_limits, vertex_colors, topology)
 
 
 def export_array(frame: Frame, mode: ExportMode = ExportMode.PROCESSED) -> RealArray:

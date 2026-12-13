@@ -34,6 +34,7 @@ Dragging on the background uses the press position at the camera's focal depth.
 """
 
 import math
+from dataclasses import replace
 from enum import StrEnum
 from itertools import product
 
@@ -53,9 +54,9 @@ from ..core.cloud_sampling import CloudPlan
 from ..core.grid_sampling import OVERVIEW_EDGE, REFINE_DELAY_MS, GridPlan
 from ..core.workspace import RenderLayer, profile_series
 from .cursor_readings import CursorSample, raster_sample
-from ..core.render_style import DEFAULT_POINT_SIZE, FaceEdges, SurfaceColoring, SurfaceStyle
+from ..core.render_style import DEFAULT_POINT_SIZE, FaceEdges, MaterialProperties, SurfaceColoring, SurfaceStyle
 from .surface_lighting import (SurfaceLighting, apply_face_edges, apply_glossy_material, apply_original_colors,
-                               attach_model_colors, set_material_color)
+                               apply_material_properties, attach_model_colors, set_material_color)
 from .plot_support import PAN_MARGIN_PIXELS, NavigationLimits, RangeLabel, minimum_axis_pixels
 from ..forms.ui_surface_view import Ui_SurfaceView
 
@@ -168,6 +169,7 @@ class SurfaceCanvas(QtInteractor):
         self.navigation = NavigationLimits()
         self.material = SurfaceLighting()
         self._light_picker = vtkPropPicker()
+        self._light_wheel_anchor: QtCore.QPointF | None = None
         self.fit_view_angle = self.camera.GetViewAngle()
         self._last = QtCore.QPointF()
         self._press_position = QtCore.QPointF()
@@ -192,6 +194,7 @@ class SurfaceCanvas(QtInteractor):
             event: Native Qt mouse press; handled without VTK default bindings.
         """
         self._last = event.position()
+        self._light_wheel_anchor = None
         self._press_position = self._last
         self._hover_timer.stop()
         modifiers = event.modifiers()
@@ -236,6 +239,7 @@ class SurfaceCanvas(QtInteractor):
             event: Native Qt movement event in logical widget pixels.
         """
         position = event.position()
+        self._release_light_wheel_if_moved(position)
         delta = position - self._last
         if self._action in (Gesture.LIGHT, Gesture.MOVE_LIGHT):
             bounds = self._navigation_box()
@@ -297,6 +301,12 @@ class SurfaceCanvas(QtInteractor):
         matrix = self.camera.GetViewTransformMatrix()
         return np.array([[matrix.GetElement(i, j) for j in range(3)] for i in range(3)])
 
+    def _release_light_wheel_if_moved(self, position: QtCore.QPointF) -> None:
+        """Keep a wheel gesture on the light even if its marker shrinks or becomes occluded."""
+        anchor = self._light_wheel_anchor
+        if anchor is not None and (position - anchor).manhattanLength() >= QtWidgets.QApplication.startDragDistance():
+            self._light_wheel_anchor = None
+
     def wheelEvent(self, event: QtGui.QWheelEvent) -> None:
         """Zoom using wheel steps, supporting perspective and parallel cameras.
 
@@ -306,14 +316,21 @@ class SurfaceCanvas(QtInteractor):
         steps = event.angleDelta().y() / 120
         if not steps:
             steps = event.pixelDelta().y() / 120
-        bounds = self._navigation_box()
-        if self.material.enabled and bounds is not None and (
-                self._action == Gesture.MOVE_LIGHT or event.modifiers() == QtCore.Qt.KeyboardModifier.ShiftModifier
-                or self._over_light(event.position())):
-            self.material.move_in_depth(steps, self._camera_basis()[2], bounds)
-            self.render_light()
+        if not steps:
             event.accept()
             return
+        bounds = self._navigation_box()
+        if self.material.enabled and bounds is not None:
+            position = event.position()
+            self._release_light_wheel_if_moved(position)
+            explicit = self._action == Gesture.MOVE_LIGHT or event.modifiers() == QtCore.Qt.KeyboardModifier.ShiftModifier
+            if not explicit and self._light_wheel_anchor is None and self._over_light(position):
+                self._light_wheel_anchor = position
+            if explicit or self._light_wheel_anchor is not None:
+                self.material.move_in_depth(steps, self.camera, bounds)
+                self.render_light()
+                event.accept()
+                return
         factor = ZOOM_FACTOR ** max(-100, min(100, steps))
         if self.camera.GetParallelProjection():
             scale = self.camera.GetParallelScale()
@@ -442,6 +459,7 @@ class SurfaceCanvas(QtInteractor):
         Args:
             event: Qt widget leave notification.
         """
+        self._light_wheel_anchor = None
         self._hover_timer.stop()
         self.coordinate_changed.emit("Outside surface")
         event.accept()
@@ -672,6 +690,8 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._surface_actor: vtkActor | None = None
         self._profile_actor: vtkActor | None = None
         self._clip_actors: list[vtkActor] = []
+        self._glossy_actors: dict[int | None, list[vtkActor]] = {}
+        self._material_preview: dict[int | None, MaterialProperties] = {}
         self._colored_caps: list[pv.PolyData] = []
         self.clip_color = DEFAULT_CLIP_COLOR
         self.highlight_clipped = True
@@ -852,6 +872,36 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
                 set_material_color(actor, color)
         self.canvas.render()
 
+    def preview_material(self, properties: MaterialProperties, uid: int | None) -> None:
+        """Relight only the selected actors, including any rebuilt by pending resampling."""
+        self._material_preview[uid] = properties
+        actors = self._glossy_actors.get(uid)
+        if actors:
+            for actor in actors:
+                apply_material_properties(actor, properties)
+            self.canvas.render()
+
+    def finish_material_preview(self, properties: MaterialProperties, uid: int | None) -> None:
+        """Commit the final coefficients or roll the preview back to its initial values."""
+        if uid not in self._material_preview:
+            return
+        if self._material_preview[uid] != properties:
+            self.preview_material(properties, uid)
+        self._material_preview.pop(uid)
+        if uid is None:
+            self.canvas.material.properties = properties
+        else:
+            layer = next((item for item in self._layers if item.uid == uid), None)
+            if layer is None or layer.material_properties == properties:
+                return
+            updated = replace(layer, material_properties=properties)
+            self._layers = tuple(updated if item is layer else item for item in self._layers)
+            if self._layer_signature:
+                self._layer_signature = tuple(item.signature for item in self._layers)
+            for index, (actor, item) in enumerate(self.canvas.layers):
+                if item is layer:
+                    self.canvas.layers[index] = (actor, updated)
+
     def reset_light(self) -> None:
         self.canvas.material.reset()
         self.canvas.material.position(self.canvas._navigation_box())
@@ -882,6 +932,8 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
 
     def _clear_scene(self, glossy_eligible: bool) -> None:
         material = self.canvas.material
+        self.canvas._light_wheel_anchor = None
+        self._glossy_actors.clear()
         self.canvas.clear()
         material.enabled = self.coloring == SurfaceColoring.GLOSSY and glossy_eligible
         if material.enabled:
@@ -1071,7 +1123,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
                     material_color = layer.material_color
                     if frame.point_coordinates is None and material_color is None:
                         material_color = layer.color
-                    self._apply_model_style(actor, part, surface, material_color)
+                    self._apply_model_style(actor, part, surface, material_color, layer)
                 actor.SetScale(layer.x.scale, layer.y.scale, layer.z_mapping.scale)
                 actor.SetPosition(layer.x.offset, layer.y.offset, layer.z_mapping.offset)
                 self.canvas.layers.append((actor, layer))
@@ -1150,10 +1202,15 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self.canvas.render()
 
     def _apply_model_style(self, actor: vtkActor, mesh: pv.PolyData, surface: SurfaceData,
-                           color: str | None) -> None:
+                           color: str | None, layer: RenderLayer | None = None) -> None:
         model = surface.lines is not None
         if self.canvas.material.enabled and surface.glossy_eligible:
-            apply_glossy_material(actor, mesh, color, preserve_creases=model)
+            uid = layer.uid if layer else None
+            stored = layer.material_properties if layer else self.canvas.material.properties
+            properties = self._material_preview.get(uid, stored)
+            apply_glossy_material(actor, mesh, color, properties=properties, preserve_creases=model)
+            if actor.GetProperty().GetLighting():
+                self._glossy_actors.setdefault(uid, []).append(actor)
         elif self.coloring == SurfaceColoring.ORIGINAL and surface.has_model_colors:
             apply_original_colors(actor, mesh)
         if model and mesh.GetNumberOfPolys():

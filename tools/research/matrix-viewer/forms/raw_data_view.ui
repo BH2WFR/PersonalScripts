@@ -23,16 +23,16 @@
       </widget>
      </item>
      <item>
-      <widget class="QLabel" name="form_matrix_inline">
+      <widget class="QLabel" name="geometry_label">
        <property name="text">
-        <string>Matrix</string>
+        <string>Geometry</string>
        </property>
       </widget>
      </item>
      <item>
-      <widget class="NoWheelComboBox" name="matrix_combo">
-       <property name="placeholderText">
-        <string>No matrices</string>
+      <widget class="NoWheelComboBox" name="geometry_combo">
+       <property name="toolTip">
+        <string>Inspect points, explicit edges or polygon faces of the selected model.</string>
        </property>
       </widget>
      </item>

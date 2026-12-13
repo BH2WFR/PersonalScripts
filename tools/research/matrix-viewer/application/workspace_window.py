@@ -55,7 +55,7 @@ view remains available; this persists only in the current session, not on disk.
 Complex sources ask for displayed channels or one raw complex slice. Each source
 is asked once; identical complex slices of its visible channels are consolidated.
 Complex copies ignore scalar bounds, matching complex slice file exports.
-Raw data has an independent matrix-name dropdown; unchecked channels stay hidden.
+Raw data follows the selected channel. Unchecked channels stay hidden.
 After Fourier calculation, Yes displays only the new result; No adds it unchecked
 and retains the current selection, visibility and views.
 The Transform menu also offers finite-record 1D Laplace planes and contour-based
@@ -652,14 +652,16 @@ class WorkspaceWindow(ChannelWindow):
         for member in members:
             presentation = member.presentation
             if presentation is None and shared_presentation is not None:
-                presentation = replace(shared_presentation, material_color=None)
+                presentation = replace(shared_presentation, material_color=None,
+                                       material_properties=self._default_presentation.material_properties)
             settings = self._effective_settings(member)
             if member.uid == self.session.presentation_uid:
                 presentation = shared_presentation
                 settings.update(self._read_profile_settings())
             elif member.visible and in_overlay:
-                presentation = replace(self._read_presentation(),
-                                       material_color=presentation.material_color if presentation else None)
+                local = presentation or self._default_presentation
+                presentation = replace(self._read_presentation(), material_color=local.material_color,
+                                       material_properties=local.material_properties)
                 series = next((s for s in self.overlay_profile._series if s.layer.uid == member.uid), None)
                 index = series.index if series is not None else None
                 presentation = replace(presentation, slice_index=index if index is not None else 0,
@@ -841,7 +843,6 @@ class WorkspaceWindow(ChannelWindow):
         self._preparing.clear()
         self._preparation_jobs.clear()
         self._loading_channel_uid = None
-        self._raw_matrix_uid = None
         self.document = self.frame = self.frame_selection = None
         self._export_ready = False
         self.controls.setEnabled(False)

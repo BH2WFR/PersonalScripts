@@ -7,6 +7,7 @@ its integer IDs for existing per-channel settings. Line widths and point sizes a
 pixels and never change source samples or numeric exports.
 """
 
+from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from math import pi
 
@@ -121,6 +122,17 @@ class SurfaceColoring(StrEnum):
     SCALAR = "Coordinate colors"
     ORIGINAL = "Original colors (unlit)"
     GLOSSY = "Glossy material"
+
+
+@dataclass(frozen=True)
+class MaterialProperties:
+    """Independent Phong reflection coefficients and highlight exponent."""
+
+    ambient: float = 0.38
+    diffuse: float = 0.78
+    specular: float = 0.55
+    shininess: int = 32
+    fill: float = 0.80
 
 
 class FaceEdges(StrEnum):

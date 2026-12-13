@@ -310,7 +310,7 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
         submenu.addAction(action)
 
     def raw_menu(self) -> QtWidgets.QMenu:
-        """Build table actions for the currently browsed raw matrix.
+        """Build table actions for the selected channel or geometry table.
 
         Returns:
             A window-owned menu. Navigation/formatting reuse RawDataView and do
@@ -321,8 +321,8 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
         selection = raw.table.selectionModel()
         selected = selection is not None and selection.hasSelection()
         menu = QtWidgets.QMenu(self.window)
-        self._properties(menu, tuple(entry for entry in self.window.entries
-                                    if entry.frame is not None and entry.frame is raw.frame))
+        entry = self.window._entry()
+        self._properties(menu, (entry,) if entry is not None and raw.frame is not None and entry.frame is raw.frame else ())
         menu.addSection("Selection")
         menu.addAction(raw.copy_action)
         self._add(menu, "Select all", raw.table.selectAll, enabled=ready)
@@ -402,6 +402,8 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
                       enabled=window.material_color_button.isEnabled())
             self._add(colors, "Clear material color", window.clear_material.click,
                       enabled=window.clear_material.isEnabled())
+            self._add(colors, window.material_properties_button.text(), window.material_properties_button.click,
+                      enabled=window.material_properties_button.isEnabled())
             self._add(colors, "Light position…", window.surface_view.choose_light_position, enabled=glossy)
             self._add(colors, "Reset light position", window.surface_view.reset_light, enabled=glossy)
         colors.addSection("Scalar colors")

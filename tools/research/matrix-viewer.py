@@ -230,9 +230,9 @@ Highlight clipped values defaults on; turning it off retains
 clamping and normal curve/image/surface colors. Appearance options preserve raw
 values, processed numeric export semantics and lazy derivative caches. Figure
 exports include the currently enabled annotations.
-Raw data names its source channel; the header dropdown browses source matrices by name
-without changing plot selection and is disabled with zero or one matrix.
-Unchecked channels remain hidden from the raw table.
+Raw data follows the selected visible channel in the matrix list. Mesh tables
+switch between points, explicit edges and faces, with zero-based point IDs
+and optional RGB bytes. STEP tables describe the tessellated display mesh.
 Curve legends sit beside the title outside the plot, scrolling horizontally
 when needed. Overlay derivatives are lazy and cached for each source slice.
 
@@ -258,7 +258,15 @@ appears for XYZ tables only when both directions are possible.
 X, Y and Z remember separate color ranges. Value
 bounds always use Z. Glossy Auto uses PLY and STEP point, edge and face colors,
 falling back to the default material for uncolored geometry. A per-channel
-material override is cleared with the adjacent reset button. All model coloring
+material override is cleared with the adjacent reset button. Each channel
+retains independent ambient, diffuse and specular coefficients and shininess.
+Camera-facing fill lifts weak diffuse lighting up to the material's diffuse
+limit without adding another highlight. At zero fill only the movable light
+and ambient floor remain. Specular highlights blend the shaded
+color toward white to preserve highlight detail on bright surfaces.
+Wheel depth changes follow the light's projection ray. The gesture stays on
+the light until the pointer moves away, even if the marker becomes occluded.
+Live material edits reuse the current geometry and normals. All model coloring
 modes share a face edge setting for black or inverted RGB outlines. Imported
 line segments have a separate visibility switch. Glossy meshes keep sharp
 creases while smoothing adjacent facets on curved surfaces. Numeric PLY

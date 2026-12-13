@@ -34,6 +34,19 @@ class MeshTopology:
             if cells.size and (cells.min() < 0 or cells.max() >= count):
                 raise ValueError("A face or edge references a vertex outside the point table.")
 
+    def cropped(self, count: int, rows: slice | Indices) -> "MeshTopology":
+        """Keep complete cells in the raw point crop without renumbering their vertices."""
+        present = np.zeros(count, dtype=np.bool_)
+        present[rows] = True
+        masks = [present[group].all(axis=1) for group in self.face_groups]
+        groups = tuple(group[mask] for group, mask in zip(self.face_groups, masks, strict=True) if mask.any())
+        edges = present[self.edges].all(axis=1)
+        face_colors = self.face_colors
+        if face_colors is not None and masks:
+            face_colors = face_colors[np.concatenate(masks)]
+        return MeshTopology(groups, self.edges[edges], face_colors,
+                            self.edge_colors[edges] if self.edge_colors is not None else None)
+
     def render_cells(self, count: int, rows: Indices) -> tuple[Indices, Indices, Indices]:
         """Keep complete cells whose vertices survive a crop, and retain newly isolated points."""
         return self.render_geometry(count, rows)[:3]

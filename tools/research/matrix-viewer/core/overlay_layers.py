@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from .coordinates import AxisMap
 from .data_model import ViewMode
 from .render_style import (DEFAULT_DASH_SCALE, DEFAULT_LINE_WIDTH, DEFAULT_POINT_SIZE, CurveStyle,
-                           ImageStyle, JumpMode, LineStyle, PointShape, SurfaceStyle)
+                           ImageStyle, JumpMode, LineStyle, MaterialProperties, PointShape, SurfaceStyle)
 from .value_markers import DEFAULT_MARKER_SIZE, MarkerStyle
 from .workspace import (Alignment, MatrixEntry, RenderLayer, align_axis, coordinate_bounds,
                         family, height_bounds, overlay_auto_height)
@@ -48,6 +48,7 @@ def build_overlay_layers(visible: Sequence[MatrixEntry], reference: MatrixEntry)
             image_point_size=float(entry.settings.get("image_point_size", DEFAULT_POINT_SIZE)),
             surface_style=SurfaceStyle(str(entry.settings.get("surface_style", SurfaceStyle.SURFACE))),
             material_color=entry.presentation.material_color if entry.presentation is not None else None,
+            material_properties=entry.presentation.material_properties if entry.presentation else MaterialProperties(),
             profile_point_size=float(entry.settings.get("profile_point_size", DEFAULT_POINT_SIZE)),
             profile_line_width=float(entry.settings.get("profile_line_width", DEFAULT_LINE_WIDTH)),
             profile_curve_style=CurveStyle(int(entry.settings.get("curve_style", CurveStyle.LINE))),

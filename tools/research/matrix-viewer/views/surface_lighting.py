@@ -6,16 +6,18 @@ import numpy as np
 from numpy.typing import NDArray
 import pyvista as pv
 from scipy.spatial.transform import Rotation
-from vtkmodules.vtkRenderingCore import vtkActor
+from vtkmodules.vtkRenderingCore import vtkActor, vtkCamera
 
 from ..core.data_model import SurfaceData
-from ..core.render_style import FaceEdges
+from ..core.render_style import FaceEdges, MaterialProperties
 
 DEFAULT_MATERIAL_COLOR = "#77c892"
 DEFAULT_LIGHT_DIRECTION = (0.8, 0.25, 1.2)
 MODEL_RGB = "ModelRGB"
 CELL_COLORS = "EntityColors"
 MESH_CREASE_ANGLE = 45.0
+LIGHT_MARKER_RADIUS = 0.018
+LIGHT_DEPTH_STEP = 0.04
 
 
 class SurfaceLighting:
@@ -24,6 +26,7 @@ class SurfaceLighting:
     def __init__(self) -> None:
         self.enabled = False
         self.color: str | None = None
+        self.properties = MaterialProperties()
         self.light = pv.Light(light_type="scene light", positional=True, cone_angle=180)
         self.marker = pv.Actor(mapper=pv.DataSetMapper(dataset=pv.Sphere(radius=1.0)))
         self.marker.prop.color = "red"
@@ -55,9 +58,20 @@ class SurfaceLighting:
         self.offset += shift / diameter
         self.position(bounds)
 
-    def move_in_depth(self, steps: float, toward_camera: NDArray[np.float64], bounds: NDArray[np.float64]) -> None:
-        """Move away from the camera on wheel-up by four percent of the model diagonal per notch."""
-        self.offset -= 0.04 * steps * toward_camera
+    def move_in_depth(self, steps: float, camera: vtkCamera, bounds: NDArray[np.float64]) -> None:
+        """Change depth along the marker's projection ray, keeping its screen center fixed."""
+        direction = np.asarray(camera.GetDirectionOfProjection())
+        travel = LIGHT_DEPTH_STEP * steps
+        if not camera.GetParallelProjection():
+            _, diameter = self._scene_dimensions(bounds)
+            ray = (np.asarray(self.light.position) - camera.GetPosition()) / diameter
+            depth = float(ray @ direction)
+            if depth > 0:
+                # Advance by the same axial depth per notch, stopping before
+                # the sphere reaches the eye and its projection flips over.
+                direction = ray / depth
+                travel = max(travel, min(0.0, 2 * LIGHT_MARKER_RADIUS - depth))
+        self.offset += travel * direction
         self.position(bounds)
 
     @staticmethod
@@ -73,7 +87,7 @@ class SurfaceLighting:
         self.light.focal_point = tuple(center)
         self.light.position = tuple(center + diameter * self.offset)
         self.marker.SetPosition(*self.light.position)
-        self.marker.SetScale(diameter * 0.018)
+        self.marker.SetScale(diameter * LIGHT_MARKER_RADIUS)
 
 
 def attach_model_colors(mesh: pv.PolyData, surface: SurfaceData) -> None:
@@ -210,8 +224,18 @@ def _mesh_with_crease_normals(mesh: pv.PolyData) -> pv.PolyData:
     return shaded
 
 
+def apply_material_properties(actor: vtkActor, properties: MaterialProperties) -> None:
+    """Update reflection without touching the mapper, normals or source colors."""
+    prop = actor.GetProperty()
+    prop.SetAmbient(properties.ambient)
+    prop.SetDiffuse(properties.diffuse)
+    prop.SetSpecular(properties.specular)
+    prop.SetSpecularPower(properties.shininess)
+    actor.GetShaderProperty().GetFragmentCustomUniforms().SetUniformf("viewerFill", properties.fill)
+
+
 def apply_glossy_material(actor: vtkActor, mesh: pv.PolyData, color: str | None,
-                          *, preserve_creases: bool = True) -> None:
+                          *, properties: MaterialProperties = MaterialProperties(), preserve_creases: bool = True) -> None:
     """Light actual polygon normals or local tangent planes of unconnected XYZ samples."""
     mapper = actor.GetMapper()
     # Keep normals on the mapper's concrete geometry. The scalar-selection
@@ -219,10 +243,6 @@ def apply_glossy_material(actor: vtkActor, mesh: pv.PolyData, color: str | None,
     prop = actor.GetProperty()
     prop.LightingOn()
     prop.SetInterpolationToPhong()
-    prop.SetAmbient(0.22)
-    prop.SetDiffuse(0.78)
-    prop.SetSpecular(0.55)
-    prop.SetSpecularPower(32)
     normals = None
     if mesh.GetNumberOfPolys():
         if preserve_creases:
@@ -253,6 +273,25 @@ def apply_glossy_material(actor: vtkActor, mesh: pv.PolyData, color: str | None,
         )
     else:
         prop.SetRenderPointsAsSpheres(True)
+    if prop.GetLighting():
+        apply_material_properties(actor, properties)
+        shader = actor.GetShaderProperty()
+        # A broad camera-facing fill is strongest on front-facing surfaces
+        # and half as strong at grazing angles. Use VTK's final eye-space
+        # normal, including its geometry-shader rename when edges are on.
+        shader.AddFragmentShaderReplacement(
+            "//VTK::Light::Impl", True,
+            "  vec3 fillEye = cameraParallel != 0 ? vec3(0.0, 0.0, 1.0) : normalize(-vertexVC.xyz);\n"
+            "  float fillWeight = viewerFill * (0.5 + 0.5 * abs(dot(normalVCVSOutput, fillEye)));\n"
+            "//VTK::Light::Impl", False,
+        )
+        # Fill only the unused diffuse range, leaving fully lit faces and
+        # the movable light's single highlight intact. Ambient stays a floor.
+        shader.AddFragmentShaderReplacement(
+            "ambientColor + diffuse + specular", False,
+            "mix(max(ambientColor, mix(diffuse, diffuseColor, fillWeight)), "
+            "vec3(1.0), clamp(specular, 0.0, 1.0))", False,
+        )
     if normals is not None:
         mesh.GetPointData().SetNormals(normals)
     mapper.SetInputDataObject(_material_mesh(mesh))

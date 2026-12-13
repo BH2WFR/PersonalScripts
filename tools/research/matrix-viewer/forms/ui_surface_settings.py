@@ -94,25 +94,31 @@ class Ui_SurfaceSettings(object):
 
         self.surface.setLayout(6, QFormLayout.FieldRole, self.material_controls)
 
+        self.material_properties_button = QPushButton(SurfaceSettings)
+        self.material_properties_button.setObjectName(u"material_properties_button")
+        self.material_properties_button.setEnabled(False)
+
+        self.surface.setWidget(7, QFormLayout.FieldRole, self.material_properties_button)
+
         self.original_colors = QCheckBox(SurfaceSettings)
         self.original_colors.setObjectName(u"original_colors")
 
-        self.surface.setWidget(7, QFormLayout.SpanningRole, self.original_colors)
+        self.surface.setWidget(8, QFormLayout.SpanningRole, self.original_colors)
 
         self.face_edges_label = QLabel(SurfaceSettings)
         self.face_edges_label.setObjectName(u"face_edges_label")
 
-        self.surface.setWidget(8, QFormLayout.LabelRole, self.face_edges_label)
+        self.surface.setWidget(9, QFormLayout.LabelRole, self.face_edges_label)
 
         self.face_edges = NoWheelComboBox(SurfaceSettings)
         self.face_edges.setObjectName(u"face_edges")
 
-        self.surface.setWidget(8, QFormLayout.FieldRole, self.face_edges)
+        self.surface.setWidget(9, QFormLayout.FieldRole, self.face_edges)
 
         self.mesh_lines = QCheckBox(SurfaceSettings)
         self.mesh_lines.setObjectName(u"mesh_lines")
 
-        self.surface.setWidget(9, QFormLayout.SpanningRole, self.mesh_lines)
+        self.surface.setWidget(10, QFormLayout.SpanningRole, self.mesh_lines)
 
 #if QT_CONFIG(shortcut)
         self.style_label.setBuddy(self.surface_style)
@@ -144,7 +150,7 @@ class Ui_SurfaceSettings(object):
         self.parallel.setText(QCoreApplication.translate("SurfaceSettings", u"Orthographic projection", None))
         self.glossy_material.setText(QCoreApplication.translate("SurfaceSettings", u"Glossy material", None))
 #if QT_CONFIG(tooltip)
-        self.glossy_material.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Light matrix surfaces, XYZ point clouds, PLY meshes and STEP models. Drag the red sphere to move the light across the view. Scroll over it (or Shift+scroll anywhere) to move toward or away from the camera. Shift+left drag orbits the light.", None))
+        self.glossy_material.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Drag the red sphere to move the light across the view. Scroll over it (or Shift+scroll anywhere) to change depth while keeping its screen center fixed. Move the pointer away to resume zooming. Shift+left drag orbits the light.", None))
 #endif // QT_CONFIG(tooltip)
         self.material_color_button.setText(QCoreApplication.translate("SurfaceSettings", u"Material color: Auto\u2026", None))
 #if QT_CONFIG(tooltip)
@@ -157,6 +163,7 @@ class Ui_SurfaceSettings(object):
 #if QT_CONFIG(tooltip)
         self.clear_material.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Restore original colors or the default material.", None))
 #endif // QT_CONFIG(tooltip)
+        self.material_properties_button.setText(QCoreApplication.translate("SurfaceSettings", u"Material properties\u2026", None))
         self.original_colors.setText(QCoreApplication.translate("SurfaceSettings", u"Original colors (unlit)", None))
 #if QT_CONFIG(tooltip)
         self.original_colors.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Show the embedded point, edge and face colors without lighting or a material override.", None))

@@ -22,6 +22,7 @@ from .processing_controller import ProcessingController
 from ..views.channel_navigation import ChannelNavigation, ChannelView, SwitchViewState
 from ..views.cursor_readings import CursorPanel
 from ..dialogs.view_settings import ViewSettingsDialog
+from ..dialogs.material_dialog import MaterialDialog
 from ..core.appearance import APPEARANCE_SETTINGS, PROFILE_SIZE_SETTINGS, AppearancePage, ChannelAppearance
 from .view_scaling import Axis, ViewScaling
 from ..core.data_model import (Component, Document, Frame, Selection, ViewMode,
@@ -75,8 +76,6 @@ class ChannelWindow(ViewerWindow):
         self.session = ChannelSession()
         self.navigation = ChannelNavigation()
         self._view_override: MatrixEntry | None = None
-        self._raw_matrix_uid: int | None = None
-        self._raw_display_uid: int | None = None
         self._restoring = False
         self._painting_active = False
         self._rendering = False
@@ -117,7 +116,6 @@ class ChannelWindow(ViewerWindow):
                 self._defaults.pop(name)
         self.processing = ProcessingController(self)
         self._build_workspace()
-        self.raw_view.matrix_combo.currentIndexChanged.connect(self._raw_matrix_changed)
         self.raw_view.hex_checkbox.toggled.connect(self._raw_style_changed)
         self.raw_view.column_width.valueChanged.connect(self._raw_style_changed)
         self.export_scope = NoWheelComboBox()
@@ -134,6 +132,9 @@ class ChannelWindow(ViewerWindow):
         self.scaling = ViewScaling(self)
         self.context_menus = self._create_menus()
         self.view_settings = ViewSettingsDialog(self)
+        for button in (self.material_properties_button, self.model_properties_button):
+            ButtonIcon.EDIT.apply_to(button)
+            button.clicked.connect(self._choose_material_properties)
         tab_actions = QtWidgets.QToolBar()
         ui = Ui_WorkspaceActions()
         ui.setupUi(tab_actions)
@@ -361,7 +362,6 @@ class ChannelWindow(ViewerWindow):
         self._rebuild.stop()
         self._latest[JobKind.FRAME] = -1
         self._latest[JobKind.LOAD] = -1
-        self._raw_matrix_uid = entry.matrix_uid or entry.uid
         self._loading_channel_uid = None
         if entry.document.image_source is not None and entry.image_key is not None and entry.document.key != entry.image_key:
             self._loading_channel_uid = entry.uid
@@ -456,7 +456,6 @@ class ChannelWindow(ViewerWindow):
             self._activate(entry, exclusive=True)
             return
         self._store_entry()
-        self._raw_matrix_uid = entry.matrix_uid or entry.uid
         self.session.show_only(entry)
         self._refresh_list()
         self._render_workspace(reset=True)
@@ -629,53 +628,30 @@ class ChannelWindow(ViewerWindow):
             self._refresh_list()
             self._render_workspace(reset and (entry is None or entry.visible))
 
-    def _raw_source_name(self) -> str:
-        entry = self._entry()
-        return entry.channel_label if entry is not None else ""
-
-    def _raw_matrix_changed(self, index: int) -> None:
-        """Browse a source group without changing editing or plot state."""
-        groups = list(self._groups())
-        if 0 <= index < len(groups):
-            self._raw_matrix_uid = groups[index]
-            self._sync_raw_view()
-
     def _raw_style_changed(self) -> None:
-        """Store raw display preferences against the row shown by the raw selector."""
-        if self._raw_display_uid is not None and (entry := self._entry(self._raw_display_uid)) is not None:
+        """Remember table formatting for the selected channel."""
+        entry = self._entry(self.active_uid)
+        if entry is not None and entry.frame is not None and self.raw_view.frame is entry.frame:
             entry.raw_column_width = self.raw_view.column_width.value()
             entry.raw_hexadecimal = self.raw_view.hex_checkbox.isChecked()
 
     def _sync_raw_view(self) -> None:
-        """Keep raw source names and data synchronized with workspace groups."""
+        """Use the same channel as the workspace tree, even during overlay rendering."""
         if self._view_override is not None:
             return
-        groups = self._groups()
-        group_ids = list(groups)
-        active = self._entry()
-        if self._raw_matrix_uid not in groups:
-            self._raw_matrix_uid = (active.matrix_uid or active.uid) if active is not None else next(iter(groups), None)
-        index = group_ids.index(self._raw_matrix_uid) if self._raw_matrix_uid is not None else -1
-        self.raw_view.set_matrices(tuple(members[0].label for members in groups.values()), index)
-        members = groups.get(self._raw_matrix_uid, []) if self._raw_matrix_uid is not None else []
-        entry = next((member for member in members if member.uid == self.active_uid), None)
-        if entry is None:
-            entry = next((member for member in members if member.visible), members[0] if members else None)
+        entry = self._entry()
         if entry is None or not entry.visible or entry.frame is None:
-            self._raw_display_uid = None
             message = (f"Hidden: {entry.channel_label}. Check this channel to view its raw data."
                        if entry is not None and not entry.visible else
                        f"Loading raw data: {entry.channel_label}…" if entry is not None else "No data loaded")
             self.raw_view.clear(message)
             return
         if self.raw_view.frame is not entry.frame:
-            self._raw_display_uid = None
             labels = entry.document.csv_headers if entry.selection.x_axis == 1 else ()
-            self.raw_view.set_frame(entry.frame, labels, image_source=entry.document.image_source,
-                                    source_name=entry.channel_label)
-            self.raw_view.column_width.setValue(entry.raw_column_width or DEFAULT_COLUMN_WIDTH)
-            self.raw_view.hex_checkbox.setChecked(entry.raw_hexadecimal and self.raw_view.model.hex_available)
-            self._raw_display_uid = entry.uid
+            width, hexadecimal = entry.raw_column_width, entry.raw_hexadecimal
+            self.raw_view.set_frame(entry.frame, labels, document=entry.document, source_name=entry.channel_label)
+            self.raw_view.column_width.setValue(width or DEFAULT_COLUMN_WIDTH)
+            self.raw_view.hex_checkbox.setChecked(hexadecimal and self.raw_view.model.hex_available)
         else:
             self.raw_view.set_source_name(entry.channel_label)
 
@@ -1302,6 +1278,29 @@ class ChannelWindow(ViewerWindow):
                 self._render_workspace()
         else:
             super()._set_material_color(color)
+
+    def _choose_material_properties(self) -> None:
+        entry = self._entry()
+        if entry is None or not entry.visible:
+            return
+        uid = entry.uid if self._overlay() else None
+        state = entry.presentation or self._default_presentation
+        surface = self.surface_view
+        initial = state.material_properties if uid is not None else surface.canvas.material.properties
+        parent = self.view_settings if self.view_settings.isVisible() else self
+        dialog = MaterialDialog(parent, initial)
+        dialog.changed.connect(partial(surface.preview_material, uid=uid))
+        values = initial
+        try:
+            if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
+                values = dialog.values()
+        finally:
+            dialog.deleteLater()
+            surface.finish_material_preview(values, uid)
+        if uid is not None and values != initial:
+            entry.presentation = replace(state, material_properties=values)
+            self._render_layers = tuple(replace(layer, material_properties=values) if layer.uid == uid else layer
+                                        for layer in self._render_layers)
 
     def _set_alpha_background(self, rgb: tuple[int, int, int]) -> None:
         self._store_entry()

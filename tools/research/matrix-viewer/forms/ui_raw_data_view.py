@@ -41,15 +41,15 @@ class Ui_RawDataView(object):
 
         self.form_heading.addWidget(self.hex_checkbox)
 
-        self.form_matrix_inline = QLabel(RawDataView)
-        self.form_matrix_inline.setObjectName(u"form_matrix_inline")
+        self.geometry_label = QLabel(RawDataView)
+        self.geometry_label.setObjectName(u"geometry_label")
 
-        self.form_heading.addWidget(self.form_matrix_inline)
+        self.form_heading.addWidget(self.geometry_label)
 
-        self.matrix_combo = NoWheelComboBox(RawDataView)
-        self.matrix_combo.setObjectName(u"matrix_combo")
+        self.geometry_combo = NoWheelComboBox(RawDataView)
+        self.geometry_combo.setObjectName(u"geometry_combo")
 
-        self.form_heading.addWidget(self.matrix_combo)
+        self.form_heading.addWidget(self.geometry_combo)
 
         self.form_heading.setStretch(0, 1)
 
@@ -127,8 +127,10 @@ class Ui_RawDataView(object):
     def retranslateUi(self, RawDataView):
         self.note.setText(QCoreApplication.translate("RawDataView", u"No data loaded", None))
         self.hex_checkbox.setText(QCoreApplication.translate("RawDataView", u"Hexadecimal", None))
-        self.form_matrix_inline.setText(QCoreApplication.translate("RawDataView", u"Matrix", None))
-        self.matrix_combo.setPlaceholderText(QCoreApplication.translate("RawDataView", u"No matrices", None))
+        self.geometry_label.setText(QCoreApplication.translate("RawDataView", u"Geometry", None))
+#if QT_CONFIG(tooltip)
+        self.geometry_combo.setToolTip(QCoreApplication.translate("RawDataView", u"Inspect points, explicit edges or polygon faces of the selected model.", None))
+#endif // QT_CONFIG(tooltip)
         self.row_label.setText(QCoreApplication.translate("RawDataView", u"Row", None))
         self.column_label.setText(QCoreApplication.translate("RawDataView", u"Column", None))
         self.form_go.setText(QCoreApplication.translate("RawDataView", u"Go to cell", None))

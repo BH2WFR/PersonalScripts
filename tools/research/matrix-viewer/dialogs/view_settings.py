@@ -74,6 +74,7 @@ class ViewSettingsDialog(QtWidgets.QDialog, Ui_ViewSettingsDialog):
             control.show()
         self.form_buttons.rejected.connect(self.reject)
         window.surface_style.currentIndexChanged.connect(self.refresh)
+        window.mesh_lines.toggled.connect(self.refresh)
 
     def _ready(self) -> bool:
         entry = self.workspace._entry()
@@ -145,8 +146,14 @@ class ViewSettingsDialog(QtWidgets.QDialog, Ui_ViewSettingsDialog):
         coordinate_colors = ready and mode == ViewMode.POINTS and not overlay and coloring == SurfaceColoring.SCALAR
         window.color_axis.setEnabled(coordinate_colors)
         window.settings_color_axis.setEnabled(coordinate_colors)
-        window._sync_material_controls(ready and glossy and entry is not None and entry.frame is not None
-                                       and not entry.frame.composite)
+        active_surface = entry.frame.surface if entry is not None and entry.frame is not None else None
+        editable = ready and glossy and active_surface is not None and active_surface.glossy_eligible
+        window._sync_material_controls(editable)
+        wires_only = (active_surface is not None and active_surface.lines is not None and
+                      active_surface.lines.size > 0 and active_surface.faces.size == 0 and
+                      window.surface_view.show_mesh_lines and window.surface_style.currentText() == SurfaceStyle.SURFACE)
+        for button in (window.material_properties_button, window.model_properties_button):
+            button.setEnabled(editable and not wires_only)
         for view, button in self.scaling_buttons.items():
             button.setEnabled(window.scaling.available(view))
         self.source.setText(f"Editing: {entry.channel_label}" if entry else "No matrix selected")

@@ -3,19 +3,22 @@
 8-bit integer image data optionally uses channel-ordered hexadecimal labels.
 String cells retain original storage and display left-aligned; byte strings use
 UTF-8 with invalid bytes escaped. Unicode surrogate code units are escaped too.
-A header dropdown browses workspace matrices by name without changing plot selection.
-The workspace context menu groups selection, navigation and table appearance;
-it never changes the active matrix or visibility when inspecting another table.
+The matrix tree selects the source. Only meshes with multiple tables expose
+a geometry selector. Point records and cell connectivity retain source point IDs.
 Requirements: PySide6 and numpy. Usage: embedded as the Raw data tab.
 """
 
+from bisect import bisect_right
+from enum import StrEnum
+from itertools import accumulate
 from typing import cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from utils.qt_button_icons import ButtonIcon
 from utils.qt_widgets import set_compact_table_rows
 
-from ..core.data_model import Frame, ImageMember, ImageSource, IndexArray, SourceArray
+from ..core.array_types import ColorArray, IndexArray, SourceArray
+from ..core.data_model import Document, Frame, ImageMember, ImageSource
 from ..forms.ui_raw_data_view import Ui_RawDataView
 
 MAX_COPY_CELLS = 1_000_000
@@ -23,7 +26,14 @@ DEFAULT_COLUMN_WIDTH = 48
 MIN_COLUMN_WIDTH = 16
 MAX_COLUMN_WIDTH = 1024
 HEX_DIGITS_PER_BYTE = 2
-MATRIX_SELECTOR_CHARS = 24
+
+
+class Geometry(StrEnum):
+    """Raw tables available for imported geometry."""
+
+    POINTS = "Points"
+    EDGES = "Edges"
+    FACES = "Faces"
 
 
 class ArrayTableModel(QtCore.QAbstractTableModel):
@@ -36,6 +46,10 @@ class ArrayTableModel(QtCore.QAbstractTableModel):
     def __init__(self, parent: QtCore.QObject | None = None) -> None:
         super().__init__(parent)
         self.array: SourceArray | None = None
+        self.colors: ColorArray | None = None
+        self._groups: tuple[IndexArray, ...] = ()
+        self._ends: tuple[int, ...] = ()
+        self._width = 0
         self.row_start = 0
         self.source_rows: IndexArray | None = None
         self.column_start = 0
@@ -58,6 +72,9 @@ class ArrayTableModel(QtCore.QAbstractTableModel):
         self.beginResetModel()
         raw = frame.raw if frame.raw is not None else frame.scalar
         self.array = raw[:, None] if raw.ndim == 1 else raw
+        self._groups = self._ends = ()
+        self._width = self.array.shape[1]
+        self.colors = frame.vertex_colors if frame.point_coordinates is not None else None
         coordinates = frame.point_coordinates is not None or frame.xy
         self.row_start = frame.x_start if raw.ndim == 1 or coordinates else frame.y_start
         self.source_rows = frame.point_source_indices
@@ -88,6 +105,20 @@ class ArrayTableModel(QtCore.QAbstractTableModel):
             self.hex_description = f"{pattern}: {channel_text}; {self.array.dtype.itemsize * 8}-bit values, no scaling."
         self.endResetModel()
 
+    def set_cells(self, groups: tuple[IndexArray, ...], colors: ColorArray | None) -> None:
+        """Index groups of polygons or segments without allocating a padded table."""
+        self.beginResetModel()
+        self._groups = groups
+        self._ends = tuple(accumulate(map(len, groups)))
+        self._width = max(group.shape[1] for group in groups)
+        self.array = None
+        self.colors = colors
+        self.source_rows = None
+        self.row_start = self.column_start = 0
+        self.column_labels = ()
+        self.hexadecimal = self.hex_available = False
+        self.endResetModel()
+
     def set_hexadecimal(self, enabled: bool) -> None:
         """Toggle image cell formatting without resetting the data or selection.
 
@@ -111,6 +142,9 @@ class ArrayTableModel(QtCore.QAbstractTableModel):
         """Release source data when the last matrix leaves the workspace."""
         self.beginResetModel()
         self.array = None
+        self.colors = None
+        self._groups = self._ends = ()
+        self._width = 0
         self.source_rows = None
         self.column_labels = ()
         self.hexadecimal = self.hex_available = False
@@ -118,21 +152,38 @@ class ArrayTableModel(QtCore.QAbstractTableModel):
 
     def rowCount(self, parent: QtCore.QModelIndex | QtCore.QPersistentModelIndex = QtCore.QModelIndex()) -> int:
         """Return source rows for the root; table cells have no children."""
-        return 0 if parent.isValid() or self.array is None else self.array.shape[0]
+        if parent.isValid():
+            return 0
+        if self._ends:
+            return self._ends[-1]
+        return 0 if self.array is None else self.array.shape[0]
 
     def columnCount(self, parent: QtCore.QModelIndex | QtCore.QPersistentModelIndex = QtCore.QModelIndex()) -> int:
         """Return source columns without allocating column items."""
-        return 0 if parent.isValid() or self.array is None else self.array.shape[1]
+        return 0 if parent.isValid() else self._width + (3 if self.colors is not None else 0)
 
     def data(self, index: QtCore.QModelIndex | QtCore.QPersistentModelIndex,
              role: int = QtCore.Qt.ItemDataRole.DisplayRole) -> str | int | None:
         """Format a source value or pixel tuple, optionally as 8-bit image hex."""
-        if not index.isValid() or self.array is None:
+        if not index.isValid():
             return None
         if role == QtCore.Qt.ItemDataRole.TextAlignmentRole:
-            horizontal = QtCore.Qt.AlignmentFlag.AlignLeft if self.array.dtype.kind in "US" else QtCore.Qt.AlignmentFlag.AlignRight
+            text = self.array is not None and self.array.dtype.kind in "US"
+            horizontal = QtCore.Qt.AlignmentFlag.AlignLeft if text else QtCore.Qt.AlignmentFlag.AlignRight
             return int(horizontal | QtCore.Qt.AlignmentFlag.AlignVCenter)
         if role in (QtCore.Qt.ItemDataRole.DisplayRole, QtCore.Qt.ItemDataRole.ToolTipRole):
+            row, column = index.row(), index.column()
+            if self.colors is not None and column >= self._width:
+                rgb = self.colors[self.source_row(row)]
+                # Gmsh uses a zero fourth byte for an unassigned CAD color.
+                return "" if len(rgb) == 4 and not rgb[3] else str(rgb[column - self._width])
+            if self._groups:
+                block = bisect_right(self._ends, row)
+                cells = self._groups[block]
+                local = row - (self._ends[block - 1] if block else 0)
+                return str(cells[local, column]) if column < cells.shape[1] else ""
+            if self.array is None:
+                return None
             if self.hexadecimal:
                 # The unsigned/bool dtype guard makes item() return Python int/bool.
                 if self._hex_channels:
@@ -158,6 +209,10 @@ class ArrayTableModel(QtCore.QAbstractTableModel):
             return None
         if orientation == QtCore.Qt.Orientation.Vertical:
             return str(self.source_row(section)) if 0 <= section < self.rowCount() else None
+        if self.colors is not None and self._width <= section < self._width + 3:
+            return "RGB"[section - self._width]
+        if self._groups:
+            return f"V{section}"
         source_column = self.column_start + section
         if source_column < len(self.column_labels):
             return f"{source_column}: {self.column_labels[source_column]}"
@@ -181,11 +236,11 @@ class RawDataView(QtWidgets.QWidget, Ui_RawDataView):
         ButtonIcon.COPY.apply_to(self.form_copy)
         self.frame: Frame | None = None
         self.source_name = ""
+        self._step_mesh = False
         self.hex_checkbox.setVisible(False)
         self.hex_checkbox.toggled.connect(self._hexadecimal_changed)
-        self.matrix_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.matrix_combo.setMinimumContentsLength(MATRIX_SELECTOR_CHARS)
-        self.matrix_combo.setEnabled(False)
+        self.geometry_combo.currentTextChanged.connect(self._geometry_changed)
+        self._set_geometry_choices(None)
         self.model = ArrayTableModel(self)
         self.table.setModel(self.model)
         self.table.setAlternatingRowColors(True)
@@ -214,49 +269,63 @@ class RawDataView(QtWidgets.QWidget, Ui_RawDataView):
         self.table.addAction(action)
         self.table.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.ActionsContextMenu)
 
-    def set_matrices(self, labels: tuple[str, ...], index: int) -> None:
-        """Update the header selector without emitting a user-selection signal.
-
-        Args:
-            labels: Source matrix names in tree order, counting channels together.
-                Zero or one matrix disables the dropdown.
-            index: Zero-based selected matrix index, or -1 for an empty list.
-        """
-        combo = self.matrix_combo
+    def _set_geometry_choices(self, frame: Frame | None, *, retain: bool = False) -> None:
+        combo = self.geometry_combo
+        previous = combo.currentText() if retain else ""
+        topology = frame.raw_topology if frame is not None else None
         with QtCore.QSignalBlocker(combo):
-            if labels != tuple(combo.itemText(row) for row in range(combo.count())):
-                combo.clear()
-                combo.addItems(labels)
-                for row, label in enumerate(labels):
-                    combo.setItemData(row, label, QtCore.Qt.ItemDataRole.ToolTipRole)
-            combo.setCurrentIndex(index)
-            combo.setEnabled(len(labels) > 1)
-            hint = "Choose a matrix for Raw data only. Unchecked channels remain hidden."
-            combo.setToolTip(f"{combo.currentText()}\n{hint}" if combo.currentText() else hint)
+            combo.clear()
+            if topology is not None:
+                combo.addItem(Geometry.POINTS.value)
+                if topology.edges.size:
+                    combo.addItem(Geometry.EDGES.value)
+                if any(group.size for group in topology.face_groups):
+                    combo.addItem(Geometry.FACES.value)
+                if previous:
+                    combo.setCurrentText(previous)
+        self.geometry_label.setVisible(combo.count() > 1)
+        combo.setVisible(combo.count() > 1)
 
-    def set_frame(self, frame: Frame, labels: tuple[str, ...] = (), *, image_source: ImageSource | None = None,
+    def _geometry_changed(self, name: str) -> None:
+        frame = self.frame
+        if frame is None or frame.raw_topology is None:
+            return
+        topology = frame.raw_topology
+        if name == Geometry.EDGES:
+            self.model.set_cells((topology.edges,), topology.edge_colors)
+        elif name == Geometry.FACES:
+            self.model.set_cells(topology.face_groups, topology.face_colors)
+        else:
+            self.model.set_frame(frame)
+        self._refresh_table()
+
+    def set_frame(self, frame: Frame, labels: tuple[str, ...] = (), *, document: Document | None = None,
                   source_name: str = "") -> None:
         """Display raw selected cells with an optional image-only hex checkbox.
 
         Args:
             frame: Prepared data preserving dtype, gaps and source indices.
             labels: Optional CSV column names.
-            image_source: Image channel metadata; None hides the hex checkbox.
-                Floating-point and 16-bit image matrices show a disabled,
-                unchecked checkbox.
+            document: Source metadata for image formatting and STEP mesh units.
             source_name: File/member/channel identity shown above the table.
         """
+        self._set_geometry_choices(frame, retain=self.source_name == source_name)
         self.frame, self.source_name = frame, source_name
-        self.model.set_frame(frame, labels, image_source=image_source)
+        self._step_mesh = document is not None and document.path.suffix.lower() in (".step", ".stp")
+        image_source = document.image_source if document is not None else None
+        if frame.raw_topology is not None:
+            self._geometry_changed(self.geometry_combo.currentText())
+        else:
+            self.model.set_frame(frame, labels, image_source=image_source)
+            self._refresh_table()
         self.hex_checkbox.setVisible(image_source is not None)
         self.hex_checkbox.setEnabled(self.model.hex_available)
         self.hex_checkbox.setToolTip(self.model.hex_description)
         with QtCore.QSignalBlocker(self.hex_checkbox):
             self.hex_checkbox.setChecked(self.model.hexadecimal)
+
+    def _refresh_table(self) -> None:
         self._update_note()
-        array = self.model.array
-        if array is None:
-            return
         count = self.model.rowCount()
         self.row.setRange(self.model.source_row(0) if count else 0, self.model.source_row(count - 1) if count else 0)
         self.column.setRange(self.model.column_start, self.model.column_start + self.model.columnCount() - 1)
@@ -270,15 +339,35 @@ class RawDataView(QtWidgets.QWidget, Ui_RawDataView):
         """Clear the table and its image-only formatting controls."""
         self.model.clear()
         self.frame, self.source_name = None, ""
+        self._set_geometry_choices(None)
         self.hex_checkbox.hide()
         self.note.setText(message)
 
     def set_source_name(self, name: str) -> None:
         """Refresh the matrix/channel identity without resetting table selection."""
+        if name == self.source_name:
+            return
         self.source_name = name
         self._update_note()
 
     def _update_note(self) -> None:
+        if self.frame is not None and self.frame.point_coordinates is not None:
+            name = self.geometry_combo.currentText() or Geometry.POINTS.value
+            source = self.source_name or "Raw data"
+            if self._step_mesh:
+                source += " | STEP display mesh (mm)"
+            if name == Geometry.POINTS:
+                detail = f"XYZ ({self.frame.point_coordinates.dtype}) · Row numbers are point IDs."
+            elif name == Geometry.EDGES:
+                detail = "V0 and V1 are the point IDs of the two endpoints."
+            else:
+                detail = "V0, V1, … reference zero-based point IDs."
+            if self.model.colors is not None:
+                detail += " RGB (uint8)."
+                if self.model.colors.shape[1] == 4:
+                    detail += " Blank RGB means no assigned color."
+            self.note.setText(f"{source} | {name}: {self.model.rowCount():,}\n{detail}")
+            return
         array = self.model.array
         if array is None:
             return

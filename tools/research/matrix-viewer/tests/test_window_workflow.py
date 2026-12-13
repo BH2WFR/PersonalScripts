@@ -19,6 +19,170 @@ from utils.qt_widgets import configure_qt_application
 
 
 class WindowWorkflowTests(unittest.TestCase):
+    def test_light_wheel_keeps_projection_and_target(self) -> None:
+        """Depth scrolling stays on an off-axis light, even after a missed pick."""
+        with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
+            views = import_module("personal_matrix_viewer.views.surface_view")
+            app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+            assert isinstance(app, QtWidgets.QApplication)
+            configure_qt_application(app)
+        parent = QtWidgets.QWidget()
+        canvas = views.SurfaceCanvas(parent)
+        try:
+            canvas.render_window.SetSize(640, 480)
+            bounds = np.array([[-1., 1.]] * 3)
+            material = canvas.material
+            material.enabled = True
+            camera = canvas.camera
+            camera.SetPosition(3., 2., 6.)
+            camera.SetFocalPoint(0., 0., 0.)
+            camera.SetViewUp(0., 1., 0.)
+            camera.SetClippingRange(.01, 100.)
+
+            def projected() -> tuple[float, float]:
+                canvas.renderer.SetWorldPoint(*material.light.position, 1.)
+                canvas.renderer.WorldToDisplay()
+                return canvas.renderer.GetDisplayPoint()[:2]
+
+            def wheel(x: float, steps: int, *, shift: bool = False) -> None:
+                pos = QtCore.QPointF(x, 75.)
+                mods = QtCore.Qt.KeyboardModifier
+                event = QtGui.QWheelEvent(pos, pos, QtCore.QPoint(), QtCore.QPoint(0, 120 * steps),
+                                          QtCore.Qt.MouseButton.NoButton, mods.ShiftModifier if shift else mods.NoModifier,
+                                          QtCore.Qt.ScrollPhase.NoScrollPhase, False)
+                canvas.wheelEvent(event)
+                self.assertTrue(event.isAccepted())
+
+            with patch.object(canvas, "_navigation_box", return_value=bounds), \
+                    patch.object(canvas, "render_light"), patch.object(canvas, "render"), \
+                    patch.object(canvas, "_over_light", side_effect=[True, False, True, False]):
+                for parallel in (False, True):
+                    camera.SetParallelProjection(parallel)
+                    material.set_position((.8, -.4, .5), bounds)
+                    start = projected()
+                    initial = material.light.position
+                    zoom = camera.GetParallelScale() if parallel else camera.GetViewAngle()
+                    for _ in range(10):
+                        wheel(100., 1)
+                        np.testing.assert_allclose(projected(), start, atol=1e-7)
+                    self.assertNotEqual(initial, material.light.position)
+                    self.assertEqual(zoom, camera.GetParallelScale() if parallel else camera.GetViewAngle())
+                    wheel(100., -10)
+                    np.testing.assert_allclose(material.light.position, initial, atol=1e-12)
+                    wheel(300., 1)
+                    self.assertNotEqual(zoom, camera.GetParallelScale() if parallel else camera.GetViewAngle())
+                    np.testing.assert_allclose(material.light.position, initial, atol=1e-12)
+                    start = projected()
+                    wheel(300., -100 if not parallel else -1, shift=True)
+                    np.testing.assert_allclose(projected(), start, atol=1e-7)
+                    self.assertGreater(np.subtract(material.light.position, camera.GetPosition())
+                                       @ camera.GetDirectionOfProjection(), 0)
+        finally:
+            canvas.close()
+            parent.close()
+            app.processEvents()
+
+    def test_live_material_properties_and_channel_isolation(self) -> None:
+        """Editing reflection preserves model colors, normals and unrelated layers."""
+        with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
+            module = import_module("personal_matrix_viewer.application.workspace_window")
+            dialogs = import_module("personal_matrix_viewer.dialogs.material_dialog")
+            views = import_module("personal_matrix_viewer.views.figure_export")
+            app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+            assert isinstance(app, QtWidgets.QApplication)
+            configure_qt_application(app)
+
+        with TemporaryDirectory() as directory, patch.object(ConfigStore, "directory", return_value=Path(directory)), \
+                patch.object(module, "choose_ply_geometry", return_value=(module.PlyAction.GEOMETRY, False)):
+            window = module.WorkspaceWindow()
+            window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+            window.show()
+            try:
+                def ready() -> bool:
+                    return window.frame is not None and not window._jobs and not window._rebuild.isActive()
+
+                window.open_path(PACKAGE / "test-matrixes" / "mesh_torus_hue.ply")
+                self._wait_until(ready)
+                surface = window.surface_view
+                self.assertFalse(window.model_properties_button.isEnabled())
+                window.model_color_mode.setCurrentText("Glossy material")
+                window.model_edges.setCurrentText("Black")
+                actor = surface._surface_actor
+                normals = actor.mapper.dataset.GetPointData().GetNormals()
+                prop = actor.GetProperty()
+                previews = []
+
+                def edit(dialog: QtWidgets.QDialog) -> int:
+                    assert isinstance(dialog, dialogs.MaterialDialog)
+                    dialog.ambient.setValue(35)
+                    dialog.diffuse_slider.setValue(49)
+                    dialog.fill_slider.setValue(25)
+                    dialog.specular.setValue(0)
+                    dialog.shininess_slider.setValue(128)
+                    previews.append((prop.GetAmbient(), prop.GetDiffuse(), prop.GetSpecular(), prop.GetSpecularPower(),
+                                     dialog.fill.value()))
+                    return QtWidgets.QDialog.DialogCode.Accepted
+
+                def reset_and_cancel(dialog: QtWidgets.QDialog) -> int:
+                    assert isinstance(dialog, dialogs.MaterialDialog)
+                    dialog.buttons.button(QtWidgets.QDialogButtonBox.StandardButton.RestoreDefaults).click()
+                    previews.append((prop.GetAmbient(), prop.GetDiffuse(), prop.GetSpecular(), prop.GetSpecularPower(),
+                                     dialog.fill_slider.value()))
+                    return QtWidgets.QDialog.DialogCode.Rejected
+
+                with patch.object(dialogs.MaterialDialog, "exec", edit):
+                    window.model_properties_button.click()
+                with patch.object(dialogs.MaterialDialog, "exec", reset_and_cancel):
+                    menu = window.context_menus.view_menu(views.FigureView.SURFACE)
+                    next(a for a in menu.findChildren(QtGui.QAction) if a.text() == "Material properties…").trigger()
+                self.assertEqual(previews, [(.35, .49, 0., 128., 25), (.38, .78, .55, 32., 80)])
+                self.assertEqual(surface.canvas.material.properties.fill, .25)
+                self.assertEqual(prop.GetDiffuse(), .49)
+                self.assertIs(surface._surface_actor, actor)
+                self.assertIs(actor.mapper.dataset.GetPointData().GetNormals(), normals)
+                self.assertTrue(prop.GetEdgeVisibility())
+                self.assertEqual(actor.mapper.GetArrayName(), "ModelRGB")
+                window.model_color_mode.setCurrentText("Original colors (unlit)")
+                self.assertFalse(window.material_properties_button.isEnabled())
+                window.model_color_mode.setCurrentText("Glossy material")
+                self.assertEqual(surface._surface_actor.GetProperty().GetSpecular(), 0.)
+                window.open_path(PACKAGE / "test-matrixes" / "cloud_ball_hue.ply", append=True)
+                self._wait_until(ready)
+                cloud = window._entry()
+                window.multiple_matrix_mode.setChecked(True)
+                window._set_entry_visible(window.entries[0], True)
+                self._wait_until(ready)
+                window._activate(cloud)
+                self._wait_until(ready)
+                window.model_color_mode.setCurrentText("Glossy material")
+                active = window._entry()
+                actors = {layer.uid: actor for actor, layer in surface.canvas.layers}
+                self.assertEqual(actors[active.uid].GetProperty().GetDiffuse(), .78)
+
+                def edit_cloud(dialog: QtWidgets.QDialog) -> int:
+                    assert isinstance(dialog, dialogs.MaterialDialog)
+                    dialog.diffuse.setValue(12)
+                    dialog.fill.setValue(0)
+                    return QtWidgets.QDialog.DialogCode.Accepted
+
+                with patch.object(dialogs.MaterialDialog, "exec", edit_cloud):
+                    window.material_properties_button.click()
+                window._render_workspace()
+                for current, layer in surface.canvas.layers:
+                    self.assertIs(current, actors[layer.uid])
+                    self.assertEqual(current.GetProperty().GetDiffuse(), .12 if layer.uid == active.uid else .49)
+                snapshot = window.comparison_snapshot(active)
+                self.assertEqual(snapshot.members[0].presentation.material_properties.diffuse, .12)
+                self.assertEqual(snapshot.members[0].presentation.material_properties.fill, 0.)
+                window._show_only(active)
+                self._wait_until(ready)
+                window.model_color_mode.setCurrentText("Glossy material")
+                self.assertEqual(surface._surface_actor.GetProperty().GetDiffuse(), .12)
+                self.assertEqual(surface.canvas.material.properties.fill, 0.)
+            finally:
+                window.close()
+                app.processEvents()
+
     def test_independent_surface_background_and_preview(self) -> None:
         with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
             module = import_module("personal_matrix_viewer.application.workspace_window")
@@ -334,6 +498,7 @@ class WindowWorkflowTests(unittest.TestCase):
                 for key in (member.RGB_COLOR, member.RGBA_COLOR, member.MONO_COLOR):
                     show(key)
                     self.assertFalse(window.glossy_material.isEnabled())
+                    self.assertFalse(window.material_properties_button.isEnabled())
                     self.assertFalse(window.surface_view.canvas.material.enabled)
                     self.assertEqual(window.surface_view._surface_actor.mapper.GetArrayName(), "SourceColor")
                 show(member.RED)
@@ -341,6 +506,7 @@ class WindowWorkflowTests(unittest.TestCase):
                 self.assertFalse(window.glossy_material.isChecked())
                 show(member.RGB_MEAN)
                 self.assertTrue(window.glossy_material.isChecked())
+                self.assertTrue(window.material_properties_button.isEnabled())
                 show(member.RGBA_MEAN)
                 self.assertEqual(window.document.alpha_background, (0, 0, 0))
                 window.reset_alpha_background.click()
@@ -470,6 +636,114 @@ class WindowWorkflowTests(unittest.TestCase):
                 window.deleteLater()
                 QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
                 app.processEvents()
+
+    def test_raw_follows_tree_and_switches_only_geometry(self) -> None:
+        with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
+            module = import_module("personal_matrix_viewer.application.workspace_window")
+            model = import_module("personal_matrix_viewer.core.data_model")
+            app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+            assert isinstance(app, QtWidgets.QApplication)
+            configure_qt_application(app)
+
+        with TemporaryDirectory() as directory, patch.object(ConfigStore, "directory", return_value=Path(directory)), \
+                patch.object(module, "choose_ply_geometry", return_value=(module.PlyAction.GEOMETRY, False)):
+            window = module.WorkspaceWindow()
+            window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+            window.show()
+            try:
+                def ready() -> bool:
+                    return window.frame is not None and not window._jobs and not window._rebuild.isActive()
+
+                raw = window.raw_view
+                combo = raw.geometry_combo
+                table = raw.model
+                for filename in ("quad_with_edge.ply", "cloud_ball_hue.ply", "image_rgba8_b.png"):
+                    window.open_path(PACKAGE / "test-matrixes" / filename, append=True)
+                    self._wait_until(ready)
+                window.tabs.setCurrentWidget(raw)
+                tree = window.matrix_list
+                group = tree.topLevelItem(2)
+                for member in (model.ImageMember.RED, model.ImageMember.GREEN):
+                    channel = next(group.child(i) for i in range(group.childCount())
+                                   if window._tree_entry(group.child(i)).image_key == member)
+                    window._list_activated(channel)
+                    self._wait_until(ready)
+                    self.assertIs(raw.frame, window.frame)
+                    self.assertEqual(window.document.key, member)
+                    self.assertTrue(combo.isHidden() and raw.geometry_label.isHidden())
+                    self.assertTrue(raw.hex_checkbox.isVisible())
+                    self.assertFalse(raw.hex_checkbox.isChecked())
+                    raw.hex_checkbox.setChecked(True)
+
+                window._list_activated(tree.topLevelItem(1))
+                self._wait_until(ready)
+                self.assertIs(window.tabs.currentWidget(), raw)
+                self.assertTrue(combo.isHidden() and raw.hex_checkbox.isHidden())
+                self.assertEqual(table.columnCount(), 6)
+                self.assertEqual(table.rowCount(), len(window.document.array))
+                self.assertEqual(table.index(0, 3).data(), str(window.document.vertex_colors[0, 0]))
+
+                window._list_activated(tree.topLevelItem(0))
+                self._wait_until(ready)
+                self.assertIs(window.tabs.currentWidget(), raw)
+                self.assertTrue(combo.isVisible())
+                self.assertEqual([combo.itemText(i) for i in range(combo.count())], ["Points", "Edges", "Faces"])
+                self.assertEqual((table.rowCount(), table.columnCount()), (7, 3))
+                original = window.frame
+                combo.setCurrentText("Edges")
+                self.assertEqual([table.index(0, i).data() for i in range(2)], ["4", "5"])
+                self.assertEqual((raw.row.maximum(), raw.column.maximum()), (0, 1))
+                combo.setCurrentText("Faces")
+                self.assertEqual([table.index(0, i).data() for i in range(4)], ["0", "1", "2", "3"])
+                raw.column.setValue(3)
+                raw.form_go.click()
+                self.assertEqual(raw.table.currentIndex().data(), "3")
+                window._sync_raw_view()
+                self.assertEqual(combo.currentText(), "Faces")
+                self.assertIs(window.frame, original)
+                window._remove_all()
+                self.assertTrue(combo.isHidden() and raw.geometry_label.isHidden())
+                self.assertEqual(table.rowCount(), 0)
+            finally:
+                window.close()
+                app.processEvents()
+
+    def test_raw_mixed_faces_and_cropped_point_ids(self) -> None:
+        """Check sparse CAD colors and source IDs independently of rendered cell IDs."""
+        with patch.dict(os.environ, QT_QPA_PLATFORM="offscreen"):
+            app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+            assert isinstance(app, QtWidgets.QApplication)
+            configure_qt_application(app)
+        model = import_module("personal_matrix_viewer.core.data_model")
+        widgets = import_module("personal_matrix_viewer.views.raw_view")
+        points = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [2, 1, 1], [2, 0, 1]], dtype=float)
+        mesh = model.MeshTopology(
+            (np.array([[0, 1, 2], [1, 3, 4]]), np.array([[0, 1, 3, 2]])),
+            np.array([[0, 1], [3, 4]]),
+            np.array([[1, 2, 3, 255], [4, 5, 6, 255], [0, 0, 255, 0]], dtype=np.uint8),
+            np.array([[7, 8, 9], [10, 11, 12]], dtype=np.uint8))
+        document = model.Document(Path("mixed.step"), points, is_xyz_source=True, topology=mesh,
+                                  vertex_colors=np.arange(15, dtype=np.uint8).reshape(5, 3))
+        selection = model.default_selection(document)
+        raw = widgets.RawDataView()
+        table = raw.model
+
+        def row(index: int) -> list[str]:
+            return [table.index(index, column).data() for column in range(table.columnCount())]
+
+        raw.set_frame(model.prepare_frame(document, selection, model.Limits(), 0))
+        raw.geometry_combo.setCurrentText("Faces")
+        self.assertEqual(row(0), ["0", "1", "2", "", "1", "2", "3"])
+        self.assertEqual(row(2), ["0", "1", "3", "2", "", "", ""])
+        crop = model.Crop(point_x=(1., None))
+        raw.set_frame(model.prepare_frame(document, selection, model.Limits(upper=0), 0, crop))
+        self.assertEqual(table.rowCount(), 1)
+        self.assertEqual(row(0), ["1", "3", "4", "4", "5", "6"])
+        raw.geometry_combo.setCurrentText("Edges")
+        self.assertEqual(row(0), ["3", "4", "10", "11", "12"])
+        raw.geometry_combo.setCurrentText("Points")
+        self.assertEqual(table.source_row(1), 3)
+        self.assertEqual(row(1)[3:], ["9", "10", "11"])
 
     def _wait_until(self, ready: Callable[[], bool]) -> None:
         deadline = monotonic() + 10

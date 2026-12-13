@@ -10,7 +10,7 @@ can disable this to retain Y scale. Manual Fit commands still fit data.
 The workspace selects source entries and retains their image channels or complex
 components independently. The base window also supports ordinary single views.
 Drag/drop forwards every local URL as one batch to the workspace import queue.
-Raw-table synchronization is separate from plot selection for workspace browsing.
+The raw table follows the selected channel and can inspect mesh connectivity.
 The workspace Fourier dialog creates complex FFT/IFFT entries with physical
 coordinates shared by plots, surface picking, profiles and exports.
 The Transform menu also provides 1D Laplace planes (sigma/omega) and inverse
@@ -451,6 +451,8 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.mesh_lines.setChecked(self.surface_view.show_mesh_lines)
         self.mesh_lines.toggled.connect(self._set_mesh_lines)
         self.material_color_button = surface_settings_ui.material_color_button
+        self.material_properties_button = surface_settings_ui.material_properties_button
+        self.material_properties_button.setToolTip(self.model_properties_button.toolTip())
         self.clear_material = surface_settings_ui.clear_material
         self.model_material_button.setToolTip(self.material_color_button.toolTip())
         self.model_material_button.clicked.connect(self._choose_material_color)
@@ -1764,14 +1766,11 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
     def _sync_raw_view(self) -> None:
         """Display the base window's single source; workspaces choose their own."""
         frame, selection = self.frame, self.frame_selection
-        self.raw_view.set_matrices((self._raw_source_name(),) if self.document is not None else (),
-                                   0 if self.document is not None else -1)
         if frame is None or selection is None:
             self.raw_view.clear()
             return
         labels = self.document.csv_headers if self.document is not None and selection.x_axis == 1 else ()
-        self.raw_view.set_frame(frame, labels, image_source=self.document.image_source if self.document is not None else None,
-                                source_name=self._raw_source_name())
+        self.raw_view.set_frame(frame, labels, document=self.document, source_name=self._raw_source_name())
 
     def _raw_source_name(self) -> str:
         document = self.document
@@ -1783,6 +1782,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         was_signal = self._layout_mode in (ViewMode.SIGNAL, ViewMode.XY)
         matrix, cloud = mode == ViewMode.MATRIX, mode == ViewMode.POINTS
         changed = mode != self._layout_mode
+        keep_raw = self.tabs.currentWidget() is self.raw_view and self._layout_mode != ViewMode.RAW
         if self._layout_mode == ViewMode.MATRIX and changed:
             self._matrix_split = self.vertical.sizes()
             self._matrix_tab = self.tabs.currentIndex()
@@ -1809,7 +1809,10 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             self.tabs.setTabVisible(1, mode != ViewMode.RAW)
             self.tabs.setTabEnabled(1, mode != ViewMode.RAW)
             if changed:
-                self.tabs.setCurrentIndex(2 if mode == ViewMode.RAW else self._matrix_tab if matrix else 1 if cloud else 0)
+                if keep_raw or mode == ViewMode.RAW:
+                    self.tabs.setCurrentWidget(self.raw_view)
+                else:
+                    self.tabs.setCurrentIndex(self._matrix_tab if matrix else 1 if cloud else 0)
             if signal:
                 self._show_signal_tab()
             self.profile_area.setVisible(not cloud and mode != ViewMode.RAW)

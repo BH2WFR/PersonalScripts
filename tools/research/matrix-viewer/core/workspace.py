@@ -17,7 +17,7 @@ from .data_model import (BoolArray, Component, Crop, Document, FloatArray, Frame
 from .coordinates import AxisMap
 from .value_markers import MarkerStyle
 from .render_style import (DEFAULT_DASH_SCALE, DEFAULT_LINE_WIDTH, DEFAULT_POINT_SIZE, CurveStyle, FaceEdges,
-                           ImageStyle, LineStyle, PointShape, SurfaceColoring, SurfaceStyle)
+                           ImageStyle, LineStyle, MaterialProperties, PointShape, SurfaceColoring, SurfaceStyle)
 
 COLORS: tuple[str, ...] = ("#e53935", "#1976d2", "#279638", "#ab47bc", "#ef8c00", "#00a6a6", "#bc557f")
 CHANNEL_COLORS: dict[ImageMember, str] = {
@@ -94,6 +94,7 @@ class PlotPresentation:
     equal_xy: bool
     z_range: tuple[float, float] | None
     face_edges: FaceEdges = FaceEdges.OFF
+    material_properties: MaterialProperties = MaterialProperties()
 
 
 @dataclass(eq=False)
@@ -359,6 +360,7 @@ class RenderLayer:
     profile_point_shape: PointShape = PointShape.CIRCLE
     profile_dash_scale: float = DEFAULT_DASH_SCALE
     material_color: str | None = None
+    material_properties: MaterialProperties = MaterialProperties()
 
     @property
     def z_mapping(self) -> AxisMap:
@@ -375,7 +377,8 @@ class RenderLayer:
         return (self.uid, self.label, id(self.frame), self.color, self.opacity, self.x, self.y,
                 self.height, self.point_size, self.clip_color, self.z, self.markers,
                 self.image_style, self.image_point_size, self.surface_style, self.profile_point_size, self.profile_line_width,
-                self.profile_curve_style, self.profile_line_style, self.profile_point_shape, self.material_color)
+                self.profile_curve_style, self.profile_line_style, self.profile_point_shape, self.material_color,
+                self.material_properties)
 
 
 @dataclass(frozen=True, eq=False)

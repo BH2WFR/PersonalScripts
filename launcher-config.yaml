@@ -74,7 +74,6 @@ ignore-list:
         - "document-processing/pdf-tools/"
         - "filesystem/link-utils/"
         - "filesystem/filesystem_widgets/"
-        - "research/matrix-viewer/"
         - "multimedia/audio_recorder/"
         - "network/rclone-sync/"
         - "input-and-text/text_processor/"
@@ -85,6 +84,7 @@ ignore-list:
         - "others/system-event-viewer/"
         - "others/screen_mask/"
         - "others/window_inspector/"
+        - "research/matrix-viewer/"
         - "windows/keyboard-remapper/"
         - "windows/locale_launcher/"
     platform-specific:
