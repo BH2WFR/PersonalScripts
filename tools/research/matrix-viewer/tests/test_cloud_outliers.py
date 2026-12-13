@@ -16,7 +16,8 @@ class CloudOutlierTests(unittest.TestCase):
     def test_full_cloud_statistical_matches_exact_neighbors(self):
         points = np.random.default_rng(19).normal(size=(50, 3)).astype(np.float32)
         points[-1] += 50
-        doc = model.Document(Path("cloud.npy"), points)
+        colors = np.arange(points.size, dtype=np.uint8).reshape(points.shape)
+        doc = model.Document(Path("cloud.npy"), points, vertex_colors=colors)
         selection = model.default_selection(doc, model.ViewMode.POINTS)
         options = cloud.OutlierOptions(neighbors=5, deviation=1.5)
         distances = np.linalg.norm(points[:, None].astype(np.float64) - points[None], axis=2)
@@ -27,6 +28,7 @@ class CloudOutlierTests(unittest.TestCase):
         self.assertFalse(keep[-1])
         output = preview.result.document.array
         np.testing.assert_array_equal(output, points[keep])
+        np.testing.assert_array_equal(preview.result.document.vertex_colors, colors[keep])
         self.assertFalse(np.shares_memory(output, points))
         self.assertEqual(output.dtype, points.dtype)
         self.assertEqual(preview.result.selection.mode, model.ViewMode.POINTS)

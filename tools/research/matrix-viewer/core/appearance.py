@@ -22,7 +22,7 @@ APPEARANCE_SETTINGS: dict[AppearancePage, tuple[str, ...]] = {
                             "profile_dash_scale", "profile_point_shape"),
     AppearancePage.IMAGE: ("image_style", "image_point_size"),
     AppearancePage.SURFACE: ("surface_style", "point_size"),
-    AppearancePage.COLORS: ("curve_color", "colormap", "clip_color", "nonfinite_positive_color",
+    AppearancePage.COLORS: ("curve_color", "colormap", "color_axis", "clip_color", "nonfinite_positive_color",
                             "nonfinite_negative_color", "nonfinite_nan_color"),
     AppearancePage.MARKERS: ("show_nonfinite", "highlight_clipped", "nonfinite_size"),
 }

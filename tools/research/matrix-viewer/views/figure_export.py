@@ -269,7 +269,7 @@ def surface_source(canvas: SurfaceCanvas, title: str, stem: str,
     if width <= 0 or height <= 0:
         raise RuntimeError("The 3D viewport is not initialized. Open the 3D tab before exporting.")
     background = QtGui.QColor(*canvas.background_color.int_rgb)
-    foreground = QtGui.QColor("#dce5f2" if background.lightness() < 128 else "#263247")
+    foreground = QtGui.QColor(canvas.annotation_color)
 
     def paint(painter: QtGui.QPainter, target: QtCore.QRectF, transparent: bool) -> None:
         scale = max(1, math.ceil(target.width() / width))

@@ -85,6 +85,27 @@ class PlyImportTests(unittest.TestCase):
                     np.testing.assert_array_equal(frame.display_scalar, [2] if points_only else [1, 2, 3])
                     self.assertEqual(frame.value_limits, limits if points_only else model.Limits())
 
+    def test_colors_follow_face_groups_edges_and_cropped_vertices(self) -> None:
+        rgb = "property uchar red\nproperty uchar green\nproperty uchar blue"
+        header = ("element vertex 5\nproperty float x\nproperty float y\nproperty float z\n"
+                  f"{rgb}\nelement edge 1\nproperty int vertex1\nproperty int vertex2\n{rgb}\n"
+                  f"element face 3\nproperty list uchar int vertex_indices\n{rgb}")
+        data = (b"0 0 0 1 2 3\n1 0 0 4 5 6\n1 1 0 7 8 9\n0 1 0 10 11 12\n2 0 1 13 14 15\n"
+                b"0 2 21 22 23\n3 0 1 2 255 0 0\n4 0 1 2 3 0 255 0\n3 1 2 4 0 0 255\n")
+        path = self.fixture("ascii", header, data)
+        doc = loader.load_document(path, ply_vertices_only=False)
+        assert doc.topology is not None
+        np.testing.assert_array_equal(doc.topology.face_colors, [[255, 0, 0], [0, 0, 255], [0, 255, 0]])
+        np.testing.assert_array_equal(doc.topology.edge_colors, [[21, 22, 23]])
+        _, _, _, faces, edges = doc.topology.render_geometry(5, np.array([1, 2, 4]))
+        np.testing.assert_array_equal(faces, [[0, 0, 255]])
+        self.assertEqual(len(edges), 0)
+        cloud = loader.load_document(path, ply_vertices_only=True)
+        frame = model.prepare_frame(cloud, model.default_selection(cloud), model.Limits(), 0,
+                                    model.Crop(x_start=1, point_x=(1, None)), max_points=2)
+        assert frame.surface is not None
+        np.testing.assert_array_equal(frame.surface.colors, [[4, 5, 6], [13, 14, 15]])
+
     def test_invalid_connectivity_can_still_open_as_points(self) -> None:
         header = ("element vertex 3\nproperty float x\nproperty float y\nproperty float z\n"
                   "element face 1\nproperty list uchar int vertex_index")

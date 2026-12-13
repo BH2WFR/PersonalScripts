@@ -4,14 +4,30 @@
  <widget class="QWidget" name="BackgroundControls">
   <layout class="QHBoxLayout" name="background">
    <item>
-    <widget class="QLabel" name="background_all_views_inline">
+    <widget class="QLabel" name="plot_background_label">
      <property name="text">
-      <string>Background (all views)</string>
+      <string>1D / 2D background</string>
      </property>
     </widget>
    </item>
    <item>
     <widget class="NoWheelComboBox" name="theme" />
+   </item>
+   <item>
+    <widget class="QLabel" name="surface_background_label">
+     <property name="text"><string>3D background</string></property>
+     <property name="buddy"><cstring>surface_background_button</cstring></property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QPushButton" name="surface_background_button">
+     <property name="text"><string>#C0C0C0</string></property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QToolButton" name="reset_surface_background">
+     <property name="text"><string>Reset</string></property>
+    </widget>
    </item>
    <item>
     <spacer name="background_spacer">

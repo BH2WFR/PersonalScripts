@@ -18,8 +18,8 @@ from .excel_io import read_excel
 from .image_metadata import read_image_metadata
 from .import_catalog import ImportChoice
 from .mat_loader import read_mat
-from .ply_loader import read_ply
-from .step_loader import read_step
+from .ply_loader import read_colored_ply
+from .step_loader import read_colored_step
 from .table_data import HeaderMode, TableRange
 
 
@@ -106,15 +106,16 @@ def _read_document(path: Path, key: str | None, region: TableRange, header: Head
                     details = "\n".join(problems)
                     raise ValueError(f"The NPZ archive has no supported nonempty 1D/2D numeric arrays.\n{details}")
     elif suffix == ".ply":
-        points, topology = read_ply(path, vertices_only=ply_vertices_only)
+        points, topology, colors = read_colored_ply(path, vertices_only=ply_vertices_only)
         provenance = ("PLY mesh: original XYZ vertices and connectivity." if topology is not None
                       else "PLY point cloud: original XYZ coordinates.")
         return Document(path, points, csv_headers=("X", "Y", "Z"), is_xyz_source=True,
-                        topology=topology, import_provenance=provenance)
+                        topology=topology, vertex_colors=colors, import_provenance=provenance)
     elif suffix in (".stp", ".step"):
-        points, topology = read_step(path)
+        points, topology, colors = read_colored_step(path)
         return Document(path, points, csv_headers=("X", "Y", "Z"), is_xyz_source=True,
-                        topology=topology, import_provenance="STEP display mesh: tessellated XYZ coordinates in mm.")
+                        topology=topology, vertex_colors=colors,
+                        import_provenance="STEP display mesh: tessellated XYZ coordinates in mm.")
     elif suffix == ".npy":
         with path.open("rb") as stream:
             if stream.read(len(np.lib.format.MAGIC_PREFIX)) != np.lib.format.MAGIC_PREFIX:

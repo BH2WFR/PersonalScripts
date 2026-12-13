@@ -52,6 +52,14 @@ def filter_cloud(document: Document, selection: Selection, crop: Crop, limits: L
         raise ValueError("No XYZ coordinates are available.")
     invalid = int(np.count_nonzero(~np.isfinite(coordinates).all(axis=1)))
     points = coordinates[frame.valid]
+    colors = None
+    if frame.vertex_colors is not None:
+        rows = frame.point_source_indices
+        if rows is None:
+            rows = np.flatnonzero(frame.valid) + frame.x_start
+        else:
+            rows = rows[frame.valid]
+        colors = frame.vertex_colors[rows]
     del frame, coordinates
     count, k = len(points), options.neighbors
     if count < 2:
@@ -94,7 +102,7 @@ def filter_cloud(document: Document, selection: Selection, crop: Crop, limits: L
     result = None
     if len(retained):
         output = Document(document.path, retained, is_xyz_source=True, csv_headers=("X", "Y", "Z"),
-                          conversion_provenance=description)
+                          conversion_provenance=description, vertex_colors=colors[keep] if colors is not None else None)
         result = TransformResult(output, f"{label} · {options.method.value} filtered", default_selection(output, ViewMode.POINTS))
     kept_preview = np.linspace(0, len(retained) - 1, min(100_000, len(retained)), dtype=np.intp)
     removed_preview = np.linspace(0, len(removed) - 1, min(25_000, len(removed)), dtype=np.intp)

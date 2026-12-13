@@ -327,12 +327,18 @@ class ImageView(QtWidgets.QWidget, Ui_ImageView):
                 color = QtGui.QColor(layer.color)
                 if point_mode and frame.surface is not None:
                     rows, columns = self._point_indices(frame, plan)
-                    values = frame.display_scalar[rows, columns]
-                    colors = np.empty((len(rows), 4), dtype=np.uint8)
-                    colors[:, :3] = (color.red(), color.green(), color.blue())
-                    colors[:, 3] = (0.08 + 0.92 * np.clip((values.astype(np.float64) - low) / (high - low), 0, 1)) * 255
+                    if frame.composite and frame.image is not None:
+                        colors = np.asarray(frame.image[rows, columns], dtype=np.uint8).copy()
+                    else:
+                        values = frame.display_scalar[rows, columns]
+                        colors = np.empty((len(rows), 4), dtype=np.uint8)
+                        colors[:, :3] = (color.red(), color.green(), color.blue())
+                        colors[:, 3] = (0.08 + 0.92 * np.clip((values.astype(np.float64) - low) / (high - low), 0, 1)) * 255
                     self._point_clip_colors(colors, frame, rows, columns, layer.markers, QtGui.QColor(layer.clip_color))
                     self._set_points(dots, frame, rows, columns, colors, layer.image_point_size, layer.x, layer.y)
+                elif frame.composite:
+                    item.setImage(frame.image, autoLevels=False, levels=(0, 255))
+                    dots.clear()
                 else:
                     intensity = np.nan_to_num(np.clip((frame.display_scalar.astype(np.float64) - low) / (high - low), 0, 1))
                     rgba = np.empty((*frame.scalar.shape, 4), dtype=np.uint8)

@@ -15,7 +15,7 @@ from utils import *  # noqa: E402
 
 HELP = f"""{FLYellow}MATRIX AND SIGNAL VIEWER{CRst}
 
-Explore arrays, tables and images in linked raw-data, 1D, 2D and 3D views.
+Explore arrays, tables, images and 3D geometry in linked raw-data, 1D, 2D and 3D views.
 Supports complex data, slices, derivatives, transforms and numeric/figure exports.
 Plain array exports do not retain inverse-transform metadata.
 
@@ -192,7 +192,7 @@ clicking a channel or single-channel matrix displays it exclusively; clicking a
 multichannel matrix expands its channels without changing visibility.
 Hide / Hide all controls appear only in Multiple matrices mode.
 Multiple matrices mode allows checkboxes to combine compatible channels, including channels of one matrix,
-in independent solid colors. Switching back retains the edited checked channel,
+with independent colors and opacity. Switching back retains the edited checked channel,
 or the first checked channel if the edited one is hidden. In multiple mode,
 row clicks only choose the editing target; checkboxes control visibility.
 Adding files in single mode retains the list but shows
@@ -243,13 +243,26 @@ render_style is the canonical definition of 1D CurveStyle (Line/Points/Both),
 2D ImageStyle and 3D SurfaceStyle; 1D control/settings integer IDs remain stable.
 2D/3D canvas menus expose Appearance for the visible active channel: rendering
 style, point size, colormap, overlay solid color/opacity and clipping color.
-The background choice affects all plots. Menu numeric fields mirror existing
+The Light/Dark background setting applies to 1D and 2D plots. The 3D canvas
+has a separate color shared across channels, initially gray (#C0C0C0).
+Its axes and scalar bar adapt to the chosen background. Menu numeric fields mirror existing
 controls and also ignore wheel input. Signal/derivative menus include point size.
 View settings buttons beside the plot tabs/profile open one live appearance
 dialog with 1D, 2D, 3D, Colors and Markers pages. Opening settings never changes
 the visible plot tab or computes derivatives. Color-range reset leaves data
 bounds intact. The sidebar retains interpretation, index/value crops, sampling
-and overlay alignment; slice navigation keeps only its selection controls.
+and overlay alignment. XYZ clouds and meshes offer coordinate coloring,
+unlit original colors when available, and glossy material. Coordinate layout
+below the coloring controls allows reordering XYZ. The storage direction
+appears for XYZ tables only when both directions are possible.
+X, Y and Z remember separate color ranges. Value
+bounds always use Z. Glossy Auto uses PLY and STEP point, edge and face colors,
+falling back to the default material for uncolored geometry. A per-channel
+material override is cleared with the adjacent reset button. All model coloring
+modes share a face edge setting for black or inverted RGB outlines. Imported
+line segments have a separate visibility switch. Glossy meshes keep sharp
+creases while smoothing adjacent facets on curved surfaces. Numeric PLY
+exports contain XYZ only. Slice navigation keeps only its selection controls.
 Colors, slice lift/opacity, rendering styles and point sizes live in the dialog;
 consistent Appearance submenus retain common shortcuts in every canvas menu.
 Discrete points preserve sample positions and scalar/image colors. Each channel
@@ -276,9 +289,12 @@ The three resize dividers are blue, amber on hover and orange while dragging.
 All viewer combo boxes and integer/decimal spin boxes ignore wheel changes,
 including while focused. Typing, arrow keys and buttons remain available;
 wheel events can scroll the containing panel. Open dropdown lists stay scrollable.
-Images expose source channels, stored bit depth, RGB grayscale and
-alpha-weighted RGBA grayscale as selectable matrices, plus RGB/RGBA/monochrome color
-rendering in both 2D and 3D. Image loading prints decoder diagnostics.
+Images expose source channels, stored bit depth, weighted luminance and the
+arithmetic mean of R/G/B. Images with alpha also offer grayscale composited
+over a per-channel background (default white) in source units. For MA images
+the original M channel supplies grayscale without alpha. Scalar channels
+support Z coloring and glossy materials. Composite RGB/RGBA/M/MA views keep
+image colors in 2D and 3D. Image loading prints decoder diagnostics.
 Monochrome images hide RGB color. All images offer RGBA modes only when a
 source alpha channel exists; RGB images never acquire a synthetic A channel.
 RGB/RGBA color profiles overlay R/G/B[/A] curves; gray+alpha overlays M/A.

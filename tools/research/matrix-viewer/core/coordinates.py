@@ -4,12 +4,21 @@ Requirements: numpy. Usage: imported by the viewer's data model and workspace.
 """
 
 from dataclasses import dataclass
+from enum import IntEnum
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 
 from .array_types import RealArray
+
+
+class Axis(IntEnum):
+    """Coordinate indices shared by geometry, coloring and scaling controls."""
+
+    X = 0
+    Y = 1
+    Z = 2
 
 
 @dataclass(frozen=True)

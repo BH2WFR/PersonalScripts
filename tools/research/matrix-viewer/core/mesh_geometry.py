@@ -5,6 +5,8 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from .array_types import ColorArray
+
 type Indices = NDArray[np.int64]
 
 
@@ -23,6 +25,9 @@ class MeshTopology:
 
     face_groups: tuple[Indices, ...]
     edges: Indices
+    # Colors follow the grouped face order and the explicit edge order.
+    face_colors: ColorArray | None = None
+    edge_colors: ColorArray | None = None
 
     def validate(self, count: int) -> None:
         for cells in (*self.face_groups, self.edges):
@@ -31,21 +36,33 @@ class MeshTopology:
 
     def render_cells(self, count: int, rows: Indices) -> tuple[Indices, Indices, Indices]:
         """Keep complete cells whose vertices survive a crop, and retain newly isolated points."""
+        return self.render_geometry(count, rows)[:3]
+
+    def render_geometry(self, count: int, rows: Indices) -> tuple[
+            Indices, Indices, Indices, ColorArray | None, ColorArray | None]:
+        """Filter connectivity and corresponding colors with the same source-row masks."""
         remap = None
         if len(rows) != count:
             remap = np.full(count, -1, dtype=np.int64)
             remap[rows] = np.arange(len(rows), dtype=np.int64)
         isolated = np.ones(len(rows), dtype=np.bool_)
 
-        def select(cells: Indices) -> Indices:
+        def select(cells: Indices) -> tuple[Indices, NDArray[np.bool_] | None]:
+            keep = None
             if remap is not None:
                 cells = remap[cells]
-                cells = cells[(cells >= 0).all(axis=1)]
+                keep = (cells >= 0).all(axis=1)
+                cells = cells[keep]
             isolated[cells] = False
-            return _pack(cells)
+            return _pack(cells), keep
 
         groups = [select(group) for group in self.face_groups]
-        faces = np.concatenate(groups) if groups else np.empty(0, dtype=np.int64)
-        lines = select(self.edges)
+        faces = np.concatenate([packed for packed, _ in groups]) if groups else np.empty(0, dtype=np.int64)
+        lines, edge_mask = select(self.edges)
+        face_colors, edge_colors = self.face_colors, self.edge_colors
+        if face_colors is not None and remap is not None and groups:
+            face_colors = face_colors[np.concatenate([mask for _, mask in groups if mask is not None])]
+        if edge_colors is not None and edge_mask is not None:
+            edge_colors = edge_colors[edge_mask]
         verts = _pack(np.flatnonzero(isolated).astype(np.int64, copy=False).reshape(-1, 1))
-        return faces, lines, verts
+        return faces, lines, verts, face_colors, edge_colors

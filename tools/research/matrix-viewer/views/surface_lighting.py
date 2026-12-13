@@ -8,9 +8,14 @@ import pyvista as pv
 from scipy.spatial.transform import Rotation
 from vtkmodules.vtkRenderingCore import vtkActor
 
+from ..core.data_model import SurfaceData
+from ..core.render_style import FaceEdges
 
 DEFAULT_MATERIAL_COLOR = "#77c892"
 DEFAULT_LIGHT_DIRECTION = (0.8, 0.25, 1.2)
+MODEL_RGB = "ModelRGB"
+CELL_COLORS = "EntityColors"
+MESH_CREASE_ANGLE = 45.0
 
 
 class SurfaceLighting:
@@ -18,7 +23,7 @@ class SurfaceLighting:
 
     def __init__(self) -> None:
         self.enabled = False
-        self.color = DEFAULT_MATERIAL_COLOR
+        self.color: str | None = None
         self.light = pv.Light(light_type="scene light", positional=True, cone_angle=180)
         self.marker = pv.Actor(mapper=pv.DataSetMapper(dataset=pv.Sphere(radius=1.0)))
         self.marker.prop.color = "red"
@@ -71,28 +76,162 @@ class SurfaceLighting:
         self.marker.SetScale(diameter * 0.018)
 
 
-def apply_glossy_material(actor: vtkActor, mesh: pv.PolyData, color: str) -> None:
+def attach_model_colors(mesh: pv.PolyData, surface: SurfaceData) -> None:
+    """Attach source colors before clipping so intersections inherit the right colors."""
+    vertices = surface.colors
+    fallback = pv.Color(DEFAULT_MATERIAL_COLOR).int_rgb
+    if vertices is not None:
+        rgb = vertices[:, :3]
+        if vertices.shape[1] == 4:
+            rgb = rgb.copy()
+            rgb[vertices[:, 3] == 0] = fallback
+        mesh.point_data[MODEL_RGB] = rgb
+    lines, faces = mesh.n_lines, mesh.GetNumberOfPolys()
+    if not lines and not faces and vertices is None and surface.lines is not None and surface.edge_colors is not None:
+        # Hidden wires are displayed as isolated points, including wire-only CAD files.
+        rgb = np.full((mesh.n_points, 3), fallback, dtype=np.uint8)
+        colors = surface.edge_colors
+        ids = surface.lines.reshape(-1, 3)[:, 1:]
+        if colors.shape[1] == 4:
+            ids, colors = ids[colors[:, 3] != 0], colors[colors[:, 3] != 0]
+        rgb[ids] = colors[:, None, :3]
+        mesh.point_data[MODEL_RGB] = rgb
+    if not ((lines and surface.edge_colors is not None) or (faces and surface.face_colors is not None)):
+        return
+    # VTK orders vertices, lines and polygons in consecutive cell blocks.
+    cells = np.zeros((mesh.n_cells, 4), dtype=np.uint8)
+    offset = mesh.n_verts
+    for count, colors in ((lines, surface.edge_colors), (faces, surface.face_colors)):
+        if count and colors is not None:
+            cells[offset:offset + count, 3] = 255
+            cells[offset:offset + count, :colors.shape[1]] = colors
+        offset += count
+    mesh.cell_data[CELL_COLORS] = cells
+
+
+def _material_mesh(mesh: pv.PolyData) -> pv.PolyData:
+    """Prefer explicit entity colors, retaining point interpolation on other cells."""
+    if CELL_COLORS not in mesh.cell_data:
+        return mesh
+    colors = np.asarray(mesh.cell_data[CELL_COLORS])
+    missing = colors[:, 3] == 0
+    if MODEL_RGB not in mesh.point_data or not missing.any():
+        rgb = colors[:, :3].copy()
+        rgb[missing] = pv.Color(DEFAULT_MATERIAL_COLOR).int_rgb
+        mesh.cell_data[MODEL_RGB] = rgb
+        return mesh
+    if missing.all():
+        return mesh
+    # VTK maps either cell or point scalars on an actor. Split shared corners
+    # only for mixed sources, after normals are computed on the connected mesh.
+    groups = (mesh.GetVerts(), mesh.GetLines(), mesh.GetPolys())
+    ids = np.concatenate([np.asarray(group.GetConnectivityArray()) for group in groups])
+    split = pv.PolyData()
+    split.points = np.asarray(mesh.points)[ids]
+    start = 0
+    spans = []
+    for group, assign in zip(groups, (split.SetVerts, split.SetLines, split.SetPolys)):
+        offsets = np.asarray(group.GetOffsetsArray())
+        spans.append(np.diff(offsets))
+        stop = start + group.GetNumberOfConnectivityIds()
+        assign(pv.CellArray.from_arrays(offsets, np.arange(start, stop, dtype=np.int64)))
+        start = stop
+    for name, values in mesh.point_data.items():
+        split.point_data[name] = np.asarray(values)[ids]
+    if mesh.point_data.active_normals_name:
+        split.point_data.active_normals_name = mesh.point_data.active_normals_name
+    corners = np.repeat(colors, np.concatenate(spans), axis=0)
+    assigned = corners[:, 3] != 0
+    split.point_data[MODEL_RGB][assigned] = corners[assigned, :3]
+    return split
+
+
+def set_material_color(actor: vtkActor, color: str | None) -> None:
+    """Switch between a solid override and embedded colors without recalculating normals."""
+    mapper = actor.GetMapper()
+    data = mapper.GetInput()
+    cells = data.GetCellData().HasArray(MODEL_RGB)
+    if color is None and (cells or data.GetPointData().HasArray(MODEL_RGB)):
+        if cells:
+            mapper.SetScalarModeToUseCellFieldData()
+        else:
+            mapper.SetScalarModeToUsePointFieldData()
+        mapper.SelectColorArray(MODEL_RGB)
+        mapper.SetColorModeToDirectScalars()
+        mapper.ScalarVisibilityOn()
+    else:
+        mapper.ScalarVisibilityOff()
+    prop = actor.GetProperty()
+    prop.SetColor(*pv.Color(color or DEFAULT_MATERIAL_COLOR).float_rgb)
+    prop.SetSpecularColor(1, 1, 1)
+
+
+def apply_face_edges(actor: vtkActor, style: FaceEdges) -> None:
+    """Use VTK's polygon mask so internal triangulation diagonals stay hidden."""
+    prop = actor.GetProperty()
+    prop.SetEdgeVisibility(style != FaceEdges.OFF)
+    prop.SetEdgeColor(0, 0, 0)
+    if style == FaceEdges.INVERTED:
+        # VTK modifies diffuseColor before blending the edge into ambientColor.
+        # Capture the local RGB first: scalar maps can have zero ambient light.
+        actor.GetShaderProperty().AddFragmentShaderReplacement(
+            "//VTK::Edges::Impl", True,
+            "\nvec3 faceRGB = (ambientColor + diffuseColor) / max(ambientIntensity + diffuseIntensity, 1e-6);\n"
+            "#define edgeColor (vec3(1.0) - faceRGB)\n"
+            "//VTK::Edges::Impl\n#undef edgeColor\n", False,
+        )
+
+
+def apply_original_colors(actor: vtkActor, mesh: pv.PolyData) -> None:
+    """Display the model's source bytes directly, without lighting or an override."""
+    actor.GetMapper().SetInputDataObject(_material_mesh(mesh))
+    set_material_color(actor, None)
+    prop = actor.GetProperty()
+    prop.LightingOff()
+    prop.SetAmbient(1.0)
+    prop.SetDiffuse(0.0)
+
+
+def _mesh_with_crease_normals(mesh: pv.PolyData) -> pv.PolyData:
+    """Split sharp corners on display geometry, keeping source IDs and cell colors."""
+    # VTK includes line cells in point normal averaging, which can tilt even
+    # planar faces along CAD boundaries. Only polygons define surface normals.
+    polygons = pv.PolyData()
+    polygons.SetPoints(mesh.GetPoints())
+    polygons.SetPolys(mesh.GetPolys())
+    polygons.GetPointData().ShallowCopy(mesh.GetPointData())
+    shaded = polygons.compute_normals(cell_normals=False, split_vertices=True,
+                                      feature_angle=MESH_CREASE_ANGLE)
+    # Splitting appends copies of shared points. Original vertex and wire
+    # indices remain valid, and the polygon order is unchanged.
+    shaded.SetVerts(mesh.GetVerts())
+    shaded.SetLines(mesh.GetLines())
+    shaded.GetCellData().ShallowCopy(mesh.GetCellData())
+    return shaded
+
+
+def apply_glossy_material(actor: vtkActor, mesh: pv.PolyData, color: str | None,
+                          *, preserve_creases: bool = True) -> None:
     """Light actual polygon normals or local tangent planes of unconnected XYZ samples."""
     mapper = actor.GetMapper()
     # Keep normals on the mapper's concrete geometry. The scalar-selection
     # pipeline created by add_mesh can otherwise replace its output on render.
-    mapper.SetInputDataObject(mesh)
-    mapper.ScalarVisibilityOff()
     prop = actor.GetProperty()
-    prop.SetColor(*pv.Color(color).float_rgb)
     prop.LightingOn()
     prop.SetInterpolationToPhong()
     prop.SetAmbient(0.22)
     prop.SetDiffuse(0.78)
     prop.SetSpecular(0.55)
-    prop.SetSpecularColor(1, 1, 1)
     prop.SetSpecularPower(32)
+    normals = None
     if mesh.GetNumberOfPolys():
-        normals = mesh.compute_normals(cell_normals=False, split_vertices=False).GetPointData().GetNormals()
+        if preserve_creases:
+            mesh = _mesh_with_crease_normals(mesh)
+        else:
+            normals = mesh.compute_normals(cell_normals=False, split_vertices=False).GetPointData().GetNormals()
     elif mesh.GetNumberOfLines():
         # Curve segments have no surface normal.
         prop.LightingOff()
-        return
     elif mesh.n_points >= 3:
         from vtkmodules.vtkFiltersPoints import vtkPCANormalEstimation
 
@@ -114,5 +253,7 @@ def apply_glossy_material(actor: vtkActor, mesh: pv.PolyData, color: str) -> Non
         )
     else:
         prop.SetRenderPointsAsSpheres(True)
-        return
-    mesh.GetPointData().SetNormals(normals)
+    if normals is not None:
+        mesh.GetPointData().SetNormals(normals)
+    mapper.SetInputDataObject(_material_mesh(mesh))
+    set_material_color(actor, color)

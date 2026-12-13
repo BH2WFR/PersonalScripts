@@ -16,8 +16,8 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QFormLayout, QGroupBox,
-    QLabel, QPushButton, QSizePolicy, QSlider,
-    QWidget)
+    QHBoxLayout, QLabel, QPushButton, QSizePolicy,
+    QSlider, QToolButton, QWidget)
 
 from utils.qt_widgets import (NoWheelComboBox, NoWheelDoubleSpinBox)
 
@@ -78,21 +78,47 @@ class Ui_SurfaceSettings(object):
 
         self.surface.setWidget(6, QFormLayout.LabelRole, self.glossy_material)
 
+        self.material_controls = QHBoxLayout()
+        self.material_controls.setObjectName(u"material_controls")
         self.material_color_button = QPushButton(SurfaceSettings)
         self.material_color_button.setObjectName(u"material_color_button")
         self.material_color_button.setEnabled(False)
 
-        self.surface.setWidget(6, QFormLayout.FieldRole, self.material_color_button)
+        self.material_controls.addWidget(self.material_color_button)
+
+        self.clear_material = QToolButton(SurfaceSettings)
+        self.clear_material.setObjectName(u"clear_material")
+
+        self.material_controls.addWidget(self.clear_material)
+
+
+        self.surface.setLayout(6, QFormLayout.FieldRole, self.material_controls)
+
+        self.original_colors = QCheckBox(SurfaceSettings)
+        self.original_colors.setObjectName(u"original_colors")
+
+        self.surface.setWidget(7, QFormLayout.SpanningRole, self.original_colors)
+
+        self.face_edges_label = QLabel(SurfaceSettings)
+        self.face_edges_label.setObjectName(u"face_edges_label")
+
+        self.surface.setWidget(8, QFormLayout.LabelRole, self.face_edges_label)
+
+        self.face_edges = NoWheelComboBox(SurfaceSettings)
+        self.face_edges.setObjectName(u"face_edges")
+
+        self.surface.setWidget(8, QFormLayout.FieldRole, self.face_edges)
 
         self.mesh_lines = QCheckBox(SurfaceSettings)
         self.mesh_lines.setObjectName(u"mesh_lines")
 
-        self.surface.setWidget(7, QFormLayout.SpanningRole, self.mesh_lines)
+        self.surface.setWidget(9, QFormLayout.SpanningRole, self.mesh_lines)
 
 #if QT_CONFIG(shortcut)
         self.style_label.setBuddy(self.surface_style)
         self.point_size_2_label.setBuddy(self.point_size)
         self.matrix_height_multiplier_label.setBuddy(self.height_scale)
+        self.face_edges_label.setBuddy(self.face_edges)
 #endif // QT_CONFIG(shortcut)
 
         self.retranslateUi(SurfaceSettings)
@@ -120,13 +146,25 @@ class Ui_SurfaceSettings(object):
 #if QT_CONFIG(tooltip)
         self.glossy_material.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Light matrix surfaces, XYZ point clouds, PLY meshes and STEP models. Drag the red sphere to move the light across the view. Scroll over it (or Shift+scroll anywhere) to move toward or away from the camera. Shift+left drag orbits the light.", None))
 #endif // QT_CONFIG(tooltip)
-        self.material_color_button.setText(QCoreApplication.translate("SurfaceSettings", u"Material color\u2026", None))
+        self.material_color_button.setText(QCoreApplication.translate("SurfaceSettings", u"Material color: Auto\u2026", None))
 #if QT_CONFIG(tooltip)
-        self.material_color_button.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Base color in single-matrix mode. Overlays use each layer's color.", None))
+        self.material_color_button.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Choose a uniform material color for this channel. Auto uses original point, edge and face colors, with the default material for uncolored geometry.", None))
 #endif // QT_CONFIG(tooltip)
-        self.mesh_lines.setText(QCoreApplication.translate("SurfaceSettings", u"Show mesh lines", None))
+        self.clear_material.setText(QCoreApplication.translate("SurfaceSettings", u"\u00d7", None))
+#if QT_CONFIG(accessibility)
+        self.clear_material.setAccessibleName(QCoreApplication.translate("SurfaceSettings", u"Clear material color", None))
+#endif // QT_CONFIG(accessibility)
 #if QT_CONFIG(tooltip)
-        self.mesh_lines.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Show explicit line segments and polygon outlines. Z coloring and glossy material remember separate choices.", None))
+        self.clear_material.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Restore original colors or the default material.", None))
+#endif // QT_CONFIG(tooltip)
+        self.original_colors.setText(QCoreApplication.translate("SurfaceSettings", u"Original colors (unlit)", None))
+#if QT_CONFIG(tooltip)
+        self.original_colors.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Show the embedded point, edge and face colors without lighting or a material override.", None))
+#endif // QT_CONFIG(tooltip)
+        self.face_edges_label.setText(QCoreApplication.translate("SurfaceSettings", u"Face edges", None))
+        self.mesh_lines.setText(QCoreApplication.translate("SurfaceSettings", u"Show imported lines", None))
+#if QT_CONFIG(tooltip)
+        self.mesh_lines.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Show line segments from the file independently of polygon outlines.", None))
 #endif // QT_CONFIG(tooltip)
     # retranslateUi
 

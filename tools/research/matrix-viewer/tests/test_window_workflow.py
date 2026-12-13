@@ -19,6 +19,348 @@ from utils.qt_widgets import configure_qt_application
 
 
 class WindowWorkflowTests(unittest.TestCase):
+    def test_independent_surface_background_and_preview(self) -> None:
+        with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
+            module = import_module("personal_matrix_viewer.application.workspace_window")
+            views = import_module("personal_matrix_viewer.views.figure_export")
+            app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+            assert isinstance(app, QtWidgets.QApplication)
+            configure_qt_application(app)
+
+        with TemporaryDirectory() as directory, patch.object(ConfigStore, "directory", return_value=Path(directory)):
+            window = module.WorkspaceWindow()
+            window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+            window.show()
+            try:
+                window.open_path(PACKAGE / "test-matrixes" / "cloud_terraces_a.ply")
+                self._wait_until(lambda: window.frame is not None and not window._jobs and not window._rebuild.isActive())
+                surface = window.surface_view
+                canvas = surface.canvas
+                actor, camera = surface._surface_actor, canvas.camera.GetPosition()
+                self.assertEqual(canvas.background_color.hex_rgb, "#c0c0c0")
+                self.assertFalse(window.reset_model_background.isEnabled())
+                previews = []
+
+                def cancel(dialog: QtWidgets.QColorDialog) -> int:
+                    dialog.setCurrentColor(QtGui.QColor("#002244"))
+                    previews.append(canvas.background_color.hex_rgb)
+                    return QtWidgets.QDialog.DialogCode.Rejected
+
+                with patch.object(QtWidgets.QColorDialog, "exec", cancel):
+                    window.model_background_button.click()
+                self.assertEqual(previews, ["#002244"])
+                self.assertEqual(canvas.background_color.hex_rgb, "#c0c0c0")
+                window.set_surface_background("#002244")
+                self.assertEqual(window.model_background_button.text(), "#002244")
+                self.assertEqual(window.surface_background_button.text(), "#002244")
+                axes = canvas.renderer.cube_axes_actor
+                self.assertEqual(axes.GetLabelTextProperty(0).GetColor(), (1., 1., 1.))
+                self.assertEqual(canvas.scalar_bar.GetTitleTextProperty().GetColor(), (1., 1., 1.))
+                window.theme.setCurrentText("Dark")
+                self.assertEqual(canvas.background_color.hex_rgb, "#002244")
+                self.assertIs(surface._surface_actor, actor)
+                self.assertEqual(canvas.camera.GetPosition(), camera)
+                # A hidden Qt test window receives no native resize event.
+                canvas.render_window.SetSize(640, 480)
+                source = views.surface_source(canvas, "Test", "test", (), "")
+                self.assertEqual(source.background.name(), "#002244")
+                self.assertEqual(source.foreground.name(), "#ffffff")
+                menu = window.context_menus.view_menu(views.FigureView.SURFACE)
+                colors = next(item for item in menu.findChildren(QtWidgets.QMenu) if item.title() == "Color / color range")
+                next(action for action in colors.actions() if action.text() == "Reset 3D background").trigger()
+                self.assertEqual(canvas.background_color.hex_rgb, "#c0c0c0")
+                self.assertEqual(axes.GetTitleTextProperty(2).GetColor(), (0., 0., 0.))
+                self.assertEqual(canvas.scalar_bar.GetLabelTextProperty().GetColor(), (0., 0., 0.))
+                window.set_surface_background("#81cbaa")
+                self.assertEqual(window.comparison_snapshot(window._entry()).surface_background, "#81cbaa")
+            finally:
+                window.close()
+                app.processEvents()
+            reopened = module.WorkspaceWindow()
+            try:
+                self.assertEqual(reopened.surface_view.canvas.background_color.hex_rgb, "#81cbaa")
+                self.assertEqual(reopened.theme.currentText(), "Dark")
+            finally:
+                reopened.close()
+                app.processEvents()
+
+    def test_coordinate_coloring_and_independent_ranges(self) -> None:
+        """Exercise all three axis selectors and the model-only material controls."""
+        with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
+            module = import_module("personal_matrix_viewer.application.workspace_window")
+            views = import_module("personal_matrix_viewer.views.figure_export")
+            app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+            assert isinstance(app, QtWidgets.QApplication)
+            configure_qt_application(app)
+
+        with TemporaryDirectory() as directory, patch.object(ConfigStore, "directory", return_value=Path(directory)):
+            window = module.WorkspaceWindow()
+            window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+            window.show()
+            try:
+                def ready() -> bool:
+                    return window.frame is not None and not window._jobs and not window._rebuild.isActive()
+
+                window.open_path(PACKAGE / "test-matrixes" / "cloud_terraces_a.ply")
+                self._wait_until(ready)
+                surface = window.surface_view
+                self.assertTrue(window.model_coloring.isVisible())
+                self.assertLess(window.viewer_controls_layout.indexOf(window.model_coloring),
+                                window.viewer_controls_layout.indexOf(window.coordinate_box))
+                self.assertTrue(window.coordinate_axis.isHidden())
+                self.assertTrue(window.coord_z.isVisible())
+                self.assertTrue(window.model_edges.isHidden())
+                self.assertEqual(window.color_axis.currentText(), "Z")
+                camera = surface.canvas.camera.GetPosition()
+                window.color_range_lock.setChecked(True)
+                window.scaling.set_color_range(-1000., 1000.)
+                window.color_axis.setCurrentText("X")
+                self.assertEqual(window.settings_color_axis.currentText(), "X")
+                self.assertEqual(window.color_low.text(), "")
+                self.assertEqual(surface._color_limits, window.frame.color_limits(window.active_color_axis))
+                window.scaling.set_color_range(-200., 200.)
+                window.settings_color_axis.setCurrentText("Y")
+                self.assertEqual(window.color_axis.currentText(), "Y")
+                window.scaling.set_color_range(-300., 300.)
+                self.assertEqual(surface.canvas.scalar_bar.GetTitle(), "Y")
+                self.assertEqual(surface._surface_actor.mapper.array_name, "Y")
+                mesh = surface._surface_actor.mapper.dataset
+                np.testing.assert_allclose(mesh.active_scalars, mesh.points[:, 1])
+                menu = window.context_menus.view_menu(views.FigureView.SURFACE)
+                axes = next(item for item in menu.findChildren(QtWidgets.QMenu)
+                            if item.title() == "Color by which coordinate")
+                next(a for a in axes.actions() if a.text() == "X").trigger()
+                self.assertEqual(surface._color_limits, (-200., 200.))
+                self.assertEqual(window.color_low.text(), "-200.0")
+                self.assertEqual(surface.canvas.camera.GetPosition(), camera)
+                modes = window.model_color_mode
+                self.assertEqual([modes.itemText(i) for i in range(modes.count())],
+                                 ["Coordinate colors", "Glossy material", "Original colors (unlit)"])
+                modes.setCurrentText("Glossy material")
+                self.assertTrue(window.glossy_material.isChecked())
+                self.assertFalse(window.color_axis.isEnabled())
+                mapper = surface._surface_actor.mapper
+                self.assertEqual(mapper.GetArrayName(), "ModelRGB")
+                np.testing.assert_array_equal(mapper.dataset.point_data["ModelRGB"], window.document.vertex_colors)
+                self.assertIsNone(surface.canvas.material.color)
+                self.assertFalse(window.model_clear_material.isEnabled())
+                window._set_material_color("#fe3050")
+                self.assertFalse(mapper.GetScalarVisibility())
+                self.assertTrue(window.clear_material.isEnabled())
+                modes.setCurrentText("Original colors (unlit)")
+                self.assertTrue(window.original_colors.isChecked())
+                self.assertFalse(window.glossy_material.isChecked())
+                self.assertFalse(window.color_axis.isEnabled())
+                self.assertFalse(window.model_material_button.isEnabled())
+                self.assertFalse(surface.canvas.material.enabled)
+                self.assertFalse(surface._surface_actor.GetProperty().GetLighting())
+                self.assertEqual(surface._surface_actor.mapper.GetArrayName(), "ModelRGB")
+                self.assertTrue(surface._surface_actor.mapper.GetScalarVisibility())
+                self.assertIsNone(surface._color_limits)
+                modes.setCurrentText("Glossy material")
+                mapper = surface._surface_actor.mapper
+                self.assertFalse(mapper.GetScalarVisibility())
+                window.model_clear_material.click()
+                self.assertTrue(mapper.GetScalarVisibility())
+                self.assertIsNone(surface.canvas.material.color)
+                self.assertFalse(window.clear_material.isEnabled())
+                window.glossy_material.click()
+                self.assertEqual(modes.currentText(), "Coordinate colors")
+                self.assertTrue(window.color_axis.isEnabled())
+                self.assertEqual(surface.canvas.scalar_bar.GetTitle(), "X")
+                window.color_range_lock.setChecked(False)
+                for axis, limit in (("Y", 300.), ("Z", 1000.), ("X", 200.)):
+                    window.color_axis.setCurrentText(axis)
+                    self.assertEqual(surface._color_limits, (-limit, limit))
+                window.mode.setCurrentIndex(window.mode.findData("matrix"))
+                self._wait_until(ready)
+                self.assertTrue(window.model_coloring.isHidden())
+                self.assertTrue(window.settings_color_axis.isHidden())
+
+                window.mode.setCurrentIndex(window.mode.findData("points"))
+                self._wait_until(ready)
+                window.open_path(PACKAGE / "test-matrixes" / "cloud_ball_hue.ply", append=True)
+                self._wait_until(ready)
+                window.multiple_matrix_mode.setChecked(True)
+                window._set_entry_visible(window.entries[0], True)
+                self._wait_until(ready)
+                self.assertEqual(modes.itemText(0), "Solid colors")
+                modes.setCurrentText("Glossy material")
+                self.assertEqual(len(surface.canvas.layers), 2)
+                window._set_material_color("#123456")
+                active = window._entry()
+                for actor, layer in surface.canvas.layers:
+                    self.assertEqual(bool(actor.mapper.GetScalarVisibility()), layer.uid != active.uid)
+                snapshot = window.comparison_snapshot(active)
+                self.assertEqual(snapshot.members[0].surface_coloring, "Glossy material")
+                self.assertEqual(snapshot.members[0].presentation.material_color, "#123456")
+                window.model_clear_material.click()
+                for actor, layer in surface.canvas.layers:
+                    self.assertTrue(actor.mapper.GetScalarVisibility())
+                    self.assertEqual(actor.mapper.GetArrayName(), "ModelRGB")
+                modes.setCurrentText("Original colors (unlit)")
+                self.assertFalse(surface.canvas.material.enabled)
+                for actor, layer in surface.canvas.layers:
+                    self.assertFalse(actor.GetProperty().GetLighting())
+                    self.assertEqual(actor.mapper.GetArrayName(), "ModelRGB")
+            finally:
+                window.close()
+                app.processEvents()
+
+    def test_glossy_face_edges_and_original_mesh_colors(self) -> None:
+        with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
+            module = import_module("personal_matrix_viewer.application.workspace_window")
+            views = import_module("personal_matrix_viewer.views.figure_export")
+            app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+            assert isinstance(app, QtWidgets.QApplication)
+            configure_qt_application(app)
+
+        with TemporaryDirectory() as directory, patch.object(ConfigStore, "directory", return_value=Path(directory)), \
+                patch.object(module, "choose_ply_geometry", return_value=(module.PlyAction.GEOMETRY, False)):
+            window = module.WorkspaceWindow()
+            window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+            window.show()
+            try:
+                def ready() -> bool:
+                    return window.frame is not None and not window._jobs and not window._rebuild.isActive()
+
+                surface = window.surface_view
+                for filename, colored in (("mesh_torus_hue.ply", True), ("quad_with_edge.ply", False)):
+                    window.open_path(PACKAGE / "test-matrixes" / filename, append=True)
+                    self._wait_until(ready)
+                    self.assertEqual(window.model_color_mode.findText("Original colors (unlit)") >= 0, colored)
+                    self.assertTrue(window.model_edges.isVisible())
+                    self.assertTrue(window.model_edges.isEnabled())
+                    self.assertEqual(window.model_color_mode.currentText(), "Coordinate colors")
+                    self.assertEqual(window.mesh_lines.isHidden(), window.frame.surface.lines.size == 0)
+                    window.model_edges.setCurrentText("Black")
+                    self.assertTrue(surface._surface_actor.GetProperty().GetEdgeVisibility())
+                    window.face_edges.setCurrentText("Inverted")
+                    window.color_axis.setCurrentText("X")
+                    self.assertEqual(surface._surface_actor.mapper.GetArrayName(), "X")
+                    self.assertEqual(surface.canvas.scalar_bar.GetTitle(), "X")
+                    self.assertEqual(window.model_edges.currentText(), "Inverted")
+                    self.assertGreater(surface._surface_actor.GetShaderProperty().GetNumberOfShaderReplacements(), 0)
+                    if not window.mesh_lines.isHidden():
+                        window.mesh_lines.setChecked(False)
+                        self.assertEqual(surface._surface_actor.mapper.dataset.n_lines, 0)
+                        self.assertTrue(surface._surface_actor.GetProperty().GetEdgeVisibility())
+                        window.mesh_lines.setChecked(True)
+                    window.model_edges.setCurrentText("Off")
+                    self.assertFalse(surface._surface_actor.GetProperty().GetEdgeVisibility())
+                    if colored:
+                        window.original_colors.click()
+                        self.assertEqual(window.model_color_mode.currentText(), "Original colors (unlit)")
+                        self.assertEqual(surface._surface_actor.mapper.GetArrayName(), "ModelRGB")
+                        self.assertFalse(surface._surface_actor.GetProperty().GetLighting())
+                        self.assertTrue(window.model_edges.isEnabled())
+                        window.face_edges.setCurrentText("Black")
+                        self.assertTrue(surface._surface_actor.GetProperty().GetEdgeVisibility())
+                        self.assertFalse(surface._surface_actor.GetProperty().GetLighting())
+                        window.model_edges.setCurrentText("Off")
+                    window.model_color_mode.setCurrentText("Glossy material")
+                    self.assertTrue(window.model_edges.isEnabled())
+                    self.assertFalse(surface._surface_actor.GetProperty().GetEdgeVisibility())
+                    window.model_edges.setCurrentText("Black")
+                    self.assertEqual(window.face_edges.currentText(), "Black")
+                    prop = surface._surface_actor.GetProperty()
+                    self.assertTrue(prop.GetEdgeVisibility())
+                    self.assertTrue(prop.GetLighting())
+                    self.assertEqual(prop.GetEdgeColor(), (0., 0., 0.))
+                    menu = window.context_menus.view_menu(views.FigureView.SURFACE)
+                    edges = next(item for item in menu.findChildren(QtWidgets.QMenu)
+                                 if item.title() == "Face edges")
+                    next(a for a in edges.actions() if a.text() == "Inverted").trigger()
+                    self.assertEqual(window.model_edges.currentText(), "Inverted")
+                    self.assertTrue(surface._surface_actor.GetProperty().GetEdgeVisibility())
+                    self.assertGreater(surface._surface_actor.GetShaderProperty().GetNumberOfShaderReplacements(), 0)
+                    if colored:
+                        window.model_color_mode.setCurrentText("Original colors (unlit)")
+                        self.assertEqual(window.model_edges.currentText(), "Inverted")
+                        self.assertTrue(surface._surface_actor.GetProperty().GetEdgeVisibility())
+                        self.assertFalse(surface._surface_actor.GetProperty().GetLighting())
+                        self.assertGreater(surface._surface_actor.GetShaderProperty().GetNumberOfShaderReplacements(), 0)
+                    window.surface_style.setCurrentText("Points")
+                    self.assertFalse(window.model_edges.isEnabled())
+                    window.surface_style.setCurrentText("Surface")
+                    self.assertTrue(window.model_edges.isEnabled())
+                window.face_edges.setCurrentText("Off")
+                self.assertFalse(surface._surface_actor.GetProperty().GetEdgeVisibility())
+                window._show_only(window.entries[0])
+                self._wait_until(ready)
+                self.assertEqual(window.model_edges.currentText(), "Inverted")
+                self.assertTrue(surface._surface_actor.GetProperty().GetEdgeVisibility())
+            finally:
+                window.close()
+                app.processEvents()
+
+    def test_alpha_background_and_image_material_modes(self) -> None:
+        with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
+            module = import_module("personal_matrix_viewer.application.workspace_window")
+            member = import_module("personal_matrix_viewer.core.data_model").ImageMember
+            app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+            assert isinstance(app, QtWidgets.QApplication)
+            configure_qt_application(app)
+
+        with TemporaryDirectory() as directory, patch.object(ConfigStore, "directory", return_value=Path(directory)):
+            window = module.WorkspaceWindow()
+            window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+            window.show()
+            try:
+                def ready() -> bool:
+                    return window.frame is not None and not window._jobs and not window._rebuild.isActive()
+
+                def show(key: str) -> None:
+                    window._show_only(next(entry for entry in window.entries if entry.image_key == key))
+                    self._wait_until(ready)
+
+                window.open_path(PACKAGE / "test-matrixes" / "image_rgba8_b.png")
+                self._wait_until(ready)
+                window.tabs.setCurrentIndex(1)
+                show(member.RGBA_MEAN)
+                self.assertTrue(window.alpha_background_button.isVisible())
+                self.assertFalse(window.reset_alpha_background.isEnabled())
+                white = window.frame.scalar.copy()
+                pixels = window.document.image_source.pixels
+                mean = pixels[..., :3].mean(axis=2)
+                window._set_alpha_background((0, 0, 0))
+                self._wait_until(ready)
+                np.testing.assert_allclose(window.frame.scalar, mean * (pixels[..., 3] / 255))
+                show(member.RGB_MEAN)
+                self.assertFalse(window.alpha_background_button.isVisible())
+                np.testing.assert_allclose(window.frame.scalar, mean)
+                window.glossy_material.click()
+                self.assertTrue(window.surface_view.canvas.material.enabled)
+                for key in (member.RGB_COLOR, member.RGBA_COLOR, member.MONO_COLOR):
+                    show(key)
+                    self.assertFalse(window.glossy_material.isEnabled())
+                    self.assertFalse(window.surface_view.canvas.material.enabled)
+                    self.assertEqual(window.surface_view._surface_actor.mapper.GetArrayName(), "SourceColor")
+                show(member.RED)
+                self.assertTrue(window.glossy_material.isEnabled())
+                self.assertFalse(window.glossy_material.isChecked())
+                show(member.RGB_MEAN)
+                self.assertTrue(window.glossy_material.isChecked())
+                show(member.RGBA_MEAN)
+                self.assertEqual(window.document.alpha_background, (0, 0, 0))
+                window.reset_alpha_background.click()
+                self._wait_until(ready)
+                np.testing.assert_allclose(window.frame.scalar, white)
+
+                rgba = next(entry for entry in window.entries if entry.image_key == member.RGBA_COLOR)
+                window.multiple_matrix_mode.setChecked(True)
+                window._set_entry_visible(rgba, True)
+                self._wait_until(ready)
+                window.glossy_material.setChecked(True)
+                image = window.image_view._layer_items[rgba.uid].image
+                np.testing.assert_array_equal(image, pixels)
+                actor = next(actor for actor, layer in window.surface_view.canvas.layers if layer.uid == rgba.uid)
+                self.assertEqual(actor.mapper.GetArrayName(), "SourceColor")
+                self.assertFalse(actor.GetProperty().GetLighting())
+            finally:
+                window.close()
+                app.processEvents()
+
     def test_switch_overlay_and_process_from_comparison(self) -> None:
         with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
             module = import_module("personal_matrix_viewer.application.workspace_window")

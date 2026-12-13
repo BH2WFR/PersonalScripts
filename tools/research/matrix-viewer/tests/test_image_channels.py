@@ -76,14 +76,21 @@ class ImageChannelTests(unittest.TestCase):
                     np.testing.assert_array_equal(doc.image_source.pixels, source)
 
     def test_grayscale_fusions_keep_distinct_alpha_semantics(self) -> None:
-        """RGB ignores alpha; RGBA grayscale composites against black."""
+        """RGB ignores alpha; RGBA grayscale uses the selected background in source units."""
         source = np.array([[[65535, 0, 0, 0], [0, 65535, 0, 32768], [0, 0, 65535, 65535]]], dtype=np.uint16)
         doc = loader.load_document(self._save("alpha16.png", source))
         luminance = source[..., :3].astype(np.float64) @ np.array([0.2126, 0.7152, 0.0722])
         gray = model.select_image_member(doc, model.ImageMember.RGB_GRAY)
         weighted = model.select_image_member(doc, model.ImageMember.RGBA_GRAY)
         np.testing.assert_allclose(gray.array, luminance)
-        np.testing.assert_allclose(weighted.array, luminance * source[..., 3] / 65535)
+        opacity = source[..., 3] / 65535
+        np.testing.assert_allclose(weighted.array, luminance * opacity + 65535 * (1 - opacity))
+        red = replace(doc, alpha_background=(255, 0, 0))
+        result = model.select_image_member(red, model.ImageMember.RGBA_GRAY)
+        np.testing.assert_allclose(result.array, luminance * opacity + 0.2126 * 65535 * (1 - opacity))
+        np.testing.assert_allclose(model.select_image_member(doc, model.ImageMember.RGB_MEAN).array,
+                                   source[..., :3].mean(axis=-1))
+        np.testing.assert_allclose(model.select_image_member(red, model.ImageMember.RGBA_MEAN).array, 65535 / 3)
         np.testing.assert_allclose(doc.array, luminance)
         frame = model.prepare_frame(doc, model.default_selection(doc), model.Limits(), 0)
         self.assertFalse(frame.composite)
@@ -113,7 +120,8 @@ class ImageChannelTests(unittest.TestCase):
     def test_rgb_without_alpha_never_exposes_alpha_modes(self) -> None:
         """RGB JPEG/PNG/BMP/TIFF/WebP keep three channels without synthetic A."""
         source = np.arange(4 * 5 * 3, dtype=np.uint8).reshape(4, 5, 3) * 4
-        expected = ("R", "G", "B", model.ImageMember.RGB_GRAY.value, "RGB color", "Monochrome color")
+        expected = ("R", "G", "B", model.ImageMember.RGB_GRAY.value, model.ImageMember.RGB_MEAN.value,
+                    "RGB color", "Monochrome color")
         for extension in ("jpg", "jpeg", "png", "bmp", "tif", "tiff", "webp"):
             with self.subTest(extension=extension):
                 path = self._save(f"rgb.{extension}", source)
@@ -193,9 +201,12 @@ class ImageChannelTests(unittest.TestCase):
         self.assertEqual(doc.keys, ("Monochrome", "A", model.ImageMember.RGBA_GRAY.value,
                                     "RGBA color", "Monochrome color"))
         gray = model.select_image_member(doc, "Monochrome")
+        self.assertEqual(doc.image_source.member_label(gray.key), "M grayscale (ignore alpha)")
         np.testing.assert_array_equal(gray.array, values[..., 0])
-        weighted = model.select_image_member(doc, model.ImageMember.RGBA_GRAY)
-        np.testing.assert_allclose(weighted.array, values[..., 0].astype(float) * values[..., 1] / 255)
+        weighted = model.select_image_member(doc, "MA grayscale (with alpha)")
+        np.testing.assert_allclose(weighted.array, values[..., 0].astype(float) * values[..., 1] / 255 + (255 - values[..., 1]))
+        black = model.select_image_member(replace(doc, alpha_background=(0, 0, 0)), model.ImageMember.RGBA_GRAY)
+        np.testing.assert_allclose(black.array, values[..., 0].astype(float) * values[..., 1] / 255)
         frame = model.prepare_frame(doc, model.default_selection(doc), model.Limits(), 0)
         self.assertEqual(doc.key, model.ImageMember.MONO)
         np.testing.assert_array_equal(frame.scalar, values[..., 0])

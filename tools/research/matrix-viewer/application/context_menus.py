@@ -11,7 +11,7 @@ The tree menu also packages every source matrix, checked or hidden, in one archi
 Color / color range menu groups colormaps, scalar bounds, overlay colors,
 opacity, slice/clipping colors and plot background. Hidden editing targets are
 disabled here to avoid changing an unseen matrix from a displayed plot. Plot
-background remains global. Numeric menu editors ignore the wheel and synchronize
+backgrounds are shared by view type. Numeric menu editors ignore the wheel and synchronize
 with their original controls. Signal/derivative menus expose native line
 patterns and point shapes. In multiple mode, sizes are shared and other 1D
 styles target the active channel.
@@ -209,7 +209,7 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
         settings.update({f"appearance_lock_{page.name.lower()}": lock.isChecked()
                          for page, lock in window.appearance_locks.items()})
         settings.update({"shared_color_lock": window.color_range_lock.isChecked(),
-                         "shared_locked_color_range": str(window._locked_color_limits),
+                         "shared_locked_color_range": str({axis.name: limits for axis, limits in window._locked_color_limits.items()}),
                          "signal_y_lock": window.scaling.y_range_lock,
                          "geometry_z_lock": window.surface_view.z_range_lock,
                          "geometry_z_range": str(window.surface_view.effective_z_range),
@@ -383,28 +383,39 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
         lock = window.appearance_locks[AppearancePage.COLORS]
         self._add(colors, "Lock colors (single matrix mode)", lock.toggle,
                   checked=lock.isChecked(), enabled=lock.isEnabled())
-        colors.menuAction().setToolTip("Colors of the active channel; color range is shared by 2D/3D. Background applies to all plots.")
+        colors.menuAction().setToolTip("The active channel shares its color range across 2D and 3D. The 3D background is independent.")
         overlay = window._overlay()
         glossy = view == FigureView.SURFACE and window.glossy_material.isChecked()
+        original = view == FigureView.SURFACE and window.original_colors.isChecked()
         if view == FigureView.SURFACE and window.glossy_material.isEnabled():
             colors.addSection("3D lighting")
+            if not window.original_colors.isHidden():
+                self._add(colors, window.original_colors.text(), window.original_colors.toggle, checked=original)
             action = self._add(colors, "Glossy material", window.glossy_material.toggle, checked=glossy)
             action.setToolTip(window.glossy_material.toolTip())
+            if not window.face_edges.isHidden():
+                self._combo_menu(colors, "Face edges", window.face_edges)
             if not window.mesh_lines.isHidden():
                 self._add(colors, window.mesh_lines.text(), window.mesh_lines.toggle,
                           enabled=window.mesh_lines.isEnabled(), checked=window.mesh_lines.isChecked())
-            self._add(colors, "Material color…", window.material_color_button.click, enabled=glossy and not overlay)
+            self._add(colors, "Material color…", window.material_color_button.click,
+                      enabled=window.material_color_button.isEnabled())
+            self._add(colors, "Clear material color", window.clear_material.click,
+                      enabled=window.clear_material.isEnabled())
             self._add(colors, "Light position…", window.surface_view.choose_light_position, enabled=glossy)
             self._add(colors, "Reset light position", window.surface_view.reset_light, enabled=glossy)
         colors.addSection("Scalar colors")
         scalar = active is not None and active.frame is not None and not active.frame.composite
-        self._combo_menu(colors, "Color map", window.colormap, not glossy and not overlay and scalar)
+        if view == FigureView.SURFACE and active is not None and active.selection.mode == ViewMode.POINTS:
+            self._combo_menu(colors, window.color_axis_label.text(), window.color_axis, not glossy and not overlay)
+        self._combo_menu(colors, "Color map", window.colormap, not glossy and not original and not overlay and scalar)
         self._add(colors, "Color range…", partial(window.scaling.show_for, view),
                   enabled=not glossy and window.scaling.color_available())
         self._add(colors, "Lock color range (2D / 3D, expand only)", window.color_range_lock.toggle,
                   enabled=not glossy and window.scaling.color_available(), checked=window.color_range_lock.isChecked())
         colors.addSection("Overlay")
-        color = self._add(colors, "Solid color…", window._choose_layer_color, enabled=overlay)
+        color = self._add(colors, "Solid color…", window._choose_layer_color,
+                          enabled=overlay and window.layer_color.isEnabled())
         color.setToolTip("Per-channel solid color used for overlaid matrices.")
         self._number_menu(colors, "Opacity", window.layer_opacity, overlay)
         colors.addSection("Annotations")
@@ -415,7 +426,13 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
             self._add(colors, "2D slice color…" if is_image else "3D slice color…",
                       window._choose_profile_color_2d if is_image else window._choose_profile_color_3d)
         colors.addSeparator()
-        self._combo_menu(colors, "Plot background (all views)", window.theme)
+        if view == FigureView.SURFACE:
+            choose = self._add(colors, "3D background…", window.surface_background_button.click)
+            choose.setIcon(window.surface_background_button.icon())
+            self._add(colors, "Reset 3D background", window.reset_surface_background.click,
+                      enabled=window.reset_surface_background.isEnabled())
+        else:
+            self._combo_menu(colors, "1D / 2D background", window.theme)
 
     def _projection(self) -> None:
         self.window.parallel.toggle()
@@ -519,7 +536,7 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
         else:
             appearance = menu.addMenu("Appearance")
             appearance.setEnabled(appearance_ready)
-            appearance.menuAction().setToolTip("Appearance of the active matrix/channel; background applies to all plots.")
+            appearance.menuAction().setToolTip("Appearance of the active matrix/channel. The background is shared by 1D and 2D plots.")
             lock = window.appearance_locks[AppearancePage.SIGNAL]
             self._add(appearance, "Lock appearance across matrices", lock.toggle,
                       checked=lock.isChecked(), enabled=lock.isEnabled())
@@ -540,7 +557,7 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
                 self._add(appearance, "Line color…", profile.color_button.click, enabled=profile.color_button.isEnabled())
             grid = bool(pane.plot_item.getAxis("bottom").grid)
             self._add(appearance, "Grid", lambda: pane.plot_item.showGrid(x=not grid, y=not grid, alpha=.2), checked=grid)
-            self._combo_menu(appearance, "Plot background (all views)", window.theme)
+            self._combo_menu(appearance, "1D / 2D background", window.theme)
 
         if view != FigureView.DERIVATIVE:
             markers = appearance.addMenu("Value markers")

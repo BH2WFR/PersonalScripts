@@ -60,6 +60,9 @@ class ViewerPreferences:
         background = saved.get("background")
         if isinstance(background, str) and background in ("Dark", "Light"):
             window.theme.setCurrentText(background)
+        surface_background = saved.get("surface_background")
+        if isinstance(surface_background, str):
+            window.set_surface_background(surface_background)
         navigation = window.scaling.navigation
         for key, setter in (("lock_y_range", window.scaling.set_y_range_lock),
                             ("lock_z_range", window.scaling.set_z_range_lock),
@@ -125,6 +128,7 @@ class ViewerPreferences:
         return {
             **{key: control.isChecked() for key, control in self._toggles.items()},
             "background": window.theme.currentText(),
+            "surface_background": window.surface_view.canvas.background_color.hex_rgb,
             "limit_panning": window.scaling.navigation.pan,
             "limit_zoom_out": window.scaling.navigation.zoom_out,
             "endpoint_ticks": window.scaling.endpoint_ticks,

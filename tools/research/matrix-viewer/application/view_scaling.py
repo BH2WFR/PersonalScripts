@@ -25,7 +25,7 @@ with separate lazy derivative history. Unlocking restores slice Auto Y policy.
 """
 
 import math
-from enum import IntEnum, StrEnum
+from enum import StrEnum
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -34,7 +34,9 @@ from PySide6 import QtCore, QtWidgets
 from pyqtgraph.graphicsItems.ViewBox.ViewBox import ViewBox
 
 from utils.qt_button_icons import ButtonIcon
+from ..core.coordinates import Axis as Axis
 from ..core.data_model import ViewMode
+from ..core.render_style import SurfaceColoring
 from ..views.figure_export import FigureView
 from ..views.image_view import IMAGE_FIT_PADDING
 from ..views.surface_view import MAX_AXIS_SCALE, MIN_AXIS_SCALE
@@ -48,14 +50,6 @@ if TYPE_CHECKING:
 
 ZOOM_STEP = 2.0
 FINE_ZOOM_STEP = 1.2
-
-
-class Axis(IntEnum):
-    """Coordinate indices used consistently by range and scene editors."""
-
-    X = 0
-    Y = 1
-    Z = 2
 
 
 class EqualAxes(StrEnum):
@@ -411,6 +405,7 @@ class ViewScaling(QtCore.QObject):
         entry = window._entry()
         return (entry is not None and entry.visible and entry.frame is not None
                 and entry.selection.mode in (ViewMode.MATRIX, ViewMode.POINTS)
+                and not (entry.selection.mode == ViewMode.POINTS and window.surface_view.coloring != SurfaceColoring.SCALAR)
                 and not entry.frame.composite and not window._overlay()
                 and window.controls.isEnabled() and window.matrix_box.isEnabled())
 
@@ -423,8 +418,9 @@ class ViewScaling(QtCore.QObject):
         entry = self.window._entry()
         if not self.color_available() or entry is None or entry.frame is None:
             return
-        low = entry.frame.limits[0] if lower is None else lower
-        high = entry.frame.limits[1] if upper is None else upper
+        automatic = entry.frame.color_limits(self.window.active_color_axis)
+        low = automatic[0] if lower is None else lower
+        high = automatic[1] if upper is None else upper
         if not all(math.isfinite(value) for value in (low, high, high - low)) or low >= high:
             raise ValueError("Color range needs finite Minimum < Maximum values.")
         self.window.color_low.setText("" if lower is None else repr(lower))
@@ -584,7 +580,10 @@ class ScalingDialog(QtWidgets.QDialog, Ui_ScalingDialog):
         self.color_minimum.setText(self.controller.window.color_low.text())
         self.color_maximum.setText(self.controller.window.color_high.text())
         entry = self.controller.window._entry()
-        color_bounds = (entry.frame.limits if self.controller.color_available()
+        axis = self.controller.window.active_color_axis
+        if entry is not None and entry.selection.mode == ViewMode.POINTS:
+            self.color_box.setTitle(f"Color scale ({axis.name} coordinate)")
+        color_bounds = (entry.frame.color_limits(axis) if self.controller.color_available()
                         and entry is not None and entry.frame is not None else None)
         self._show_extents(self.color_extents, "Automatic color range", color_bounds)
         self._refresh_color_lock()
@@ -631,9 +630,10 @@ class ScalingDialog(QtWidgets.QDialog, Ui_ScalingDialog):
         levels = None
         if self.controller.color_available() and entry is not None and entry.frame is not None:
             try:
-                levels = window._color_levels(entry.frame.limits)
-                if window.color_range_lock.isChecked() and window._locked_color_limits is not None:
-                    levels = window._locked_color_limits
+                axis = window.active_color_axis
+                levels = window._color_levels(entry.frame.color_limits(axis))
+                if window.color_range_lock.isChecked():
+                    levels = window._locked_color_limits.get(axis, levels)
             except ValueError:
                 pass
         self._show_extents(self.effective_color_extents, "Displayed color range", levels)

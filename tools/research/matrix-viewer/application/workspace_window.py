@@ -86,14 +86,14 @@ an editing target without altering visibility; canvas clicks open menus while
 right drags retain the existing 3D camera gesture.
 View settings beside each plot opens one shared appearance dialog with 1D, 2D,
 3D, Colors and Markers pages. The sidebar retains interpretation, data crops,
-display sampling and overlay alignment; it has no standalone style buttons.
+display sampling, overlay alignment and coloring controls for XYZ models.
 Slice navigation stays beside the profile; its colors/lift/opacity live with
 the relevant 2D/3D settings. Context menus keep consistent Appearance shortcuts.
 Appearance locks default on for 1D/slices, 2D and 3D rendering, with a separate
 shared lock for value marker flags/sizes. Locked styles override saved channel
 settings without overwriting them; unlocking restores the local styles. A
-separate default-on color lock retains line/colormap/value-marker colors only
-in single matrix mode, suspending its snapshot while multiple mode uses local
+separate default-on color lock retains line colors, coloring coordinates,
+colormaps and marker colors in single mode. Multiple mode uses local
 colors. Derivative thresholds, data crops and numerical/scaling ranges are excluded.
 In multiple mode, 1D appearance locking is suspended: rendering mode, line
 pattern and point shape remain per-channel, while line width and point size
@@ -650,13 +650,16 @@ class WorkspaceWindow(ChannelWindow):
         shared_presentation = self._read_presentation() if displayed is not None else None
         copies: list[MatrixEntry] = []
         for member in members:
-            presentation = member.presentation or shared_presentation
+            presentation = member.presentation
+            if presentation is None and shared_presentation is not None:
+                presentation = replace(shared_presentation, material_color=None)
             settings = self._effective_settings(member)
             if member.uid == self.session.presentation_uid:
                 presentation = shared_presentation
                 settings.update(self._read_profile_settings())
             elif member.visible and in_overlay:
-                presentation = self._read_presentation()
+                presentation = replace(self._read_presentation(),
+                                       material_color=presentation.material_color if presentation else None)
                 series = next((s for s in self.overlay_profile._series if s.layer.uid == member.uid), None)
                 index = series.index if series is not None else None
                 presentation = replace(presentation, slice_index=index if index is not None else 0,
@@ -667,18 +670,21 @@ class WorkspaceWindow(ChannelWindow):
                 frame = None
             clone = replace(member, settings=settings, manual_ranges=member.manual_ranges.copy(),
                             presentation=presentation, frame=frame, visible=member.uid == source.uid)
+            if in_overlay and member.visible and member.frame is not None and not member.frame.composite:
+                clone.surface_coloring = self._overlay_coloring
             copies.append(clone)
         from .comparison_window import ComparisonSnapshot
 
         return ComparisonSnapshot(
             members=tuple(copies), navigation=initial_view, group_uid=source.matrix_uid or source.uid,
             active_uid=source.uid, theme=self.theme.currentText(), pan_limit=self.scaling.navigation.pan,
+            surface_background=self.surface_view.canvas.background_color.hex_rgb,
             zoom_limit=self.scaling.navigation.zoom_out, endpoint_ticks=self.scaling.endpoint_ticks,
             y_lock=self.scaling.y_range_lock, y_histories=tuple(history.bounds for history in self.scaling._y_histories),
             z_lock=self.surface_view.z_range_lock, z_history=self.surface_view._locked_z_range,
-            color_lock=self.color_range_lock.isChecked(), color_history=self._locked_color_limits,
+            color_lock=self.color_range_lock.isChecked(), color_history=self._locked_color_limits.copy(),
             split=tuple(self.vertical.sizes() if self._layout_mode == ViewMode.MATRIX else self._matrix_split),
-            glossy=self._geometry_glossy)
+            overlay_coloring=self._overlay_coloring)
 
     def open_comparisons(self, targets: tuple[MatrixEntry, ...]) -> None:
         """Open one viewing window per selected channel, sharing loaded source data."""

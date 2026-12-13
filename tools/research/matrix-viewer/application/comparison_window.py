@@ -4,9 +4,11 @@ from dataclasses import dataclass
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..core.coordinates import Axis
 from ..core.data_model import ViewMode
 from ..views.plot_support import pyside_graphics_view
 from ..views.qt_widgets import NoWheelComboBox
+from ..core.render_style import SurfaceColoring
 from ..core.workspace import MatrixEntry, active_channel
 from ..views.channel_navigation import ChannelView
 from .channel_window import ChannelWindow
@@ -21,6 +23,7 @@ class ComparisonSnapshot:
     group_uid: int
     active_uid: int
     theme: str
+    surface_background: str
     pan_limit: bool
     zoom_limit: bool
     endpoint_ticks: bool
@@ -29,9 +32,9 @@ class ComparisonSnapshot:
     z_lock: bool
     z_history: tuple[float, float] | None
     color_lock: bool
-    color_history: tuple[float, float] | None
+    color_history: dict[Axis, tuple[float, float]]
     split: tuple[int, ...]
-    glossy: bool
+    overlay_coloring: SurfaceColoring
 
 
 class ComparisonWindow(ChannelWindow):
@@ -83,6 +86,7 @@ class ComparisonWindow(ChannelWindow):
         back = bar.addAction("Open in main window")
         back.triggered.connect(self.open_in_main)
         self.theme.setCurrentText(snapshot.theme)
+        self.set_surface_background(snapshot.surface_background)
         for lock in self.appearance_locks.values():
             lock.setChecked(False)
         self.scaling.navigation.pan = snapshot.pan_limit
@@ -96,7 +100,7 @@ class ComparisonWindow(ChannelWindow):
         self.color_range_lock.setChecked(snapshot.color_lock)
         self._locked_color_limits = snapshot.color_history
         self._matrix_split = list(snapshot.split)
-        self._geometry_glossy = snapshot.glossy
+        self._overlay_coloring = snapshot.overlay_coloring
         self.session.import_snapshot(snapshot.members)
         self.session.reference_uid = snapshot.active_uid
 

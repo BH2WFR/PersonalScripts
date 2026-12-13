@@ -37,7 +37,7 @@ from .view_extrema import ViewExtrema
 from ..views.plot_support import pyside_graphics_view
 from ..views.qt_widgets import NoWheelComboBox
 from ..views.raw_view import DEFAULT_COLUMN_WIDTH
-from ..core.render_style import ImageStyle
+from ..core.render_style import ImageStyle, SurfaceColoring
 from ..views.surface_view import ProfileStyle
 from ..core.workspace import (AUTO_HEIGHT_FRACTION, Alignment, MatrixEntry, PlotPresentation,
                               RenderLayer, Setting, active_channel, channel_choices, coordinate_bounds,
@@ -82,7 +82,7 @@ class ChannelWindow(ViewerWindow):
         self._rendering = False
         self._workspace_ready = False
         self._profile_uses_overlay = False
-        self._geometry_glossy = False
+        self._overlay_coloring = SurfaceColoring.SCALAR
         self._render_layers: tuple[RenderLayer, ...] = ()
         self._preparing: dict[int, int] = {}
         self._preparation_jobs: dict[int, tuple[tuple[int, int], ...]] = {}
@@ -102,7 +102,7 @@ class ChannelWindow(ViewerWindow):
                      "Lock appearance across matrices")
             lock = QtWidgets.QCheckBox(label)
             lock.setChecked(True)
-            lock.setToolTip("Keep line color, scalar colormap and value-marker colors across matrices/channels in single matrix mode. "
+            lock.setToolTip("Keep line color, coloring coordinate, colormap and value-marker colors across matrices/channels in single matrix mode. "
                             "Multiple matrices always use their own colors. Color range and native RGB channel colors are unchanged."
                             if page == AppearancePage.COLORS else
                             "Keep 1D rendering, line pattern, point shape and sizes across matrices in single mode. "
@@ -237,6 +237,11 @@ class ChannelWindow(ViewerWindow):
         if previous is not None and not self._restore_plot_ranges:
             self.scaling.capture_manual_ranges(previous)
         state = self.session.switch_presentation(entry, self._read_presentation(), self._default_presentation)
+        if entry is not None and entry.presentation is None:
+            topology = entry.document.topology
+            if topology is not None and topology.edge_colors is not None:
+                # A colored CAD curve should already be visible on the first switch to Glossy.
+                state = replace(state, mesh_lines=(state.mesh_lines[0], True))
         self._restore_plot_ranges = entry is not None and bool(entry.manual_ranges)
         profile = self.overlay_profile if overlay else self.profile_view
         self.channel_controls.apply_presentation(state, profile, y_locked=self.scaling.y_range_lock)
@@ -334,7 +339,7 @@ class ChannelWindow(ViewerWindow):
         return ChannelEdits(saved, self._crop, selection, limits)
 
     def _restore_settings(self, entry: MatrixEntry, *, restore_views: bool = True) -> None:
-        self.channel_controls.apply_settings(self._effective_settings(entry), restore_views=restore_views)
+        self.channel_controls.apply_settings(self._effective_settings(entry), entry.selection.mode, restore_views=restore_views)
 
     def _current_channel_view(self) -> ChannelView:
         profile = self.overlay_profile if self._profile_uses_overlay else self.profile_view
@@ -730,9 +735,13 @@ class ChannelWindow(ViewerWindow):
             shown = next((member for member in self.entries if member.visible), None)
             self._switch_presentation(None if overlay else shown, overlay)
             matrix = self._single_surface_entry()
-            glossy = matrix.glossy_surface if matrix is not None else self._geometry_glossy
-            if self.surface_view.glossy_requested != glossy:
-                self.surface_view.set_glossy(glossy)
+            coloring = matrix.surface_coloring if matrix is not None else self._overlay_coloring
+            if coloring == SurfaceColoring.ORIGINAL and not any(
+                    item.visible and item.frame is not None and item.frame.surface is not None
+                    and item.frame.surface.has_model_colors for item in self.entries):
+                coloring = SurfaceColoring.SCALAR
+            if self.surface_view.coloring != coloring:
+                self.surface_view.set_coloring(coloring)
                 self._surface_dirty = True
             self._profile_uses_overlay = overlay
             self.profile_view.setVisible(not overlay)
@@ -1279,13 +1288,33 @@ class ChannelWindow(ViewerWindow):
         return next((entry for entry in self.entries if entry.visible and entry.selection.mode in
                      (ViewMode.MATRIX, ViewMode.POINTS)), None)
 
-    def _set_glossy_material(self, enabled: bool) -> None:
+    def _material_override(self) -> str | None:
+        if self._overlay():
+            entry = self._entry()
+            return entry.presentation.material_color if entry and entry.presentation else None
+        return super()._material_override()
+
+    def _set_material_color(self, color: str | None) -> None:
+        if self._overlay():
+            entry = self._entry()
+            if entry is not None and entry.visible:
+                entry.presentation = replace(entry.presentation or self._default_presentation, material_color=color)
+                self._render_workspace()
+        else:
+            super()._set_material_color(color)
+
+    def _set_alpha_background(self, rgb: tuple[int, int, int]) -> None:
+        self._store_entry()
+        super()._set_alpha_background(rgb)
+
+    def _set_surface_coloring(self, coloring: SurfaceColoring) -> None:
         matrix = self._single_surface_entry()
         if matrix is not None:
-            matrix.glossy_surface = enabled
+            matrix.surface_coloring = coloring
         else:
-            self._geometry_glossy = enabled
-        super()._set_glossy_material(enabled)
+            self._overlay_coloring = coloring
+        super()._set_surface_coloring(coloring)
+        self.view_settings.refresh()
 
     def _refresh_surface(self) -> None:
         if self._overlay():

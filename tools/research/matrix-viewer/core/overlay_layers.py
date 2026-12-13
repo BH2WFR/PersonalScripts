@@ -47,6 +47,7 @@ def build_overlay_layers(visible: Sequence[MatrixEntry], reference: MatrixEntry)
             image_style=ImageStyle(str(entry.settings.get("image_style", ImageStyle.IMAGE))),
             image_point_size=float(entry.settings.get("image_point_size", DEFAULT_POINT_SIZE)),
             surface_style=SurfaceStyle(str(entry.settings.get("surface_style", SurfaceStyle.SURFACE))),
+            material_color=entry.presentation.material_color if entry.presentation is not None else None,
             profile_point_size=float(entry.settings.get("profile_point_size", DEFAULT_POINT_SIZE)),
             profile_line_width=float(entry.settings.get("profile_line_width", DEFAULT_LINE_WIDTH)),
             profile_curve_style=CurveStyle(int(entry.settings.get("curve_style", CurveStyle.LINE))),

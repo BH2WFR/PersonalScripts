@@ -30,6 +30,16 @@ loader = importlib.import_module("personal_matrix_viewer.formats.document_loader
 class DataModelTests(unittest.TestCase):
     """Validate scientific data semantics independently of rendering backends."""
 
+    def test_cloud_color_bounds_precede_sampling_and_follow_z_filter(self) -> None:
+        xyz = np.array([[1, 8, 0], [-50, 8, 1], [8, 8, 2], [500, -2, 3], [700, np.nan, 1]])
+        doc = model.Document(Path("cloud.npy"), xyz)
+        selection = model.default_selection(doc, model.ViewMode.POINTS)
+        frame = model.prepare_frame(doc, selection, model.Limits(0, 2, model.FilterMode.HIDE), 0, max_points=2)
+        self.assertEqual(frame.color_limits(model.Axis.X), (-50., 8.))
+        self.assertEqual(frame.color_limits(model.Axis.Y), (7.5, 8.5))
+        self.assertEqual(frame.color_limits(model.Axis.Z), (0., 2.))
+        np.testing.assert_array_equal(frame.surface.points[:, 0], [1., 8.])
+
     def test_auto_grid_refines_source_crop_without_bridging_gaps(self) -> None:
         values = np.arange(360 * 520, dtype=np.float32).reshape(360, 520)
         values[131, 187] = np.nan

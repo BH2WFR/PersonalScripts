@@ -29,7 +29,7 @@ from .source_types import EXCEL_EXTENSIONS, IMAGE_EXTENSIONS, TEXT_EXTENSIONS, I
 from .array_validation import STRING_KINDS
 from .mesh_geometry import MeshTopology
 from .phase_wrap import PhaseInterval
-from .coordinates import AxisCoordinates, AxisMap
+from .coordinates import Axis, AxisCoordinates, AxisMap
 from .grid_sampling import AUTO_EDGE, OVERVIEW_EDGE, GridPlan, GridTiles
 from .cloud_sampling import AUTO_POINTS, OVERVIEW_POINTS, CloudIndex, CloudPlan
 
@@ -52,10 +52,16 @@ class ImageMember(StrEnum):
     ALPHA = "A"
     MONO = "Monochrome"
     RGB_GRAY = "RGB fusion (grayscale)"
-    RGBA_GRAY = "RGBA fusion (grayscale x alpha)"
+    RGB_MEAN = "RGB mean (grayscale)"
+    RGBA_GRAY = "RGBA fusion (grayscale with alpha)"
+    RGBA_MEAN = "RGBA mean (grayscale with alpha)"
     RGB_COLOR = "RGB color"
     RGBA_COLOR = "RGBA color"
     MONO_COLOR = "Monochrome color"
+
+
+ALPHA_GRAYSCALE = (ImageMember.RGBA_GRAY, ImageMember.RGBA_MEAN)
+WHITE_BACKGROUND = (255, 255, 255)
 
 
 @dataclass(frozen=True)
@@ -75,14 +81,27 @@ class ImageSource:
         """List native and derived channels for loaded or generated images."""
         members = tuple(channel.value for channel in self.channels)
         if ImageMember.RED in self.channels:
-            members += (ImageMember.RGB_GRAY.value,)
+            members += (ImageMember.RGB_GRAY.value, ImageMember.RGB_MEAN.value)
         if ImageMember.ALPHA in self.channels:
             members += (ImageMember.RGBA_GRAY.value,)
+            if ImageMember.RED in self.channels:
+                members += (ImageMember.RGBA_MEAN.value,)
         if ImageMember.RED in self.channels:
             members += (ImageMember.RGB_COLOR.value,)
         if ImageMember.ALPHA in self.channels:
             members += (ImageMember.RGBA_COLOR.value,)
         return members + (ImageMember.MONO_COLOR.value,)
+
+    def member_label(self, key: str) -> str:
+        """Use the source's M/A channel names for gray images with transparency."""
+        if ImageMember.MONO in self.channels:
+            if key == ImageMember.MONO and ImageMember.ALPHA in self.channels:
+                return "M grayscale (ignore alpha)"
+            if key == ImageMember.RGBA_GRAY:
+                return "MA grayscale (with alpha)"
+            if key == ImageMember.RGBA_COLOR:
+                return "MA color"
+        return key
 
     @property
     def layout(self) -> str:
@@ -166,6 +185,8 @@ class Document:
     topology: MeshTopology | None = None
     phase_interval: PhaseInterval | None = None
     unit_phasor: bool = False
+    vertex_colors: ColorArray | None = None
+    alpha_background: tuple[int, int, int] = WHITE_BACKGROUND
 
     @property
     def supports_crop(self) -> bool:
@@ -285,7 +306,8 @@ class SurfaceData:
     """Sampled geometry mapped to source pixels or XYZ records.
 
     For a point cloud, rows contains original record indices, columns is zero,
-    and faces is empty. Surface colors are optional RGBA display bytes.
+    and faces is empty. Images use RGBA display bytes. Model colors use RGB
+    bytes, optionally with a fourth byte marking unassigned CAD colors (zero).
     """
 
     points: FloatArray
@@ -298,6 +320,25 @@ class SurfaceData:
     lines: IndexArray | None = None
     verts: IndexArray | None = None
     glossy_eligible: bool = True
+    face_colors: ColorArray | None = None
+    edge_colors: ColorArray | None = None
+
+    @property
+    def has_model_colors(self) -> bool:
+        """Whether a model has RGB attributes independent of its coordinates."""
+        return self.glossy_eligible and any(
+            colors is not None and colors.size > 0 for colors in (self.colors, self.edge_colors, self.face_colors))
+
+
+def _color_range(bounds: tuple[float, float] | None) -> tuple[float, float]:
+    """Provide a nonempty color interval for empty or constant data."""
+    if bounds is None:
+        return 0.0, 1.0
+    low, high = map(float, bounds)
+    if low == high:
+        padding = max(abs(low) * 1e-6, 0.5)
+        return low - padding, high + padding
+    return low, high
 
 
 @dataclass(frozen=True)
@@ -336,6 +377,14 @@ class Frame:
     visible_bounds: tuple[float, float] | None = None
     grid_tiles: GridTiles | None = None
     cloud_index: CloudIndex | None = None
+    xy_color_limits: tuple[tuple[float, float], tuple[float, float]] | None = None
+    vertex_colors: ColorArray | None = None
+
+    def color_limits(self, axis: Axis) -> tuple[float, float]:
+        """Return full-resolution automatic bounds for the selected color coordinate."""
+        if axis == Axis.Z or self.xy_color_limits is None:
+            return self.limits
+        return self.xy_color_limits[axis]
 
     @property
     def numeric_raw(self) -> Array | None:
@@ -381,8 +430,8 @@ def select_image_member(document: Document, key: str) -> Document:
 
     Returns:
         A document sharing the original pixels. RGB grayscale uses weighted
-        luminance in source units. RGBA grayscale multiplies that luminance by
-        normalized source alpha (black background). RGB color ignores source
+        luminance in source units. Mean uses equal RGB weights. Alpha grayscale
+        composites over the channel background, white by default. RGB color ignores source
         alpha. RGBA modes require an actual source alpha channel; none is added.
         Monochrome is replicated into three color channels for RGBA display.
         Monochrome color displays source gray values or RGB luminance in black
@@ -397,10 +446,14 @@ def select_image_member(document: Document, key: str) -> Document:
     source = document.image_source
     if source is None:
         raise ValueError("The document has no image channels.")
+    if key == "RGBA fusion (grayscale x alpha)":
+        key = ImageMember.RGBA_GRAY.value
+    if key not in document.keys:
+        key = next((name for name in document.keys if source.member_label(name) == key), key)
     if key not in document.keys:
         raise KeyError(f"Unknown image matrix: {key}")
     member = ImageMember(key)
-    if member in (ImageMember.RGBA_GRAY, ImageMember.RGBA_COLOR) and ImageMember.ALPHA not in source.channels:
+    if member in (*ALPHA_GRAYSCALE, ImageMember.RGBA_COLOR) and ImageMember.ALPHA not in source.channels:
         raise KeyError(f"Image matrix requires a source alpha channel: {key}")
     pixels = source.pixels
     array: RealArray
@@ -420,13 +473,22 @@ def select_image_member(document: Document, key: str) -> Document:
             else:
                 array = np.concatenate((array, pixels[..., -1:]), axis=-1)
     else:
+        mean = member in (ImageMember.RGB_MEAN, ImageMember.RGBA_MEAN)
         if ImageMember.MONO in source.channels:
-            array = np.asarray(pixels[..., 0], dtype=np.float64)
+            array = pixels[..., 0].astype(np.float64)
+        elif mean:
+            array = np.mean(pixels[..., :3], axis=-1, dtype=np.float64)
         else:
             array = np.asarray(pixels[..., :3], dtype=np.float64) @ np.asarray(LUMINANCE_WEIGHTS)
-        if member == ImageMember.RGBA_GRAY:
+        if member in ALPHA_GRAYSCALE:
             alpha = pixels[..., source.channels.index(ImageMember.ALPHA)]
-            array = array * normalize_image_alpha(alpha)
+            opacity = normalize_image_alpha(alpha)
+            background = np.asarray(document.alpha_background, dtype=np.float64) / 255
+            gray = float(background.mean() if mean else background @ LUMINANCE_WEIGHTS)
+            if np.issubdtype(pixels.dtype, np.integer):
+                gray *= float(np.iinfo(cast(np.dtype[IntegerScalar], pixels.dtype)).max)
+            # Both grayscale mappings are linear, so blend one plane in source units.
+            array = array * opacity + gray * (1 - opacity)
     return replace(document, array=array, key=key)
 
 
@@ -625,7 +687,7 @@ def _map_grid(surface: SurfaceData, x: AxisMap, y: AxisMap, colors: RealArray | 
         surface.points[:, 1] = y.array(surface.points[:, 1])
     if colors is not None:
         rgba = np.asarray(colors[surface.rows - y_start, surface.columns - x_start], dtype=np.uint8)
-        return replace(surface, colors=rgba)
+        return replace(surface, colors=rgba, glossy_eligible=False)
     return surface
 
 
@@ -640,12 +702,16 @@ def sample_grid(frame: Frame, plan: GridPlan) -> SurfaceData:
 
 
 def _cloud_surface(coordinates: RealArray, indices: IndexArray, start: int, source_rows: IndexArray | None,
-                   topology: MeshTopology | None = None, vertex_count: int = 0) -> SurfaceData:
+                   topology: MeshTopology | None = None, vertex_count: int = 0,
+                   vertex_colors: ColorArray | None = None) -> SurfaceData:
     rows = indices + start if source_rows is None else source_rows[indices]
-    faces, lines, verts = (topology.render_cells(vertex_count, rows) if topology is not None
-                           else (np.empty(0, dtype=np.int64), None, None))
+    faces, lines, verts, face_colors, edge_colors = (
+        topology.render_geometry(vertex_count, rows) if topology is not None
+        else (np.empty(0, dtype=np.int64), None, None, None, None))
     return SurfaceData(np.asarray(coordinates[indices], dtype=np.float64), faces, rows, np.zeros_like(rows),
-                       np.ones(len(rows), dtype=np.bool_), (1, len(rows)), lines=lines, verts=verts)
+                       np.ones(len(rows), dtype=np.bool_), (1, len(rows)), lines=lines, verts=verts,
+                       colors=vertex_colors[rows] if vertex_colors is not None else None,
+                       face_colors=face_colors, edge_colors=edge_colors)
 
 
 def sample_cloud(frame: Frame, plan: CloudPlan) -> SurfaceData:
@@ -654,7 +720,8 @@ def sample_cloud(frame: Frame, plan: CloudPlan) -> SurfaceData:
     if index is None or coordinates is None:
         raise ValueError("Automatic cloud sampling requires an indexed XYZ point cloud.")
     indices = index.select(plan, coordinates, frame.display_scalar)
-    return _cloud_surface(coordinates, indices, frame.x_start, frame.point_source_indices)
+    return _cloud_surface(coordinates, indices, frame.x_start, frame.point_source_indices,
+                          vertex_colors=frame.vertex_colors)
 
 
 def apply_value_limits(values: RealArray, valid: BoolArray, limits: Limits) -> tuple[RealArray, BoolArray, ClipArray]:
@@ -774,15 +841,13 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
     display_scalar, valid, clip_kind = apply_value_limits(scalar, valid, limits)
     finite = display_scalar[valid]
     visible_bounds = (finite.min().item(), finite.max().item()) if finite.size else None
-    low, high = (float(visible_bounds[0]), float(visible_bounds[1])) if visible_bounds is not None else (0.0, 1.0)
-    if low == high:
-        padding = max(abs(low) * 1e-6, 0.5)
-        low, high = low - padding, high + padding
+    xy_color_limits = None
     display: RealArray | None = None
     surface: SurfaceData | None = None
     outline: BoolArray | None = None
     tiles: GridTiles | None = None
     cloud_index: CloudIndex | None = None
+    vertex_colors = None
     if selection.mode == ViewMode.MATRIX:
         if not composite:
             display = np.where(valid, display_scalar, np.nan)
@@ -819,18 +884,29 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
                 outline |= (region != 0) & (interior == 0)
     elif coordinates is not None:
         indices = np.flatnonzero(valid).astype(np.int64, copy=False)
+        # Compute before sampling so a change of zoom or point budget keeps the same colors.
+        def axis_limits(values: RealArray) -> tuple[float, float]:
+            if not indices.size:
+                return _color_range(None)
+            initial = values[indices[0]]
+            return _color_range((np.min(values, where=valid, initial=initial).item(),
+                                 np.max(values, where=valid, initial=initial).item()))
+
+        xy_color_limits = axis_limits(coordinates[:, Axis.X]), axis_limits(coordinates[:, Axis.Y])
         topology = document.topology if selection.coordinate_axis == 1 else None
         if topology is None and max_points == AUTO_POINTS and len(indices) > OVERVIEW_POINTS:
             cloud_index = CloudIndex.build(coordinates, display_scalar, indices)
             indices = cloud_index.overview()
         elif topology is None and max_points > 0 and len(indices) > max_points:
             indices = indices[np.linspace(0, len(indices) - 1, max_points, dtype=np.int64)]
-        surface = _cloud_surface(coordinates, indices, crop.x_start, point_source_indices, topology, len(document.array))
-    return Frame(scalar, valid, display, (low, high), surface, composite,
+        vertex_colors = document.vertex_colors if selection.coordinate_axis == 1 else None
+        surface = _cloud_surface(coordinates, indices, crop.x_start, point_source_indices, topology,
+                                 len(document.array), vertex_colors)
+    return Frame(scalar, valid, display, _color_range(visible_bounds), surface, composite,
                  display_scalar, clip_kind, limits, outline,
                  crop.x_start, crop.y_start if selection.mode == ViewMode.MATRIX else 0,
                  raw, x_values, coordinates, x_grid, y_grid, selection.mode == ViewMode.XY,
-                 point_source_indices, visible_bounds, tiles, cloud_index)
+                 point_source_indices, visible_bounds, tiles, cloud_index, xy_color_limits, vertex_colors)
 
 
 def export_array(frame: Frame, mode: ExportMode = ExportMode.PROCESSED) -> RealArray:

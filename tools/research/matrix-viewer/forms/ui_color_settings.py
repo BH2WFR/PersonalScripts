@@ -26,27 +26,38 @@ class Ui_ColorSettings(object):
             ColorSettings.setObjectName(u"ColorSettings")
         self.display = QFormLayout(ColorSettings)
         self.display.setObjectName(u"display")
+        self.color_axis_label = QLabel(ColorSettings)
+        self.color_axis_label.setObjectName(u"color_axis_label")
+
+        self.display.setWidget(0, QFormLayout.LabelRole, self.color_axis_label)
+
+        self.color_axis = NoWheelComboBox(ColorSettings)
+        self.color_axis.setObjectName(u"color_axis")
+
+        self.display.setWidget(0, QFormLayout.FieldRole, self.color_axis)
+
         self.colormap_2_label = QLabel(ColorSettings)
         self.colormap_2_label.setObjectName(u"colormap_2_label")
 
-        self.display.setWidget(0, QFormLayout.LabelRole, self.colormap_2_label)
+        self.display.setWidget(1, QFormLayout.LabelRole, self.colormap_2_label)
 
         self.colormap = NoWheelComboBox(ColorSettings)
         self.colormap.setObjectName(u"colormap")
 
-        self.display.setWidget(0, QFormLayout.FieldRole, self.colormap)
+        self.display.setWidget(1, QFormLayout.FieldRole, self.colormap)
 
         self.color_range_lock = QCheckBox(ColorSettings)
         self.color_range_lock.setObjectName(u"color_range_lock")
 
-        self.display.setWidget(1, QFormLayout.SpanningRole, self.color_range_lock)
+        self.display.setWidget(2, QFormLayout.SpanningRole, self.color_range_lock)
 
         self.reset_limits = QPushButton(ColorSettings)
         self.reset_limits.setObjectName(u"reset_limits")
 
-        self.display.setWidget(2, QFormLayout.SpanningRole, self.reset_limits)
+        self.display.setWidget(3, QFormLayout.SpanningRole, self.reset_limits)
 
 #if QT_CONFIG(shortcut)
+        self.color_axis_label.setBuddy(self.color_axis)
         self.colormap_2_label.setBuddy(self.colormap)
 #endif // QT_CONFIG(shortcut)
 
@@ -57,10 +68,11 @@ class Ui_ColorSettings(object):
 
     def retranslateUi(self, ColorSettings):
         ColorSettings.setTitle(QCoreApplication.translate("ColorSettings", u"Scalar colors (2D / 3D)", None))
+        self.color_axis_label.setText(QCoreApplication.translate("ColorSettings", u"Color by which coordinate", None))
         self.colormap_2_label.setText(QCoreApplication.translate("ColorSettings", u"Colormap", None))
         self.color_range_lock.setText(QCoreApplication.translate("ColorSettings", u"Lock color range (2D / 3D, expand only)", None))
 #if QT_CONFIG(tooltip)
-        self.color_range_lock.setToolTip(QCoreApplication.translate("ColorSettings", u"Shared by 2D/3D across matrix/channel switches. Minimum can only decrease; maximum can only increase. Turn off to restore each channel's own bounds; turn on again to start a new range. Original image colors and solid-color overlays do not contribute.", None))
+        self.color_range_lock.setToolTip(QCoreApplication.translate("ColorSettings", u"Expand the range across matrix/channel switches, separately for each coloring coordinate. Turn off to restore each channel's own bounds. Turn on again to start new ranges.", None))
 #endif // QT_CONFIG(tooltip)
         self.reset_limits.setText(QCoreApplication.translate("ColorSettings", u"Reset color limits", None))
     # retranslateUi

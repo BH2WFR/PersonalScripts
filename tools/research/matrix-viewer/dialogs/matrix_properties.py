@@ -22,7 +22,7 @@ from PySide6 import QtCore, QtWidgets
 from utils.qt_styles import set_button_style
 from utils.qt_widgets import show_cursor_tooltip
 
-from ..core.data_model import Array, RealArray, ViewMode
+from ..core.data_model import ALPHA_GRAYSCALE, Array, RealArray, ViewMode
 from ..core.workspace import MatrixEntry, Setting, active_channel
 from ..views.plot_support import range_texts
 from ..forms.ui_matrix_properties_dialog import Ui_MatrixPropertiesDialog
@@ -53,19 +53,34 @@ def capture_view_properties(window: "ChannelWindow", entry: MatrixEntry) -> View
     if frame is None or entry.document.is_text or entry.selection.mode not in (ViewMode.MATRIX, ViewMode.POINTS):
         return ViewProperties()
     glossy = frame.surface is not None and frame.surface.glossy_eligible and window.glossy_material.isChecked()
-    color_rows: list[tuple[str, str]] = [("Scalar color mapping", "2D image only" if glossy else "2D image / 3D View"),
+    original = frame.surface is not None and frame.surface.has_model_colors and window.original_colors.isChecked()
+    mapping = ("Original image colors" if frame.composite else
+               "Original model colors (unlit)" if original else
+               "None" if glossy and entry.selection.mode == ViewMode.POINTS else
+               "2D image only" if glossy else "2D image / 3D View")
+    color_rows: list[tuple[str, str]] = [("Scalar color mapping", mapping),
         ("Expand-only lock", str(window.color_range_lock.isChecked()))]
+    if entry.document.image_source is not None and entry.document.key in ALPHA_GRAYSCALE:
+        color_rows.append(("Alpha background", "#%02X%02X%02X" % entry.document.alpha_background))
     if glossy:
-        material = window.surface_view.canvas.material
-        color_rows.append(("3D glossy material", entry.color if window._overlay() else material.color))
+        material = window.surface_view.canvas.material.color
+        if window._overlay():
+            material = entry.presentation.material_color if entry.presentation else None
+            if entry.selection.mode == ViewMode.MATRIX and material is None:
+                material = entry.color
+        color_rows.append(("3D glossy material", material or "Auto (source colors or default material)"))
+    if window.face_edges.isEnabled():
+        color_rows.append(("Face edges", window.face_edges.currentText()))
     if not entry.visible:
         color_rows.append(("Current color range", "Not displayed (hidden channel)"))
-    elif window._overlay():
-        color_rows.append(("Current color range", "Not applicable: solid-color overlay"))
-    elif glossy and entry.selection.mode == ViewMode.POINTS:
-        color_rows.append(("Current color range", "Not applicable: glossy material"))
     elif frame.composite:
         color_rows.append(("Current color range", "Not applicable: original image colors"))
+    elif original:
+        color_rows.append(("Current color range", "Not applicable: original model colors"))
+    elif glossy and entry.selection.mode == ViewMode.POINTS:
+        color_rows.append(("Current color range", "Not applicable: glossy material"))
+    elif window._overlay():
+        color_rows.append(("Current color range", "Not applicable: solid-color overlay"))
     else:
         limits = (window.image_view._levels if entry.selection.mode == ViewMode.MATRIX
                   else window.surface_view._color_limits)

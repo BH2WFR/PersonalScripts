@@ -115,6 +115,22 @@ class ImageStyle(StrEnum):
     POINTS = "Points"
 
 
+class SurfaceColoring(StrEnum):
+    """Choose scalar mapping, unlit source colors or a reflective material."""
+
+    SCALAR = "Coordinate colors"
+    ORIGINAL = "Original colors (unlit)"
+    GLOSSY = "Glossy material"
+
+
+class FaceEdges(StrEnum):
+    """Polygon outlines independent of any explicit CAD or PLY lines."""
+
+    OFF = "Off"
+    BLACK = "Black"
+    INVERTED = "Inverted"
+
+
 class SurfaceStyle(StrEnum):
     """Render a height field as connected faces or discrete XYZ samples."""
 

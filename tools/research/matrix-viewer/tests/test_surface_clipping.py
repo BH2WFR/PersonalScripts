@@ -26,10 +26,56 @@ if "personal_matrix_viewer" not in sys.modules:
     spec.loader.exec_module(package)
 model = importlib.import_module("personal_matrix_viewer.core.data_model")
 surface = importlib.import_module("personal_matrix_viewer.views.surface_view")
+lighting = importlib.import_module("personal_matrix_viewer.views.surface_lighting")
 
 
 class SurfaceClippingTests(unittest.TestCase):
     """Threshold caps preserve footprint and strictly bound displayed heights."""
+
+    def test_glossy_crease_normals_ignore_wires_and_preserve_source_ids(self) -> None:
+        """A perpendicular wall stays flat while a shallow bend stays smooth."""
+        points = np.array([[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.],
+                           [0., 0., 1.], [0., 1., 1.], [2., 0., .2], [2., 1., .2], [3., 1., 0.]])
+        mesh = pv.PolyData(points, faces=[4, 0, 1, 2, 3, 4, 0, 3, 5, 4, 4, 1, 6, 7, 2],
+                           lines=[2, 0, 3], verts=[1, 8])
+        mesh.point_data[surface.SOURCE_INDEX_FIELD] = np.arange(len(points))
+        colors = np.array([[10, 20, 30, 255], [40, 50, 60, 255], [255, 0, 0, 255],
+                           [0, 255, 0, 255], [0, 0, 255, 255]], dtype=np.uint8)
+        mesh.cell_data[lighting.CELL_COLORS] = colors
+        actor = pv.Actor(mapper=pv.DataSetMapper(dataset=mesh))
+        lighting.apply_glossy_material(actor, mesh, None)
+        shaded = pv.wrap(actor.mapper.GetInput())
+        ids = shaded.point_data[surface.SOURCE_INDEX_FIELD]
+        np.testing.assert_array_equal(shaded.points, points[ids])
+        np.testing.assert_array_equal(shaded.cell_data[lighting.MODEL_RGB], colors[:, :3])
+        np.testing.assert_array_equal(shaded.lines, mesh.lines)
+        np.testing.assert_array_equal(shaded.verts, mesh.verts)
+        self.assertEqual(mesh.n_points, len(points))
+        floor, wall, ramp = shaded.faces.reshape(-1, 5)[:, 1:]
+        normals = np.asarray(shaded.point_data["Normals"])
+        np.testing.assert_allclose(normals[wall], [[1., 0., 0.]] * 4, atol=1e-6)
+        np.testing.assert_allclose(normals[floor[[0, 3]]], [[0., 0., 1.]] * 2, atol=1e-6)
+        np.testing.assert_array_equal(floor[[1, 2]], ramp[[0, 3]])
+        self.assertTrue(-.2 < normals[floor[1], 0] < 0.)
+
+    def test_entity_colors_and_interpolated_vertex_colors_share_a_mesh(self) -> None:
+        points = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]])
+        rgb = np.array([[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]], dtype=np.uint8)
+        topology = model.MeshTopology((np.array([[0, 1, 2], [2, 1, 3]]),), np.array([[0, 1]]),
+                                      np.array([[40, 50, 60, 255], [0, 0, 255, 0]], dtype=np.uint8),
+                                      np.array([[1, 2, 3]], dtype=np.uint8))
+        doc = model.Document(Path("entity.ply"), points, topology=topology, vertex_colors=rgb, is_xyz_source=True)
+        grid = model.prepare_frame(doc, model.default_selection(doc), model.Limits(), 0).surface
+        mesh = pv.PolyData(grid.points, faces=grid.faces, lines=grid.lines)
+        mesh.point_data["Row"] = grid.rows
+        lighting.attach_model_colors(mesh, grid)
+        actor = pv.Actor(mapper=pv.DataSetMapper(dataset=mesh))
+        lighting.apply_glossy_material(actor, mesh, None)
+        split = pv.wrap(actor.mapper.GetInput())
+        self.assertIsNotNone(split.GetPointData().GetNormals())
+        np.testing.assert_array_equal(split.point_data["Row"], [0, 1, 0, 1, 2, 2, 1, 3])
+        np.testing.assert_array_equal(split.point_data["ModelRGB"],
+                                      [[1, 2, 3]] * 2 + [[40, 50, 60]] * 3 + rgb[[2, 1, 3]].tolist())
 
     def test_isolated_samples_survive_grid_mesh_preparation(self) -> None:
         """A valid point beside gaps must survive even when other cells form faces."""

@@ -1,7 +1,7 @@
 """Read PLY 1.0 vertices, polygon faces and explicit edges.
 
 Fixed-width properties use bounded NumPy blocks. Variable-length vertex
-attributes are consumed in record order; only the three coordinates are kept.
+attributes are consumed in record order. RGB follows vertices, edges and faces.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
 import numpy as np
+from ..core.array_types import ColorArray
 from ..core.mesh_geometry import MeshTopology
 
 if TYPE_CHECKING:
@@ -120,10 +121,32 @@ def inspect_ply(path: Path) -> PlyGeometry:
             raise ValueError(f"{path.name}\n{exc}") from exc
 
 
+def _rgb_fields(element: _Element) -> tuple[str, ...]:
+    """Accept complete scalar RGB triples in common PLY naming conventions."""
+    for names in (("red", "green", "blue"), ("r", "g", "b"), ("diffuse_red", "diffuse_green", "diffuse_blue")):
+        if all(name in element.properties and element.properties[name][1] is None for name in names):
+            return names
+    return ()
+
+
+def _rgb_bytes(values: np.ndarray) -> ColorArray:
+    """Convert normalized floats, 8-bit values and full-range wider integers to RGB bytes."""
+    if values.dtype == np.uint8:
+        return values
+    scale = 1.0
+    if values.dtype.kind == "f" and np.max(values, initial=0) <= 1:
+        scale = 255.0
+    elif values.dtype.kind in "iu" and np.max(values, initial=0) > 255:
+        scale = 255.0 / np.iinfo(values.dtype).max
+    return np.rint(np.clip(np.nan_to_num(values) * scale, 0, 255)).astype(np.uint8)
+
+
 def _read_variable(stream: BinaryIO, element: _Element, encoding: str, end: int,
                    xyz: RealArray | None, *, index_property: str | None = None,
-                   faces: dict[int, array] | None = None, edges: np.ndarray | None = None) -> None:
-    """Read variable-width records, retaining only requested coordinate or connectivity fields."""
+                   faces: dict[int, array] | None = None, edges: np.ndarray | None = None,
+                   colors: np.ndarray | None = None, fields: tuple[str, ...] = (),
+                   face_rows: dict[int, array] | None = None) -> None:
+    """Read variable-width geometry and track the row permutation used to group polygons."""
     ascii_data = encoding == "ascii"
     props = [(name, np.dtype(BYTE_ORDER[encoding] + value),
               None if length is None else np.dtype(BYTE_ORDER[encoding] + length))
@@ -167,6 +190,10 @@ def _read_variable(stream: BinaryIO, element: _Element, encoding: str, end: int,
                         if count not in faces:
                             faces[count] = array("q")
                         faces[count].frombytes(indices.astype(np.int64, copy=False).tobytes())
+                        if face_rows is not None:
+                            if count not in face_rows:
+                                face_rows[count] = array("q")
+                            face_rows[count].append(row)
                     elif edges is not None:
                         if count != 2:
                             raise ValueError(f"PLY edge {row} must have two vertices.")
@@ -175,15 +202,23 @@ def _read_variable(stream: BinaryIO, element: _Element, encoding: str, end: int,
                 edges[row, 0 if name == "vertex1" else 1] = item
             elif xyz is not None and name in ("x", "y", "z"):
                 xyz[row, "xyz".index(name)] = item
+            elif colors is not None and name in fields:
+                colors[row, fields.index(name)] = item
         if ascii_data and pos != len(tokens):
             raise ValueError(f"Unexpected fields in PLY {element.name} record {row}.")
 
 
 def read_ply(path: Path, *, vertices_only: bool | None = None) -> tuple[RealArray, MeshTopology | None]:
-    """Return XYZ records and, when requested, the original face and edge connectivity.
+    """Read XYZ and optional connectivity for geometry-only callers."""
+    points, topology, _ = read_colored_ply(path, vertices_only=vertices_only)
+    return points, topology
+
+
+def read_colored_ply(path: Path, *, vertices_only: bool | None = None) -> tuple[RealArray, MeshTopology | None, ColorArray | None]:
+    """Return XYZ, optional colored connectivity and original per-vertex RGB.
 
     Mixed geometry requires choosing between point and mesh display.
-    Camera metadata and extra vertex properties are accepted but not displayed.
+    Opening only vertices retains their RGB even when faces or edges are skipped.
     """
     with path.open("rb") as stream:
         encoding, elements, geometry = _header(stream)
@@ -210,6 +245,8 @@ def read_ply(path: Path, *, vertices_only: bool | None = None) -> tuple[RealArra
         xyz: RealArray = np.empty((vertex.count, 3), dtype=coord_type)
         mesh = vertices_only is False and bool(geometry.faces or geometry.edges)
         face_groups: dict[int, array] = {}
+        face_rows: dict[int, array] = {}
+        rgb: dict[str, ColorArray] = {}
         edge_ids = np.empty((geometry.edges if mesh else 0, 2), dtype=np.int64)
         for element in elements:
             if not element.count:
@@ -218,6 +255,11 @@ def read_ply(path: Path, *, vertices_only: bool | None = None) -> tuple[RealArra
                 raise ValueError(f"PLY element '{element.name}' has no properties.")
             face = mesh and element.name == "face"
             edge = mesh and element.name == "edge"
+            fields = _rgb_fields(element) if element is vertex or face or edge else ()
+            colors = None
+            if fields:
+                dtype = np.result_type(*(np.dtype(element.properties[name][0]) for name in fields))
+                colors = np.empty((element.count, 3), dtype=dtype)
             index_property = None
             if face or edge:
                 index_property = next((name for name in ("vertex_indices", "vertex_index")
@@ -230,7 +272,10 @@ def read_ply(path: Path, *, vertices_only: bool | None = None) -> tuple[RealArra
             if any(length is not None for _, length in element.properties.values()):
                 _read_variable(stream, element, encoding, end, xyz if element is vertex else None,
                                index_property=index_property, faces=face_groups if face else None,
-                               edges=edge_ids if edge else None)
+                               edges=edge_ids if edge else None, colors=colors, fields=fields,
+                               face_rows=face_rows if face and fields else None)
+                if colors is not None:
+                    rgb[element.name] = _rgb_bytes(colors)
                 continue
             dtype = np.dtype([(name, order + value) for name, (value, _) in element.properties.items()])
             if encoding != "ascii" and element.count * dtype.itemsize > end - stream.tell():
@@ -242,17 +287,26 @@ def read_ply(path: Path, *, vertices_only: bool | None = None) -> tuple[RealArra
                            if encoding == "ascii" else np.fromfile(stream, dtype=dtype, count=n))
                 if len(records) != n:
                     raise ValueError(f"Incomplete PLY data for '{element.name}'.")
+                if colors is not None:
+                    for column, name in enumerate(fields):
+                        colors[start:start + n, column] = records[name]
                 if element is vertex:
                     for column, name in enumerate("xyz"):
                         xyz[start:start + n, column] = records[name]
                 elif edge:
                     for column, name in enumerate(("vertex1", "vertex2")):
                         edge_ids[start:start + n, column] = records[name]
+            if colors is not None:
+                rgb[element.name] = _rgb_bytes(colors)
         if any(chunk.strip() for chunk in iter(lambda: stream.read(8192), b"")):
             raise ValueError("Extra PLY data after the declared elements.")
     topology = None
     if mesh:
+        face_colors = None
+        if face_rows:
+            order_ids = np.concatenate([np.frombuffer(rows, dtype=np.int64) for rows in face_rows.values()])
+            face_colors = rgb["face"][order_ids]
         topology = MeshTopology(tuple(np.frombuffer(ids, dtype=np.int64).reshape(-1, width)
-                                      for width, ids in face_groups.items()), edge_ids)
+                                      for width, ids in face_groups.items()), edge_ids, face_colors, rgb.get("edge"))
         topology.validate(len(xyz))
-    return xyz, topology
+    return xyz, topology, rgb.get("vertex")

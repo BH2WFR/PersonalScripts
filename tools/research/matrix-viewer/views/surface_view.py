@@ -46,14 +46,16 @@ from vtkmodules.vtkCommonMath import vtkMatrix4x4
 from vtkmodules.vtkCommonDataModel import vtkPlane
 from vtkmodules.vtkCommonCore import vtkDoubleArray, vtkStringArray
 
-from ..core.data_model import DEFAULT_CLIP_COLOR, ColorArray, FilterMode, FloatArray, Frame, SurfaceData, format_sample, sample_cloud, sample_grid
-from ..core.coordinates import AxisMap
+from ..core.data_model import (DEFAULT_CLIP_COLOR, LUMINANCE_WEIGHTS, ColorArray, FilterMode, FloatArray,
+                               Frame, SurfaceData, format_sample, sample_cloud, sample_grid)
+from ..core.coordinates import Axis, AxisMap
 from ..core.cloud_sampling import CloudPlan
 from ..core.grid_sampling import OVERVIEW_EDGE, REFINE_DELAY_MS, GridPlan
 from ..core.workspace import RenderLayer, profile_series
 from .cursor_readings import CursorSample, raster_sample
-from ..core.render_style import DEFAULT_POINT_SIZE, SurfaceStyle
-from .surface_lighting import SurfaceLighting, apply_glossy_material
+from ..core.render_style import DEFAULT_POINT_SIZE, FaceEdges, SurfaceColoring, SurfaceStyle
+from .surface_lighting import (SurfaceLighting, apply_face_edges, apply_glossy_material, apply_original_colors,
+                               attach_model_colors, set_material_color)
 from .plot_support import PAN_MARGIN_PIXELS, NavigationLimits, RangeLabel, minimum_axis_pixels
 from ..forms.ui_surface_view import Ui_SurfaceView
 
@@ -61,6 +63,7 @@ HOVER_INTERVAL_MS = 35
 ROTATION_DEGREES_PER_PIXEL = 0.45
 ZOOM_FACTOR = 1.15
 DEFAULT_PROFILE_COLOR = "#ff1111"
+DEFAULT_SURFACE_BACKGROUND = "#c0c0c0"
 DEFAULT_PROFILE_LIFT = 0.01
 DEFAULT_SECTION_OPACITY = 0.65
 SECTION_HEIGHT_PADDING = 0.05
@@ -150,8 +153,15 @@ class SurfaceCanvas(QtInteractor):
     fit_requested = QtCore.Signal()
     gesture_finished = QtCore.Signal()
 
+    @property
+    def annotation_color(self) -> str:
+        """Use whichever of black or white gives higher contrast on the 3D background."""
+        luminance = np.dot(self.background_color.srgb_to_linear().float_rgb, LUMINANCE_WEIGHTS)
+        return "#ffffff" if luminance < math.sqrt(0.05 * 1.05) - 0.05 else "#000000"
+
     def __init__(self, parent: QtWidgets.QWidget) -> None:
         super().__init__(parent=parent, auto_update=False, multi_samples=0)
+        self.set_background(DEFAULT_SURFACE_BACKGROUND)
         self.frame: Frame | None = None
         self.layers: list[tuple[vtkActor, RenderLayer]] = []
         self.axis_scale = (1.0, 1.0, 1.0)
@@ -641,9 +651,9 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self.setupUi(self)
-        self.dark = True
         self._mesh_lines_by_glossy = {False: True, True: False}
-        self.glossy_requested = False
+        self.coloring = SurfaceColoring.SCALAR
+        self.face_edges = FaceEdges.OFF
         self.z_scale = 1.0
         self.equal_xy_locked = True
         self.z_view_range: tuple[float, float] | None = None
@@ -676,7 +686,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         header.insertWidget(header.count() - 1, self.color_range_label)
         self.canvas = SurfaceCanvas(self)
         self._sample_cache: dict[int, tuple[Frame, SamplingPlan, SurfaceData]] = {}
-        self._single_style: tuple[str, tuple[float, float], float, SurfaceStyle] | None = None
+        self._single_style: tuple[str, tuple[float, float], float, SurfaceStyle, Axis] | None = None
         self._overlay_slice: tuple[bool, float | None] = (True, None)
         self._sampling_busy = False
         self._sampling_closed = False
@@ -791,9 +801,9 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             self.set_layers(self._layers, reference_uid=self._z_reference_uid)
             self.set_layer_profiles(*self._overlay_slice)
         elif changed and self._single_style is not None and self.canvas.frame is not None:
-            cmap, levels, size, style = self._single_style
+            cmap, levels, size, style, color_axis = self._single_style
             self.set_frame(self.canvas.frame, cmap, levels, self.z_scale, False, size,
-                           highlight_clipped=self.highlight_clipped, style=style)
+                           highlight_clipped=self.highlight_clipped, style=style, color_axis=color_axis)
         if changed:
             self.readout.setText(readout)
         self._schedule_sampling()
@@ -802,14 +812,19 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         cached = self._sample_cache.get(uid)
         return cached[2] if cached is not None and cached[0] is frame else frame.surface
 
-    def set_glossy(self, enabled: bool) -> None:
+    def set_coloring(self, coloring: SurfaceColoring) -> None:
         """Select coloring for the scene; the caller refreshes the active 3D tab."""
-        self.glossy_requested = enabled
+        self.coloring = coloring
+        self._layer_signature = ()
+
+    def set_face_edges(self, style: FaceEdges) -> None:
+        """Set polygon outlines shared by all model coloring modes."""
+        self.face_edges = style
         self._layer_signature = ()
 
     @property
     def mesh_line_preferences(self) -> tuple[bool, bool]:
-        """Return line visibility for Z coloring and glossy lighting, respectively."""
+        """Return line visibility for scalar coloring and glossy lighting, respectively."""
         return self._mesh_lines_by_glossy[False], self._mesh_lines_by_glossy[True]
 
     @mesh_line_preferences.setter
@@ -820,24 +835,21 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
     @property
     def show_mesh_lines(self) -> bool:
         """Line visibility for the current 3D coloring mode."""
-        return self._mesh_lines_by_glossy[self.glossy_requested]
+        return self._mesh_lines_by_glossy[self.coloring == SurfaceColoring.GLOSSY]
 
     def set_mesh_lines(self, visible: bool) -> None:
-        self._mesh_lines_by_glossy[self.glossy_requested] = visible
+        self._mesh_lines_by_glossy[self.coloring == SurfaceColoring.GLOSSY] = visible
         self._layer_signature = ()
 
-    def set_material_color(self, color: str) -> None:
+    def set_material_color(self, color: str | None) -> None:
         """Recolor the current single surface without rebuilding its normals."""
         material = self.canvas.material
         material.color = color
         if self._layers or not material.enabled:
             return
-        rgb = pv.Color(color).float_rgb
         for actor in (self._surface_actor, *self._clip_actors):
             if actor is not None and not (self.highlight_clipped and actor in self._clip_actors):
-                prop = actor.GetProperty()
-                prop.SetAmbientColor(*rgb)
-                prop.SetDiffuseColor(*rgb)
+                set_material_color(actor, color)
         self.canvas.render()
 
     def reset_light(self) -> None:
@@ -871,14 +883,15 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
     def _clear_scene(self, glossy_eligible: bool) -> None:
         material = self.canvas.material
         self.canvas.clear()
-        material.enabled = self.glossy_requested and glossy_eligible
+        material.enabled = self.coloring == SurfaceColoring.GLOSSY and glossy_eligible
         if material.enabled:
             self.canvas.renderer.add_light(material.light)
             self.canvas.renderer.AddActor(material.marker)
 
     def set_frame(self, frame: Frame, cmap: str, levels: tuple[float, float],
                   z_scale: float, reset: bool, point_size: float = DEFAULT_POINT_SIZE, *,
-                  highlight_clipped: bool = True, style: SurfaceStyle = SurfaceStyle.SURFACE) -> None:
+                  highlight_clipped: bool = True, style: SurfaceStyle = SurfaceStyle.SURFACE,
+                  color_axis: Axis = Axis.Z) -> None:
         """Replace surface geometry while optionally retaining the camera.
 
         Args:
@@ -888,12 +901,13 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             z_scale: Positive visual height multiplier; readouts stay unscaled.
             reset: Fit a new isometric view when True.
             point_size: Pixel diameter for matrix/cloud samples.
+            color_axis: Coordinate used to color XYZ data before scene scaling.
             style: Connected surface or unconnected sampled points.
             highlight_clipped: Paint caps in the clipping color; False keeps
                 normal scalar/image colors without removing clamping.
         """
         self._sample_cache = {k: v for k, v in self._sample_cache.items() if k == -1 and v[0] is frame}
-        self._single_style = cmap, levels, point_size, style
+        self._single_style = cmap, levels, point_size, style, color_axis
         surface = self._sampled_surface(frame)
         if surface is None:
             return
@@ -906,7 +920,10 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._clear_scene(surface.glossy_eligible and len(surface.points) > 0)
         self.z_range_label.set_limits(None)
         material = self.canvas.material
-        self._color_limits = None if frame.composite or material.enabled else levels
+        original = self.coloring == SurfaceColoring.ORIGINAL and surface.has_model_colors
+        self._color_limits = None if frame.composite or material.enabled or original else levels
+        cloud = frame.point_coordinates is not None
+        self.color_range_label.title = f"Color range ({color_axis.name})" if cloud else "Color range"
         self.color_range_label.set_limits(self._color_limits)
         self._surface_actor = None
         self._profile_actor = None
@@ -918,63 +935,65 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self.highlight_clipped = highlight_clipped
         self.readout.setText("Move over the surface to inspect a source sample")
         if len(surface.points):
-            mesh, points, edges = self._render_mesh(surface, style)
+            mesh, points = self._render_mesh(surface, style)
             mesh.point_data["Value"] = surface.points[:, 2]
-            if frame.point_coordinates is not None:
+            if cloud:
                 mesh.point_data[SOURCE_INDEX_FIELD] = surface.rows
-            if surface.colors is not None:
-                colors = surface.colors
-                # A fourth component makes VTK check opacity during camera interaction.
-                if colors.shape[1] == 4 and np.all(colors[:, 3] == 255):
-                    colors = np.ascontiguousarray(colors[:, :3])
-                mesh.point_data[SOURCE_COLOR_FIELD] = colors
             remaining, caps = self._partition_surface(mesh, frame)
+            # Partition by Z first, then color interpolated vertices and projected caps.
+            color_field = "Value"
+            if cloud and color_axis != Axis.Z and self._color_limits is not None:
+                color_field = color_axis.name
+                for part in (remaining, *caps):
+                    if part.n_points:
+                        part.point_data[color_field] = np.asarray(part.points)[:, color_axis]
+                        part.set_active_scalars(color_field, preference="point")
+            color_title = color_axis.name if cloud else "Value"
+            bar_args = {"title": "Luminance" if frame.composite else color_title,
+                        "color": self.canvas.annotation_color,
+                        "vertical": True, "position_x": 0.88, "position_y": 0.18,
+                        "width": 0.07, "height": 0.65, "title_font_size": 12,
+                        "label_font_size": 10, "n_labels": 5, "fmt": "%.3g"}
             if remaining.n_points:
                 actor = self.canvas.add_mesh(
-                    remaining, scalars=SOURCE_COLOR_FIELD if surface.colors is not None else "Value",
-                    rgb=surface.colors is not None, cmap=cmap, clim=levels,
+                    remaining, scalars=SOURCE_COLOR_FIELD if frame.composite else color_field,
+                    rgb=frame.composite, cmap=cmap, clim=levels,
                     style="points" if points else "surface", point_size=point_size,
-                    lighting=surface.lines is not None and not points,
-                    show_edges=edges,
+                    lighting=surface.lines is not None and not points and not original,
                     show_scalar_bar=self._color_limits is not None, reset_camera=False, render=False,
-                    scalar_bar_args={"title": "Luminance" if frame.composite else "Value",
-                                     "color": "#dce5f2" if self.dark else "#263247",
-                                     "vertical": True, "position_x": 0.88, "position_y": 0.18,
-                                     "width": 0.07, "height": 0.65, "title_font_size": 12,
-                                     "label_font_size": 10, "n_labels": 5, "fmt": "%.3g"},
+                    scalar_bar_args=bar_args,
                 )
-                if material.enabled:
-                    apply_glossy_material(actor, remaining, material.color)
+                self._apply_model_style(actor, remaining, surface, material.color)
                 actor.SetScale(1, 1, z_scale)
                 self._surface_actor = actor
                 self.canvas.picker.AddPickList(actor)
-                if self._color_limits is not None:
-                    self.canvas.scalar_bar.SetVerticalTitleSeparation(12)
             for cap in caps:
                 colored = SOURCE_COLOR_FIELD in cap.point_data
                 if colored and highlight_clipped:
                     self._paint_cap(cap)
                     self._colored_caps.append(cap)
                 cap.point_data["Value"] = np.asarray(cap.points)[:, 2]
+                show_bar = self._surface_actor is None and not highlight_clipped and self._color_limits is not None
                 actor = self.canvas.add_mesh(cap, color=self.clip_color if highlight_clipped and not colored else None,
-                                             scalars=SOURCE_COLOR_FIELD if colored else None if highlight_clipped else "Value",
+                                             scalars=SOURCE_COLOR_FIELD if colored else None if highlight_clipped else color_field,
                                              rgb=colored, cmap=cmap, clim=levels, lighting=False,
-                                             show_edges=edges,
-                                             style="points" if points else "surface", point_size=point_size, show_scalar_bar=False,
+                                             style="points" if points else "surface", point_size=point_size,
+                                             show_scalar_bar=show_bar, scalar_bar_args=bar_args,
                                              reset_camera=False, render=False)
-                if material.enabled and not highlight_clipped:
-                    apply_glossy_material(actor, cap, material.color)
+                if not highlight_clipped:
+                    self._apply_model_style(actor, cap, surface, material.color)
                 actor.SetScale(1, 1, z_scale)
                 self._clip_actors.append(actor)
                 self.canvas.picker.AddPickList(actor)
                 if self._surface_actor is None:
                     self._surface_actor = actor
+            if self._color_limits is not None and self.canvas.scalar_bars:
+                self.canvas.scalar_bar.SetVerticalTitleSeparation(12)
         if len(surface.points) or (frame.grid_tiles is not None and frame.visible_bounds is not None):
-            cloud = frame.point_coordinates is not None
             self.canvas.show_grid(xtitle=frame.x_grid.label() if frame.x_grid else "X" if cloud else "Column (x)",
                                   ytitle=frame.y_grid.label("Y") if frame.y_grid else "Y" if cloud else "Row (y)",
                                   ztitle="Value",
-                                  color="#adb9cb" if self.dark else "#465368", font_size=10,
+                                  color=self.canvas.annotation_color, font_size=10,
                                   fmt=AXIS_LABEL_FORMAT, render=False)
             self._update_axes()
             if reset:
@@ -992,7 +1011,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._schedule_sampling()
 
     def set_layers(self, layers: tuple[RenderLayer, ...], reset: bool = False, *, reference_uid: int | None = None) -> None:
-        """Render aligned surfaces/clouds in independent solid colors.
+        """Render aligned layers with independent colors, materials and opacity.
 
         Args:
             layers: Compatible snapshots; XYZ alignment only affects actors.
@@ -1033,7 +1052,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             frame, surface = layer.frame, self._sampled_surface(layer.frame, layer.uid)
             if surface is None or not len(surface.points):
                 continue
-            mesh, points, edges = self._render_mesh(surface, layer.surface_style)
+            mesh, points = self._render_mesh(surface, layer.surface_style)
             mesh.point_data["Value"] = surface.points[:, 2]
             if frame.point_coordinates is not None:
                 mesh.point_data[SOURCE_INDEX_FIELD] = surface.rows
@@ -1042,12 +1061,17 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             for part, color in ((remaining, layer.color), *((cap, cap_color) for cap in caps)):
                 if not part.n_points:
                     continue
-                actor = self.canvas.add_mesh(part, color=color, scalars=None,
-                    lighting=surface.lines is not None and not points, show_edges=edges,
+                original = frame.composite and (part is remaining or not layer.markers.highlight_clipped)
+                actor = self.canvas.add_mesh(part, color=None if original else color,
+                    scalars=SOURCE_COLOR_FIELD if original else None, rgb=original,
+                    lighting=surface.lines is not None and not points,
                     opacity=layer.opacity, show_scalar_bar=False, reset_camera=False, render=False,
                     style="points" if points else "surface", point_size=layer.point_size)
-                if self.canvas.material.enabled and surface.glossy_eligible and (part is remaining or not layer.markers.highlight_clipped):
-                    apply_glossy_material(actor, part, color)
+                if part is remaining or not layer.markers.highlight_clipped:
+                    material_color = layer.material_color
+                    if frame.point_coordinates is None and material_color is None:
+                        material_color = layer.color
+                    self._apply_model_style(actor, part, surface, material_color)
                 actor.SetScale(layer.x.scale, layer.y.scale, layer.z_mapping.scale)
                 actor.SetPosition(layer.x.offset, layer.y.offset, layer.z_mapping.offset)
                 self.canvas.layers.append((actor, layer))
@@ -1058,7 +1082,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         if first_frame is not None:
             self.canvas.show_grid(xtitle=first_frame.x_grid.label() if first_frame.x_grid else "Display X",
                                   ytitle=first_frame.y_grid.label("Y") if first_frame.y_grid else "Display Y", ztitle="Value",
-                                  color="#adb9cb" if self.dark else "#465368", font_size=10,
+                                  color=self.canvas.annotation_color, font_size=10,
                                   fmt=AXIS_LABEL_FORMAT, render=False)
             self._update_axes()
             if reset:
@@ -1125,16 +1149,38 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._update_axes()
         self.canvas.render()
 
-    def _render_mesh(self, surface: SurfaceData, style: SurfaceStyle) -> tuple[pv.PolyData, bool, bool]:
-        """Build display geometry and select point rendering and polygon outlines."""
+    def _apply_model_style(self, actor: vtkActor, mesh: pv.PolyData, surface: SurfaceData,
+                           color: str | None) -> None:
+        model = surface.lines is not None
+        if self.canvas.material.enabled and surface.glossy_eligible:
+            apply_glossy_material(actor, mesh, color, preserve_creases=model)
+        elif self.coloring == SurfaceColoring.ORIGINAL and surface.has_model_colors:
+            apply_original_colors(actor, mesh)
+        if model and mesh.GetNumberOfPolys():
+            apply_face_edges(actor, self.face_edges)
+
+    def _render_mesh(self, surface: SurfaceData, style: SurfaceStyle) -> tuple[pv.PolyData, bool]:
+        """Build display geometry and attach colors before clipping."""
+        mesh, points = self._geometry(surface, style)
+        if not surface.glossy_eligible and surface.colors is not None:
+            colors = surface.colors
+            # Opaque images can skip VTK's per-frame opacity check.
+            if colors.shape[1] == 4 and np.all(colors[:, 3] == 255):
+                colors = np.ascontiguousarray(colors[:, :3])
+            mesh.point_data[SOURCE_COLOR_FIELD] = colors
+        elif self.coloring != SurfaceColoring.SCALAR and surface.has_model_colors:
+            attach_model_colors(mesh, surface)
+        return mesh, points
+
+    def _geometry(self, surface: SurfaceData, style: SurfaceStyle) -> tuple[pv.PolyData, bool]:
         if style == SurfaceStyle.POINTS:
-            return pv.PolyData(surface.points), True, False
+            return pv.PolyData(surface.points), True
         if surface.lines is not None:
             if self.show_mesh_lines:
                 mesh = pv.PolyData(surface.points, faces=surface.faces, lines=surface.lines, verts=surface.verts)
-                return mesh, False, bool(surface.faces.size)
+                return mesh, False
             if not surface.faces.size:
-                return pv.PolyData(surface.points), True, False
+                return pv.PolyData(surface.points), True
             mesh = pv.PolyData(surface.points, faces=surface.faces, verts=surface.verts)
             if surface.lines.size:
                 # Preserve points belonging only to hidden wires, alongside the original isolated vertices.
@@ -1142,10 +1188,10 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
                 isolated[np.asarray(mesh.GetPolys().GetConnectivityArray())] = False
                 ids = np.flatnonzero(isolated)
                 mesh.verts = np.column_stack((np.ones_like(ids), ids)).ravel()
-            return mesh, False, False
+            return mesh, False
         if surface.faces.size:
-            return pv.PolyData(surface.points, surface.faces), False, False
-        return pv.PolyData(surface.points), True, False
+            return pv.PolyData(surface.points, surface.faces), False
+        return pv.PolyData(surface.points), True
 
     @staticmethod
     def _partition_surface(mesh: pv.PolyData, frame: Frame) -> tuple[pv.PolyData, list[pv.PolyData]]:
@@ -1161,7 +1207,9 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             outside = values < bound if lower else values > bound
             if not np.any(outside):
                 continue
-            if not remaining.faces.size and not remaining.lines.size:
+            if np.all(outside):
+                cap, kept = remaining.copy(deep=True), pv.PolyData()
+            elif not remaining.faces.size and not remaining.lines.size:
                 points: FloatArray = np.asarray(remaining.points, dtype=np.float64)
                 cap = pv.PolyData(points[outside].copy())
                 kept = pv.PolyData(points[~outside].copy())
@@ -1169,8 +1217,6 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
                     data = np.asarray(remaining.point_data[name])
                     cap.point_data[name] = data[outside]
                     kept.point_data[name] = data[~outside]
-            elif np.all(outside):
-                cap, kept = remaining.copy(deep=True), pv.PolyData()
             else:
                 parts = remaining.clip_scalar(scalars="Value", value=bound, invert=lower, both=True)
                 if not isinstance(parts, tuple):
@@ -1705,7 +1751,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             f"3D grid: {nx} x {ny} | Region: {w} x {h} | "
             f"X: {frame.x_start}..{frame.x_start + w - 1}, Y: {frame.y_start}..{frame.y_start + h - 1} | "
             f"Visible cells: {surface.faces.size // 5:,} | Height scale: {self.z_scale:g}"
-            + (" | Image colors; grayscale height" if frame.surface.colors is not None and not self.canvas.material.enabled else "")
+            + (" | Image colors; grayscale height" if frame.composite else "")
         )
 
     def reset_view(self) -> None:
@@ -1713,14 +1759,25 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self.canvas.view_isometric()
         self.fit_camera()
 
-    def set_theme(self, dark: bool) -> None:
-        """Change the 3D background; mesh labels refresh on the next frame.
-
-        Args:
-            dark: True for a dark background.
-        """
-        self.dark = dark
-        self.canvas.set_background("#151b25" if dark else "#ffffff")
+    def set_background_color(self, color: str) -> None:
+        """Recolor the canvas and annotations in place, preserving geometry and camera."""
+        if color == self.canvas.background_color.hex_rgb:
+            return
+        self.canvas.set_background(color)
+        rgb = pv.Color(self.canvas.annotation_color).float_rgb
+        axes = self.canvas.renderer.cube_axes_actor
+        if axes is not None:
+            for axis in range(3):
+                axes.GetTitleTextProperty(axis).SetColor(*rgb)
+                axes.GetLabelTextProperty(axis).SetColor(*rgb)
+            for prop in (axes.GetXAxesLinesProperty(), axes.GetYAxesLinesProperty(), axes.GetZAxesLinesProperty(),
+                         axes.GetXAxesGridlinesProperty(), axes.GetYAxesGridlinesProperty(), axes.GetZAxesGridlinesProperty()):
+                prop.SetColor(*rgb)
+        for bar in self.canvas.scalar_bars.values():
+            bar.GetTitleTextProperty().SetColor(*rgb)
+            bar.GetLabelTextProperty().SetColor(*rgb)
+            bar.GetAnnotationTextProperty().SetColor(*rgb)
+        self.canvas.render()
 
     def shutdown(self) -> None:
         """Stop cursor timers and release the native VTK render window."""
