@@ -128,7 +128,7 @@ class ProcessingController:
 
     def _can_remove_model_colors(self) -> bool:
         active = self.window._entry()
-        return active is not None and active.selection.mode == ViewMode.POINTS and active.document.has_model_colors
+        return active is not None and active.selection.has_model_colors(active.document)
 
     def _remove_model_colors(self) -> None:
         """Publish a colorless copy of the full source, retaining its XYZ interpretation."""

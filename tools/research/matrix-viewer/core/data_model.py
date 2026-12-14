@@ -28,6 +28,7 @@ from .decibels import decibels
 from .source_types import EXCEL_EXTENSIONS, IMAGE_EXTENSIONS, TEXT_EXTENSIONS, ImageMetadata
 from .array_validation import STRING_KINDS
 from .mesh_geometry import MeshTopology
+from .point_table import PointColorRange, point_colors
 from .phase_wrap import PhaseInterval
 from .coordinates import Axis, AxisCoordinates, AxisMap
 from .grid_sampling import AUTO_EDGE, OVERVIEW_EDGE, GridPlan, GridTiles
@@ -155,6 +156,21 @@ class OpeningMode(StrEnum):
     MODEL = "3D model"
     RAW = "Raw data only"
 
+    @property
+    def data_name(self) -> str:
+        """Name the current interpretation in menus and data export controls."""
+        if self == OpeningMode.CLOUD:
+            return "point cloud"
+        if self == OpeningMode.MODEL:
+            return "3D model"
+        return "matrix"
+
+    @property
+    def data_title(self) -> str:
+        """Use sentence case without lowercasing 3D."""
+        name = self.data_name
+        return name[0].upper() + name[1:]
+
 
 @dataclass(frozen=True)
 class Document:
@@ -189,6 +205,22 @@ class Document:
     alpha_background: tuple[int, int, int] = WHITE_BACKGROUND
 
     @property
+    def point_color_columns(self) -> int:
+        """Return the optional color width for ordinary XYZM or XYZRGB columns."""
+        if (self.is_image or self.is_xyz_source or self.array.ndim != 2
+                or self.array.shape[1] not in (4, 6) or self.is_complex or self.is_text):
+            return 0
+        return self.array.shape[1] - 3
+
+    def coordinate_axes(self, mode: ViewMode) -> tuple[int, ...]:
+        """Return valid coordinate axes, preferring records stored one per row."""
+        if self.array.ndim != 2 or self.is_complex or self.is_text:
+            return ()
+        count = 2 if mode == ViewMode.XY else 3
+        return tuple(axis for axis in (1, 0) if self.array.shape[axis] == count or
+                     (mode == ViewMode.POINTS and axis == 1 and self.point_color_columns))
+
+    @property
     def has_model_colors(self) -> bool:
         """Whether any source vertex, explicit edge or face has a color table."""
         mesh = self.topology
@@ -197,6 +229,10 @@ class Document:
 
     def without_model_colors(self) -> "Document":
         """Create a colorless document sharing the immutable XYZ and connectivity buffers."""
+        if self.point_color_columns:
+            return replace(self, array=self.array[:, :3], csv_headers=self.csv_headers[:3], axes=(),
+                           is_xyz_source=True, vertex_colors=None,
+                           conversion_provenance="Removed color columns from the full XYZ table.")
         return replace(self, vertex_colors=None, topology=self.topology.without_colors() if self.topology else None,
                        conversion_provenance="Removed vertex, edge and face colors from the full geometry.")
 
@@ -249,6 +285,12 @@ class Selection:
     coordinate_axis: int | None = None
     coordinate_order: tuple[int, ...] = (0, 1, 2)
     db_floor: float = -120.0
+    point_color_range: PointColorRange = PointColorRange.AUTO
+
+    def has_model_colors(self, document: Document) -> bool:
+        """Whether this interpretation uses source colors, including numeric color columns."""
+        return (self.mode == ViewMode.POINTS and self.coordinate_axis == 1
+                and (document.has_model_colors or bool(document.point_color_columns)))
 
     def opening_mode(self, document: Document) -> OpeningMode:
         """Describe the actual axis interpretation and retained mesh connectivity."""
@@ -530,9 +572,11 @@ def default_selection(document: Document, mode: ViewMode | None = None,
         mode = ViewMode.POINTS
     if mode is not None and mode in (ViewMode.XY, ViewMode.POINTS):
         count = 2 if mode == ViewMode.XY else 3
-        if rank != 2 or count not in shape or np.iscomplexobj(document.array):
-            raise ValueError(f"{mode.value} mode requires a real 2D array with exactly {count} rows or columns.")
-        coordinate_axis = 1 if shape[1] == count else 0
+        axes = document.coordinate_axes(mode)
+        if not axes:
+            layouts = "2 rows or columns" if mode == ViewMode.XY else "3 rows or 3, 4 or 6 columns"
+            raise ValueError(f"{mode.value} mode requires a real 2D array with {layouts}.")
+        coordinate_axis = axes[0]
         return Selection(mode, 1 - coordinate_axis, None, None, 0, (0, 0),
                          coordinate_axis=coordinate_axis, coordinate_order=tuple(range(count)))
     if mode is None and document.path.suffix.lower() in TEXT_EXTENSIONS | EXCEL_EXTENSIONS | {".mat"} and 1 in shape:
@@ -812,8 +856,8 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
     if selection.mode in (ViewMode.XY, ViewMode.POINTS):
         count = 2 if selection.mode == ViewMode.XY else 3
         axis = selection.coordinate_axis
-        if (document.array.ndim != 2 or axis not in (0, 1) or document.array.shape[axis] != count
-                or np.iscomplexobj(document.array) or sorted(selection.coordinate_order) != list(range(count))):
+        if (axis is None or axis not in document.coordinate_axes(selection.mode)
+                or sorted(selection.coordinate_order) != list(range(count))):
             raise ValueError(f"Choose {count} distinct coordinate rows/columns for {selection.mode.value} mode.")
         samples = document.numeric_array.T if axis == 0 else document.numeric_array
         raw = samples[_crop_slice(crop.x_start, crop.x_end, len(samples), "Sample"), :][:, selection.coordinate_order]
@@ -919,6 +963,8 @@ def prepare_frame(document: Document, selection: Selection, limits: Limits,
         elif topology is None and max_points > 0 and len(indices) > max_points:
             indices = indices[np.linspace(0, len(indices) - 1, max_points, dtype=np.int64)]
         vertex_colors = document.vertex_colors if selection.coordinate_axis == 1 else None
+        if selection.coordinate_axis == 1 and document.point_color_columns:
+            vertex_colors = point_colors(cast(RealArray, document.numeric_array[:, 3:]), selection.point_color_range)
         surface = _cloud_surface(coordinates, indices, crop.x_start, point_source_indices, topology,
                                  len(document.array), vertex_colors)
     return Frame(scalar, valid, display, _color_range(visible_bounds), surface, composite,

@@ -45,7 +45,7 @@ pyqtgraph
 pyvista
 pyvistaqt
 vtk
-# STEP geometry import in Matrix Viewer
+# STEP and Gmsh MSH geometry import in Matrix Viewer
 gmsh
 # Offline formula recognition in Image to Text and Formula (CPU).
 paddlepaddle>=3.3,<4

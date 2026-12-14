@@ -22,7 +22,7 @@ from scipy.io import savemat
 from ..core.coordinates import coordinate_table
 from ..core.array_types import ColorArray
 from ..core.mesh_geometry import MeshTopology
-from .ply_export import serialize_ply
+from .ply_export import PlyPrecision, serialize_ply
 from ..core.data_model import (Array, Crop, Document, ExportMode, FilterMode, Frame, RealArray,
                          Selection, ViewMode, apply_value_limits, export_array, prepare_frame)
 from .excel_io import serialize_excel
@@ -47,8 +47,8 @@ class ExportLayout(StrEnum):
     ARRAY = "Array (keep shape)"
     XY_COLUMNS = "XY: two columns (N x 2)"
     XY_ROWS = "XY: two rows (2 x N)"
-    XYZ_COLUMNS = "Point cloud: columns (N x 3)"
-    XYZ_ROWS = "Point cloud: rows (3 x N)"
+    XYZ_COLUMNS = "XYZ columns (N x 3)"
+    XYZ_ROWS = "XYZ rows (3 x N)"
 
 
 class ExportFormat(StrEnum):
@@ -119,13 +119,15 @@ class ExportSnapshot:
     image_depth: ImageDepth | None = None
     image_range: ImageRange = ImageRange()
 
-    def serialize(self, format_: ExportFormat, *, include_colors: bool = True) -> bytes:
+    def serialize(self, format_: ExportFormat, *, include_colors: bool = True,
+                  ply_precision: PlyPrecision = PlyPrecision.AUTO) -> bytes:
         """Encode numeric data, image samples or geometry with the captured settings."""
         if format_ == ExportFormat.PLY:
             mesh = self.topology
             if mesh is not None and not include_colors:
                 mesh = mesh.without_colors()
-            return serialize_ply(self.values, mesh, self.vertex_colors if include_colors else None)
+            return serialize_ply(self.values, mesh, self.vertex_colors if include_colors else None,
+                                 precision=ply_precision)
         return serialize_array(self.values, format_, image_dtype=self.image_dtype,
                                image_depth=self.image_depth, image_range=self.image_range)
 
@@ -270,7 +272,8 @@ def prepare_export(document: Document, selection: Selection, frame: Frame,
         if not len(table):
             raise ValueError("No finite points remain to export.")
         if cloud and selection.coordinate_axis == 1 and options.layout == ExportLayout.XYZ_COLUMNS:
-            vertex_colors, topology = document.vertex_colors, document.topology
+            # The frame holds the full source color table, even for a crop or sampled view.
+            vertex_colors, topology = frame.vertex_colors, document.topology
             count = len(document.array)
             if len(table) != count and (vertex_colors is not None or topology is not None):
                 # Original ignores the current crop. A result can have a sparse

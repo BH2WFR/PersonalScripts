@@ -303,11 +303,14 @@ class MatrixPropertiesDialog(QtWidgets.QDialog, Ui_MatrixPropertiesDialog):
                  parent: QtWidgets.QWidget | None = None, *, view: ViewProperties | None = None) -> None:
         super().__init__(parent)
         self.setupUi(self)
+        name = entry.opening_mode.data_name
+        if entry.selection.mode == ViewMode.POINTS:
+            self.setWindowTitle(f"{entry.opening_mode.data_title} properties")
         self._job: _StatisticsJob | None = None
         document, frame = entry.document, entry.frame
         source = document.image_source.pixels if document.image_source is not None else document.array
         self._sources: tuple[tuple[str, Array], ...] = () if document.is_text else (
-            ("Original matrix", cast(Array, source)),)
+            (f"Original {name}", cast(Array, source)),)
         if frame is not None and not document.is_text:
             self._sources += (("Current channel / index crop (before value bounds)", frame.scalar),)
         if view is not None:

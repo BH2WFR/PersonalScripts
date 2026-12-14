@@ -5,7 +5,7 @@ workspace and renderers; this module has no GUI or polling dependencies.
 """
 
 from dataclasses import dataclass, field, replace
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from copy import deepcopy
 from enum import StrEnum
 import re
@@ -165,6 +165,17 @@ class MatrixEntry:
 
 
 _DUPLICATE_SUFFIX = re.compile(r"_dup(?:_([1-9][0-9]*))?\Z")
+
+
+def collection_name(entries: Iterable[MatrixEntry]) -> str:
+    """Label a selection or overlay without assuming every entry is a matrix."""
+    kinds = {entry.opening_mode.data_name for entry in entries}
+    if len(kinds) == 1:
+        name = next(iter(kinds))
+        return "matrices" if name == "matrix" else f"{name}s"
+    if not kinds:
+        return "matrices"
+    return "datasets" if "matrix" in kinds else "point clouds and 3D models"
 
 
 def duplicate_names(labels: Sequence[str], existing: Sequence[str]) -> list[str]:

@@ -18,6 +18,7 @@ from .excel_io import read_excel
 from .image_metadata import read_image_metadata
 from .import_catalog import ImportChoice
 from .mat_loader import read_mat
+from .msh_loader import read_msh
 from .ply_loader import read_colored_ply
 from .step_loader import read_colored_step
 from .table_data import HeaderMode, TableRange
@@ -29,7 +30,7 @@ def load_document(path: Path, key: str | None = None, *, region: TableRange = Ta
     """Read one array or image, preserving numeric precision and image channels.
 
     Args:
-        path: Existing NPY, NPZ, MAT, Excel, numeric CSV/TXT, PLY, STEP or image file.
+        path: Existing NPY, NPZ, MAT, Excel, numeric CSV/TXT, PLY, STEP, MSH or image file.
         key: NPZ member, MAT variable or image matrix label. None chooses the
             first usable array, RGB grayscale for color images, or monochrome.
         region: One-based inclusive original table range for Excel/CSV/TXT only.
@@ -111,6 +112,11 @@ def _read_document(path: Path, key: str | None, region: TableRange, header: Head
                       else "PLY point cloud: original XYZ coordinates.")
         return Document(path, points, csv_headers=("X", "Y", "Z"), is_xyz_source=True,
                         topology=topology, vertex_colors=colors, import_provenance=provenance)
+    elif suffix == ".msh":
+        points, topology = read_msh(path)
+        return Document(path, points, csv_headers=("X", "Y", "Z"), is_xyz_source=True, topology=topology,
+                        import_provenance="Gmsh MSH in source units. All nodes, lines, surfaces and volume "
+                                          "boundaries. Higher-order elements use corner nodes. Solver fields omitted.")
     elif suffix in (".stp", ".step"):
         points, topology, colors = read_colored_step(path)
         return Document(path, points, csv_headers=("X", "Y", "Z"), is_xyz_source=True,

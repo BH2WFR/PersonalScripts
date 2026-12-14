@@ -21,13 +21,14 @@ Plain array exports do not retain inverse-transform metadata.
 
 {FLYellow}Requirements:{CRst}
   numpy, opencv-python, Pillow, matplotlib, PySide6, pyqtgraph, pyvista,
-  pyvistaqt, vtk, scipy, h5py, openpyxl, PyYAML. Optional: xlrd for XLS, gmsh for STEP.
+  pyvistaqt, vtk, scipy, h5py, openpyxl, PyYAML. Optional: xlrd for XLS, gmsh for STEP/MSH.
 
 {FLYellow}Usage:{CRst}
   python matrix-viewer.py [FILE ...] [--key NAME] [--mode MODE]
       [--channel-axis AXIS] [--max-edge auto|SIZE]
   MODE: matrix, signal, xy or points; indices and axes are zero-based.
-  Inputs: NPY/NPZ/MAT, Excel, CSV/TXT, images, PLY point clouds/meshes and STEP geometry.
+  Inputs: NPY/NPZ/MAT, Excel, CSV/TXT, images, PLY point clouds/meshes, STEP and Gmsh MSH.
+  Point tables: XYZ rows or columns, XYZ + grayscale (4 columns) or XYZ + RGB (6 columns).
 """
 
 if __name__ == "__main__" and sys.argv[1:] in (["--help"], ["-h"]):
@@ -135,10 +136,11 @@ as real + imaginary or nonnegative linear magnitude + phase (rad/deg). Complete
 source channels must have matching shapes and sample grids; crop, bounds and
 overlay alignment are ignored. XY inputs require the same unique uniform grid.
 Generated results retain full complex storage and appear as new matrix entries.
-Two-row/column XY and three-row/column XYZ interpretations work for MAT too.
-Numeric 2-by-N/N-by-2 arrays with N > 2 ask whether to open as 1D XY or 2D
-before loading into the workspace; 3-by-N/N-by-3 arrays with N > 3 ask whether
-to open as XYZ point clouds or 2D matrices, including each qualifying archive member.
+Numeric tables, including selected text ranges and individual archive members,
+offer XY or XYZ interpretations in addition to the full matrix. Real three-column
+tables default to XYZ. Four and six columns default to matrix and optionally use
+the trailing column as grayscale or the trailing three as RGB. The input color
+range (Auto, 0–1 or 0–255) applies before cropping and never changes source data.
 Cancel keeps the current session. Images and explicit --mode choices skip the
 prompt; complex arrays offer 2D only because XY/XYZ require real coordinates.
 Unsupported types (object, struct, cell, sparse), higher-dimensional
@@ -233,6 +235,9 @@ exports include the currently enabled annotations.
 Raw data follows the selected visible channel in the matrix list. Mesh tables
 switch between points, explicit edges and faces, with zero-based point IDs
 and optional RGB bytes. STEP tables describe the tessellated display mesh.
+MSH imports use source coordinates in node-tag order, explicit lines and
+surfaces, and exterior volume faces. Higher-order elements use their corners.
+Volume connectivity and simulation fields are not retained.
 Curve legends sit beside the title outside the plot, scrolling horizontally
 when needed. Overlay derivatives are lazy and cached for each source slice.
 
@@ -271,7 +276,10 @@ modes share a face edge setting for black or inverted RGB outlines. Imported
 line segments have a separate visibility switch. Glossy meshes keep sharp
 creases while smoothing adjacent facets on curved surfaces. Binary PLY exports
 preserve XYZ, explicit edges, complete polygons and optional source colors.
-STEP inputs export their tessellated display mesh. The Transform menu can
+Auto retains coordinate precision. Choosing float32 or float64 rounds XYZ to
+the selected type without changing colors or connectivity. STEP and MSH
+are import-only formats. Their display geometry can be saved as PLY.
+The Transform menu can
 create a colorless copy while retaining the full geometry and source entry.
 Slice navigation keeps only its selection controls.
 Colors, slice lift/opacity, rendering styles and point sizes live in the dialog;
@@ -314,7 +322,7 @@ filtering and differentiation, while A remains an independent source-value curve
 Channel derivatives load on demand. Colors are red/green/blue, black M and dark
 yellow A; filtering and derivative jump checks apply to each channel separately.
 Raw data is available as a read-only spreadsheet. Two-row/column tables can
-be XY signals; three-row/column tables can be XYZ point clouds. CSV/TXT accepts
+be XY signals. Point tables can supply XYZ alone or include gray or RGB values. CSV/TXT accepts
 UTF-8, comma/semicolon/tab or whitespace separators, an optional textual header and empty
 cells (NaN). Point clouds retain physical XYZ proportions by default.
 Pure XYZ clouds support statistical and radius outlier removal over all source
@@ -483,7 +491,7 @@ def main() -> int:
     parser.add_argument("files", nargs="*", type=Path, metavar="file", help="Files to open in argument order; omit for an empty GUI")
     parser.add_argument("--key", help="Initial MAT variable, NPZ member, Excel worksheet or image matrix label for each file (e.g. R, G, B, A, Monochrome)")
     parser.add_argument("--mode", choices=("matrix", "signal", "xy", "points"),
-                        help="Interpret the first imported matrix in each file as a matrix, indexed signal, XY table (2 rows/columns), or XYZ cloud (3 rows/columns)")
+                        help="Interpret the first matrix in each file as a matrix, signal, XY table, or XYZ, XYZM or XYZRGB cloud")
     parser.add_argument("--channel-axis", type=int, help="Channel axis for the first imported matrix in each file (negative indices accepted)")
     parser.add_argument("--max-edge", type=_grid_edge_argument, metavar="auto|SIZE",
                         help="Override the remembered grid sampling for this launch: auto, 0 for all samples, or an edge of at least 2")

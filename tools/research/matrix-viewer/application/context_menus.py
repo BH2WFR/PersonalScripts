@@ -41,7 +41,7 @@ from ..views.figure_export import FigureView
 from ..views.plot_support import pyside_graphics_view
 from ..views.qt_widgets import NoWheelDoubleSpinBox, NoWheelSpinBox
 from ..views.raw_view import DEFAULT_COLUMN_WIDTH
-from ..core.workspace import MatrixEntry
+from ..core.workspace import MatrixEntry, collection_name
 from .view_scaling import Axis, EqualAxes, FINE_ZOOM_STEP, ZOOM_STEP
 from ..core.appearance import AppearancePage
 from ..dialogs.matrix_properties import MatrixPropertiesDialog, capture_view_properties
@@ -187,13 +187,14 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
         entry = window._entry()
         targets = targets or self.selected_targets(entry)
         batch = len(targets) > 1
-        processing = menu.addMenu("Process selected matrices" if batch else "Process active matrix")
+        name = entry.opening_mode.data_name if entry else "matrix"
+        processing = menu.addMenu(f"Process selected {collection_name(targets)}" if batch else f"Process active {name}")
         processing.setEnabled(window.matrix_box.isEnabled() and bool(targets) and (batch or not targets[0].document.is_text))
         processing.menuAction().setToolTip(f"{len(targets)} selected rows" if batch else
                                            entry.channel_label if entry else "No active matrix")
         window.processing.add_conversions(processing, targets)
         if batch:
-            processing.addSection("Active matrix")
+            processing.addSection(f"Active {name}")
         else:
             processing.addSeparator()
         window.processing.add_to(processing, CommandMenu.CONTEXT)
@@ -221,11 +222,12 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
     def _properties(self, menu: QtWidgets.QMenu, entries: tuple[MatrixEntry, ...]) -> None:
         """Provide a direct entry or select among the matrices actually shown."""
         if len(entries) <= 1:
-            self._add(menu, "Matrix properties…",
+            title = entries[0].opening_mode.data_title if entries else "Matrix"
+            self._add(menu, f"{title} properties…",
                       partial(self._show_properties, entries[0]) if entries else lambda: None,
                       enabled=bool(entries))
         else:
-            submenu = menu.addMenu("Matrix properties")
+            submenu = menu.addMenu("Properties" if any(e.selection.mode == ViewMode.POINTS for e in entries) else "Matrix properties")
             for entry in entries:
                 self._add(submenu, entry.channel_label, partial(self._show_properties, entry))
 
@@ -242,19 +244,23 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
         ready = (entry is not None and not entry.document.is_text and entry.frame is not None and window._export_ready
                  and window.matrix_box.isEnabled() and not window._rebuild.isActive()
                  and not window._export_busy)
-        menu.addSection("Active matrix")
+        name = entry.opening_mode.data_name if entry else "matrix"
+        menu.addSection(f"Active {name}")
         if entry is not None and entry.document.image_source is not None:
             source = entry.document.image_source
             issue = image_export_error(source.pixels.dtype, len(source.channels), ExportFormat.PNG)
             self._add(menu, "Image…", lambda: window._open_image_export(), enabled=ready and issue is None)
-        self._add(menu, "Matrix…", partial(self._export, ExportTarget.RESULT), enabled=ready)
+        title = entry.opening_mode.data_title if entry else "Matrix"
+        self._add(menu, f"{title}…", partial(self._export, ExportTarget.RESULT), enabled=ready)
         if window._has_export_channels():
             self._add(menu, "Current channel…", partial(self._export, ExportTarget.RESULT, channel=True), enabled=ready)
         if entry is not None and entry.selection.mode == ViewMode.MATRIX:
             self._add(menu, "Current slice…", partial(self._export, ExportTarget.SLICE, channel=True),
                       enabled=ready and window._profile_selected)
-        self._add(menu, "Original matrix…", partial(self._export, ExportTarget.ORIGINAL), enabled=ready)
+        self._add(menu, f"Original {name}…", partial(self._export, ExportTarget.ORIGINAL), enabled=ready)
         self._add(menu, "Export options…", self._export_settings, enabled=ready).setToolTip(
+            "Choose the current geometry or all visible datasets, file format and PLY settings."
+            if entry is not None and entry.selection.mode == ViewMode.POINTS else
             "Choose a single matrix/channel or all visible matrices, plus crop, layout and file format."
         )
 
@@ -672,7 +678,8 @@ class WorkspaceMenus(ViewMenus["WorkspaceWindow"]):
         """Reuse the existing archive writer for checked and hidden matrices."""
         window = self.window
         menu.addSection("Session")
-        bundle = menu.addMenu("All matrices as…")
+        geometry = any(entry.selection.mode == ViewMode.POINTS for entry in window.entries)
+        bundle = menu.addMenu("All source arrays as…" if geometry else "All matrices as…")
         bundle.setEnabled(bool(window.entries) and not any(entry.document.is_text for entry in window.entries)
                           and window.matrix_box.isEnabled() and not window._export_busy)
         if any(entry.document.is_text for entry in window.entries):
@@ -680,7 +687,9 @@ class WorkspaceMenus(ViewMenus["WorkspaceWindow"]):
         bundle.setToolTipsVisible(True)
         for format_ in BUNDLE_FORMATS:
             action = self._add(bundle, f"{format_.value.upper()}…", partial(window._save_all_matrices, format_))
-            action.setToolTip("All source matrices, including hidden ones, without crop or value bounds. Images split native channels; NPZ/MAT preserve complex arrays, XLSX splits real/imaginary sheets. View settings are not saved.")
+            action.setToolTip("Save all original arrays, including hidden ones. Separate model colors, edges and faces "
+                              "are omitted. Use PLY for geometry." if geometry else
+                              "All source matrices, including hidden ones, without crop or value bounds. Images split native channels; NPZ/MAT preserve complex arrays, XLSX splits real/imaginary sheets. View settings are not saved.")
 
     def matrix_menu(self, entry: MatrixEntry | None, targets: tuple[MatrixEntry, ...] = ()) -> QtWidgets.QMenu:
         """Create a menu for the active tree target, or for empty list space.
@@ -701,7 +710,7 @@ class WorkspaceMenus(ViewMenus["WorkspaceWindow"]):
             menu.addAction(window.keep_same_shape_view)
         if entry is not None:
             targets = targets or self.selected_targets(entry)
-            menu.addSection("Selected matrix")
+            menu.addSection(f"Selected {entry.opening_mode.data_name}")
             self._add(menu, "View in independent window", partial(window.open_comparisons, targets))
             self._properties(menu, (entry,))
             self._add(menu, "Rename…", window._rename_selected)

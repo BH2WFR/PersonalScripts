@@ -21,9 +21,9 @@ fits the name column once, leaving subsequent manual resizing intact.
 Scaling menus and View settings share view-wide ranges and XYZ multipliers.
 Auto scaling fits once; equal-axis presets reset only matched stretch alignments
 and reset matrix height for Z pairs. Numerical exports retain source coordinates.
-Numeric 2-by-N/N-by-2 sources (N > 2) prompt for XY or matrix interpretation;
-3-by-N/N-by-3 sources (N > 3) prompt for XYZ point cloud or matrix interpretation
-before insertion, unless --mode was supplied. Cancel preserves the workspace.
+Numeric tables can open as XY, XYZ, XYZ with grayscale or XYZ with RGB.
+Only real three-column tables preselect a point cloud. Explicit --mode skips
+the prompt and cancellation preserves the workspace.
 Interpretation and 3D split/skip prompts optionally reuse choices in the current
 import (including queued files). 2D rules match coordinate axis/length and
 real/complex type; 3D rules match chosen axis/length, with the latest rule first.
@@ -128,6 +128,7 @@ from ..processing.laplace import LaplaceDirection
 from ..processing.results import TransformResult
 from ..formats.import_catalog import INSPECT_EXTENSIONS, ImportCatalog, ImportChoice, SplitAxis, inspect_source
 from ..dialogs.import_dialog import ImportDialog, SplitArrayDialog, choose_ply_geometry
+from ..dialogs.interpretation_dialog import InterpretationDialog, LayoutKey, table_layouts
 from ..formats.ply_loader import PlyAction
 from ..formats.exporting import ExportFormat
 from ..views.qt_widgets import NoWheelComboBox
@@ -144,7 +145,7 @@ from .channel_window import ChannelWindow
 if TYPE_CHECKING:
     from .comparison_window import ComparisonSnapshot, ComparisonWindow
 
-DROP_SUFFIXES = IMAGE_EXTENSIONS | TEXT_EXTENSIONS | EXCEL_EXTENSIONS | {".npy", ".npz", ".mat", ".ply", ".step", ".stp"}
+DROP_SUFFIXES = IMAGE_EXTENSIONS | TEXT_EXTENSIONS | EXCEL_EXTENSIONS | {".npy", ".npz", ".mat", ".ply", ".step", ".stp", ".msh"}
 MATRIX_COLUMN_WIDTHS: tuple[int, ...] = (320, 140, 60, 90)
 
 
@@ -171,9 +172,9 @@ class WorkspaceWindow(ChannelWindow):
         self._name_fit_pending = False
         self._duplicate_choice: DuplicateChoice | None = None
         self._ply_action: PlyAction | None = None
-        self._opening_modes: dict[tuple[int, int, bool], ViewMode] = {}
+        self._opening_modes: dict[LayoutKey, Selection] = {}
         self._split_choices: dict[tuple[SplitAxis, int], bool] = {}
-        self._import_dialog: ImportDialog | SplitArrayDialog | None = None
+        self._import_dialog: ImportDialog | SplitArrayDialog | InterpretationDialog | None = None
         super().__init__(max_edge, initial_mode, initial_channel_axis)
         self.derived_matrix.connect(self._add_transform_result)
         self.derived_batch.connect(self._add_conversion_batch)
@@ -1155,9 +1156,8 @@ class WorkspaceWindow(ChannelWindow):
 
         Returns:
             Chosen axis selection, or None when the user cancels opening.
-            Numeric 2-by-N/N-by-2 with N > 2 offer XY; 3-by-N/N-by-3
-            with N > 3 offer XYZ. Images and other shapes retain their usual
-            defaults. Complex arrays cannot supply XY/XYZ coordinates.
+            Images, imported geometry and explicit modes skip interpretation.
+            Reused choices retain their coordinate direction and input scale.
         """
         if document.is_text:
             return default_selection(document)
@@ -1167,54 +1167,23 @@ class WorkspaceWindow(ChannelWindow):
             selection = default_selection(document, mode, channel_axis)
         except ValueError:
             selection = default_selection(document)
-        shape = document.array.shape
-        if mode is not None or document.is_image or document.is_xyz_source or len(shape) != 2:
+        layouts = table_layouts(document) if mode is None else None
+        if layouts is None:
             return selection
-        count = 2 if 2 in shape and max(shape) > 2 else 3 if 3 in shape and max(shape) > 3 else 0
-        if not count:
-            return selection
-        source = f"{document.path.name} :: {document.key}" if document.key is not None else document.path.name
-        coordinates = "columns" if shape[1] == count else "rows"
-        coordinate_mode = ViewMode.XY if count == 2 else ViewMode.POINTS
-        match_key = (1 if coordinates == "columns" else 0, count, document.is_complex)
-        opening_modes = self._opening_modes
-        if match_key in opening_modes:
-            return default_selection(document, opening_modes[match_key])
-        dialog = QtWidgets.QMessageBox(self)
-        dialog.setWindowTitle("Choose matrix interpretation")
-        dialog.setIcon(QtWidgets.QMessageBox.Icon.Question)
-        dialog.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-        dialog.setText(f"{source}\nShape: {shape[0]} × {shape[1]}\nHow should this matrix be opened?")
-        explanation = (f"1D XY: use the two {coordinates} as X and Y (first = X, second = Y). You can swap X/Y later."
-                       if count == 2 else
-                       f"Point cloud: use the three {coordinates} as X, Y and Z (in that order). You can change the coordinate assignments later.")
-        explanation = f"{explanation}\n2D matrix: keep rows and columns as a matrix for image, surface and slice views."
-        coordinate_button = dialog.addButton("1D XY" if count == 2 else "Point cloud (XYZ)",
-                                             QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-        matrix = dialog.addButton("2D matrix", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-        cancel = dialog.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
-        if document.is_complex:
-            coordinate_button.setEnabled(False)
-            explanation = f"{explanation}\n\n{'XY' if count == 2 else 'XYZ'} coordinates require real values; this complex matrix can be opened in 2D mode."
-        dialog.setInformativeText(explanation)
-        apply_matching = QtWidgets.QCheckBox("Apply to matching arrays in this import", dialog)
-        apply_matching.setToolTip(
-            f"Apply to later {'complex' if document.is_complex else 'real'} matrices with {count} {coordinates} "
-            f"and more than {count} elements on the other axis. "
-            "Row and column layouts are remembered separately. A new import resets this choice.")
-        dialog.setCheckBox(apply_matching)
-        dialog.setDefaultButton(matrix)
-        dialog.setEscapeButton(cancel)
-        dialog.exec()
-        chosen = dialog.clickedButton()
-        remember = apply_matching.isChecked()
-        dialog.deleteLater()
-        if chosen is not coordinate_button and chosen is not matrix:
-            return None
-        chosen_mode = coordinate_mode if chosen is coordinate_button else ViewMode.MATRIX
-        if remember:
-            opening_modes[match_key] = chosen_mode
-        return default_selection(document, chosen_mode)
+        if layouts in self._opening_modes:
+            return self._opening_modes[layouts]
+        dialog = InterpretationDialog(self, document, layouts)
+        self._import_dialog = dialog
+        try:
+            if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+                return None
+            selected = dialog.selection()
+            if dialog.apply_matching.isChecked():
+                self._opening_modes[layouts] = selected
+            return selected
+        finally:
+            self._import_dialog = None
+            dialog.deleteLater()
 
     def _job_done(self, number: int, kind_text: str, result: object) -> None:
         kind = JobKind(kind_text)
@@ -1358,8 +1327,12 @@ class WorkspaceWindow(ChannelWindow):
             return
         sources = tuple((members[0].label, members[0].document) for members in self._groups().values())
         directory = self._export_directory or sources[0][1].path.parent
-        default = directory / f"matrices_{len(sources)}.{format_.value}"
-        choices = self._choose_export_files((default,), format_, "Save all matrices — original data, including hidden matrices")
+        geometry = any(entry.selection.mode == ViewMode.POINTS for entry in self.entries)
+        prefix = "source_arrays" if geometry else "matrices"
+        default = directory / f"{prefix}_{len(sources)}.{format_.value}"
+        title = ("Save all source arrays — excludes separate colors, edges and faces" if geometry else
+                 "Save all matrices — original data, including hidden matrices")
+        choices = self._choose_export_files((default,), format_, title)
         if choices is None:
             return
         path, selected_format = choices[0]
@@ -1368,12 +1341,12 @@ class WorkspaceWindow(ChannelWindow):
         self._export_directory = path.parent
         self._export_busy = True
         self.export_box.setEnabled(False)
-        self.statusBar().showMessage(f"Saving all {len(sources)} matrices to {path.name}…")
+        self.statusBar().showMessage(f"Saving all {len(sources)} sources to {path.name}…")
 
         def write_bundle() -> str:
             snapshots = prepare_bundle(sources)
             self._write_payloads(((path, serialize_bundle(snapshots, selected_format)),))
-            print(f"[Bundle export] Saved {len(sources)} matrices ({len(snapshots)} arrays) to {path}", flush=True)
-            return f"Saved: {path} | {len(sources)} matrices; {len(snapshots)} original arrays"
+            print(f"[Bundle export] Saved {len(sources)} sources ({len(snapshots)} arrays) to {path}", flush=True)
+            return f"Saved: {path} | {len(sources)} sources, {len(snapshots)} original arrays"
 
         self._submit(JobKind.EXPORT, write_bundle)

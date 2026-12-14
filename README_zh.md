@@ -388,7 +388,7 @@ Windows 用户可以在 **Launcher → Prefer Windows Terminal** 中选择是否
 
 | 脚本 | 描述 | 依赖 |
 |------|------|------|
-| [`tools/research/matrix-viewer.py`](tools/research/matrix-viewer.py) | **(GUI) 一款非常强大的矩阵与信号查看器**：<br />一款非常好用的科研用矩阵查看与分析工具。<br />支持查看一维、二维矩阵、点云、三维模型（`npy/npz/mat/csv/xls/xlsx/ply/stp`格式）；对于二维矩阵，支持二维、三维、切片一维视图、切片一维导数视图。支持读写带色或无色的 PLY 点云和网格、查看 STEP 几何模型，也可将图片文件当成二维矩阵打开，并切换显示各通道。支持按照定义域和值域裁剪矩阵，或同时打开多个矩阵后相互比较。支持打开复数矩阵，可以查看其幅值和相位。支持傅里叶变换/拉普拉斯变换，支持将值转换为分贝。支持保存矩阵、切片和图片，导出图片时可选择位深和浮点输入范围。 | **Python 库**：`numpy`、`opencv-python`、`Pillow`、`matplotlib`、`PySide6`、`pyqtgraph`、`pyvista`、`pyvistaqt`、`vtk`、`scipy`、`PyYAML`、`h5py`、`openpyxl`、`xlrd`、`gmsh`（仅 STEP 导入需要） |
+| [`tools/research/matrix-viewer.py`](tools/research/matrix-viewer.py) | **(GUI) 一款非常强大的矩阵与信号查看器**：<br />一款非常好用的科研用矩阵查看与分析工具。<br />支持查看一维、二维矩阵、点云、三维模型（`npy/npz/mat/csv/txt/xls/xlsx/ply/stp/msh` 格式），可将数值表按 XYZ、XYZ 加灰度或 XYZ 加 RGB 点云打开；对于二维矩阵，支持二维、三维、切片一维视图、切片一维导数视图。支持读写带色或无色的 PLY 点云和网格、查看 STEP 几何模型和 Gmsh 网格，也可将图片文件当成二维矩阵打开，并切换显示各通道。支持按照定义域和值域裁剪矩阵，或同时打开多个矩阵后相互比较。支持打开复数矩阵，可以查看其幅值和相位。支持傅里叶变换/拉普拉斯变换，支持将值转换为分贝。支持保存矩阵、切片和图片，导出图片时可选择位深和浮点输入范围。 | **Python 库**：`numpy`、`opencv-python`、`Pillow`、`matplotlib`、`PySide6`、`pyqtgraph`、`pyvista`、`pyvistaqt`、`vtk`、`scipy`、`PyYAML`、`h5py`、`openpyxl`、`xlrd`、`gmsh`（仅 STEP 和 MSH 导入需要） |
 | [`tools/research/pattern-generator.py`](tools/research/pattern-generator.py) | **条纹图案生成器**：<br />生成可选择左/上边缘、像素中心或右/下边缘采样的正弦条纹，以及标准格雷码序列。<br />非专业人员请勿使用 | **Python 库**：`opencv-python`、`numpy` |
 
 ### 测试/辅助脚本

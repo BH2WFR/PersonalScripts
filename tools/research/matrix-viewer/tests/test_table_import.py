@@ -24,6 +24,7 @@ exports = importlib.import_module("personal_matrix_viewer.formats.exporting")
 tables = importlib.import_module("personal_matrix_viewer.formats.table_data")
 workspace = importlib.import_module("personal_matrix_viewer.core.workspace")
 loader = importlib.import_module("personal_matrix_viewer.formats.document_loader")
+point_table = importlib.import_module("personal_matrix_viewer.core.point_table")
 
 
 class TableImportTests(TestCase):
@@ -32,6 +33,66 @@ class TableImportTests(TestCase):
     def setUp(self) -> None:
         """Place generated files in the ignored scratch tree, never manual samples."""
         self.folder = fixture_directory(f"unit-files/table-import/{self._testMethodName}")
+
+    def test_colored_point_tables_across_formats(self) -> None:
+        xyz = np.arange(24, dtype=np.float64).reshape(8, 3)
+        gray = np.linspace(0, 1, len(xyz))[:, None]
+        rgb = np.arange(24, dtype=np.float64).reshape(8, 3) * 10
+        for extra in (gray, rgb):
+            values = np.column_stack((xyz, extra))
+            expected = np.repeat(np.rint(gray * 255), 3, axis=1) if extra is gray else rgb
+            for suffix in ("csv", "txt", "mat", "npy", "npz", "xlsx"):
+                with self.subTest(suffix=suffix, width=values.shape[1]):
+                    path = self.folder / f"points-{values.shape[1]}.{suffix}"
+                    if suffix in ("csv", "txt"):
+                        np.savetxt(path, values, delimiter="," if suffix == "csv" else " ")
+                    elif suffix == "mat":
+                        savemat(path, {"points": values})
+                    elif suffix == "npz":
+                        np.savez(path, points=values)
+                    elif suffix == "xlsx":
+                        book = Workbook()
+                        sheet = book.active
+                        assert sheet is not None
+                        for row in values:
+                            sheet.append(row.tolist())
+                        book.save(path)
+                        book.close()
+                    else:
+                        np.save(path, values)
+                    doc = loader.load_document(path)
+                    selection = model.default_selection(doc, model.ViewMode.POINTS)
+                    frame = model.prepare_frame(doc, selection, model.Limits(), 0, model.Crop(1, 5), max_points=2)
+                    np.testing.assert_array_equal(frame.point_coordinates, xyz[1:6])
+                    np.testing.assert_array_equal(frame.vertex_colors, expected)
+                    np.testing.assert_array_equal(frame.surface.colors, expected[[1, 5]])
+                    original = exports.prepare_export(doc, selection, frame, exports.ExportOptions(exports.ExportTarget.ORIGINAL))
+                    np.testing.assert_allclose(original.values, values)
+                    matrix = model.default_selection(doc, model.ViewMode.MATRIX)
+                    full = model.prepare_frame(doc, matrix, model.Limits(), 0)
+                    np.testing.assert_allclose(full.scalar, values)
+                    self.assertIsNone(full.vertex_colors)
+
+    def test_point_color_ranges_and_ply_export(self) -> None:
+        values = np.array([[0, 1, 2, 255, 10, 20], [3, 4, 5, 1, 0, 1],
+                           [6, 7, 8, .5, np.nan, 1], [9, 10, 11, np.inf, -1, 0]])
+        doc = model.Document(self.folder / "points.csv", values)
+        selection = model.default_selection(doc, model.ViewMode.POINTS)
+        crop = model.Crop(point_x=(3, None))
+        frame = model.prepare_frame(doc, selection, model.Limits(), 0, crop)
+        # The first row fixes the automatic byte scale even outside this crop.
+        np.testing.assert_array_equal(frame.surface.colors, [[1, 0, 1], [0, 0, 1], [0, 0, 0]])
+        selection = replace(selection, point_color_range=point_table.PointColorRange.UNIT, coordinate_order=(1, 0, 2))
+        frame = model.prepare_frame(doc, selection, model.Limits(), 0, crop)
+        options = exports.ExportOptions(layout=exports.ExportLayout.XYZ_COLUMNS)
+        result = exports.prepare_export(doc, selection, frame, options)
+        output = self.folder / "points.ply"
+        output.write_bytes(result.serialize(exports.ExportFormat.PLY))
+        saved = loader.load_document(output)
+        np.testing.assert_array_equal(saved.array, values[1:, [1, 0, 2]])
+        np.testing.assert_array_equal(saved.vertex_colors, [[255, 0, 255], [128, 0, 255], [0, 0, 0]])
+        np.testing.assert_array_equal(doc.without_model_colors().array, values[:, :3])
+        self.assertEqual(doc.array.shape, (4, 6))
 
     def test_text_range_excludes_preamble_labels_and_footer(self) -> None:
         """Original row/column coordinates select data before type validation."""

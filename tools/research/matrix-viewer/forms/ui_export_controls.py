@@ -71,27 +71,38 @@ class Ui_ExportControls(object):
 
         self.export_form.setWidget(5, QFormLayout.FieldRole, self.export_format)
 
+        self.ply_precision_label = QLabel(ExportControls)
+        self.ply_precision_label.setObjectName(u"ply_precision_label")
+
+        self.export_form.setWidget(6, QFormLayout.LabelRole, self.ply_precision_label)
+
+        self.export_ply_precision = NoWheelComboBox(ExportControls)
+        self.export_ply_precision.setObjectName(u"export_ply_precision")
+
+        self.export_form.setWidget(6, QFormLayout.FieldRole, self.export_ply_precision)
+
         self.export_ply_colors = QCheckBox(ExportControls)
         self.export_ply_colors.setObjectName(u"export_ply_colors")
         self.export_ply_colors.setChecked(True)
 
-        self.export_form.setWidget(6, QFormLayout.SpanningRole, self.export_ply_colors)
+        self.export_form.setWidget(7, QFormLayout.SpanningRole, self.export_ply_colors)
 
         self.export_hint = QLabel(ExportControls)
         self.export_hint.setObjectName(u"export_hint")
         self.export_hint.setWordWrap(True)
 
-        self.export_form.setWidget(7, QFormLayout.SpanningRole, self.export_hint)
+        self.export_form.setWidget(8, QFormLayout.SpanningRole, self.export_hint)
 
         self.export_save = QPushButton(ExportControls)
         self.export_save.setObjectName(u"export_save")
 
-        self.export_form.setWidget(8, QFormLayout.SpanningRole, self.export_save)
+        self.export_form.setWidget(9, QFormLayout.SpanningRole, self.export_save)
 
 #if QT_CONFIG(shortcut)
         self.data_label.setBuddy(self.export_target)
         self.layout_label.setBuddy(self.export_layout)
         self.format_label.setBuddy(self.export_format)
+        self.ply_precision_label.setBuddy(self.export_ply_precision)
 #endif // QT_CONFIG(shortcut)
 
         self.retranslateUi(ExportControls)
@@ -110,6 +121,10 @@ class Ui_ExportControls(object):
 #endif // QT_CONFIG(tooltip)
         self.layout_label.setText(QCoreApplication.translate("ExportControls", u"Layout", None))
         self.format_label.setText(QCoreApplication.translate("ExportControls", u"Format", None))
+        self.ply_precision_label.setText(QCoreApplication.translate("ExportControls", u"XYZ precision", None))
+#if QT_CONFIG(tooltip)
+        self.export_ply_precision.setToolTip(QCoreApplication.translate("ExportControls", u"Auto preserves coordinate precision. float32 uses 12 bytes per point for XYZ and may round values. float64 uses 24 bytes. Colors and vertex indices are unchanged.", None))
+#endif // QT_CONFIG(tooltip)
         self.export_ply_colors.setText(QCoreApplication.translate("ExportControls", u"Include original colors", None))
 #if QT_CONFIG(tooltip)
         self.export_ply_colors.setToolTip(QCoreApplication.translate("ExportControls", u"Save colors stored on points, edges and faces. Clear this option to export geometry only. Display colors and lighting are never baked into the file.", None))

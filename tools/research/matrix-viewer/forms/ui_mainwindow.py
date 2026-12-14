@@ -376,6 +376,16 @@ class Ui_ViewerWindow(object):
 
         self.viewer_controls_coordinate_form.setWidget(4, QFormLayout.SpanningRole, self.viewer_controls_swap)
 
+        self.point_color_range_label = QLabel(self.coordinate_box)
+        self.point_color_range_label.setObjectName(u"point_color_range_label")
+
+        self.viewer_controls_coordinate_form.setWidget(5, QFormLayout.LabelRole, self.point_color_range_label)
+
+        self.point_color_range = NoWheelComboBox(self.coordinate_box)
+        self.point_color_range.setObjectName(u"point_color_range")
+
+        self.viewer_controls_coordinate_form.setWidget(5, QFormLayout.FieldRole, self.point_color_range)
+
 
         self.viewer_controls_layout.addWidget(self.coordinate_box)
 
@@ -672,6 +682,7 @@ class Ui_ViewerWindow(object):
         self.coord_x_label.setBuddy(self.coord_x)
         self.coord_y_label.setBuddy(self.coord_y)
         self.coord_z_label.setBuddy(self.coord_z)
+        self.point_color_range_label.setBuddy(self.point_color_range)
         self.viewer_controls_outside_bounds_label.setBuddy(self.filter_mode)
         self.viewer_controls_magnitude_floor_label.setBuddy(self.db_floor)
         self.viewer_controls_maximum_grid_edge_label.setBuddy(self.grid_sampling_controls)
@@ -757,6 +768,7 @@ class Ui_ViewerWindow(object):
         self.coord_y_label.setText(QCoreApplication.translate("ViewerWindow", u"Y", None))
         self.coord_z_label.setText(QCoreApplication.translate("ViewerWindow", u"Z", None))
         self.viewer_controls_swap.setText(QCoreApplication.translate("ViewerWindow", u"Swap X / Y", None))
+        self.point_color_range_label.setText(QCoreApplication.translate("ViewerWindow", u"Color range", None))
         self.crop_box.setTitle(QCoreApplication.translate("ViewerWindow", u"Crop by source index (inclusive)", None))
         self.crop_x_fields_label.setText(QCoreApplication.translate("ViewerWindow", u"X range", None))
         self.crop_x_to.setText(QCoreApplication.translate("ViewerWindow", u"to", None))

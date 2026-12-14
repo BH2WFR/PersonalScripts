@@ -59,11 +59,13 @@ from utils.qt_widgets import configure_qt_application
 
 from .jobs import Job, JobKind
 from ..core.coordinates import Axis, AxisCoordinates
+from ..core.point_table import COLOR_RANGE_HINT, PointColorRange
+from ..formats.ply_export import PlyPrecision, coordinate_dtype
 from ..core.data_model import (ALPHA_GRAYSCALE, WHITE_BACKGROUND, COLORMAPS, DEFAULT_CLIP_COLOR, DEFAULT_MAX_POINTS, IMAGE_EXTENSIONS, TEXT_EXTENSIONS, Array, Component, Crop, Document, FilterMode, Frame, ImageMember,
                          Limits, OpeningMode, RealArray, Selection, ViewMode, default_selection,
                          is_phase_view, prepare_frame, select_image_member)
 from ..core.source_types import EXCEL_EXTENSIONS
-from ..dialogs.export_dialog import MatrixExportDialog
+from ..dialogs.export_dialog import MatrixExportDialog, sync_export_choices
 from ..dialogs.image_export_dialog import ImageExportDialog, ImageExportSettings
 from ..formats.exporting import (ExportFormat, ExportLayout, ExportOptions, ExportSnapshot, ExportTarget,
                                 image_export_error, output_paths, prepare_export)
@@ -108,7 +110,7 @@ LAYOUT_MARGIN_METRICS: frozenset[QtWidgets.QStyle.PixelMetric] = frozenset((
 ))
 SIGNAL_HINT = "1D wheel: zoom X · Ctrl+wheel: zoom XY · Left drag: pan"
 SURFACE_HINT = "3D middle / Ctrl+left: orbit at cursor · Ctrl+middle: pan · Right / Alt+left / Alt+middle: roll at cursor"
-FILE_FILTER = "Matrices, geometry and images (*.npy *.npz *.mat *.xlsx *.xlsm *.xls *.csv *.txt *.ply *.stp *.step *.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp);;3D geometry (*.ply *.stp *.step);;Excel workbooks (*.xlsx *.xlsm *.xls);;MATLAB arrays (*.mat);;Text tables (*.csv *.txt);;All files (*)"
+FILE_FILTER = "Matrices, geometry and images (*.npy *.npz *.mat *.xlsx *.xlsm *.xls *.csv *.txt *.ply *.stp *.step *.msh *.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp);;3D geometry (*.ply *.stp *.step *.msh);;Excel workbooks (*.xlsx *.xlsm *.xls);;MATLAB arrays (*.mat);;Text tables (*.csv *.txt);;All files (*)"
 
 
 class _StyleOptionFields(Protocol):
@@ -317,6 +319,9 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.channel.setKeyboardTracking(False)
         self.channel.valueChanged.connect(self._schedule_frame)
         self.coordinate_axis.currentIndexChanged.connect(self._coordinate_layout_changed)
+        self.point_color_range.addItems([scale.value for scale in PointColorRange])
+        self.point_color_range.setToolTip(COLOR_RANGE_HINT)
+        self.point_color_range.currentIndexChanged.connect(self._schedule_frame)
         self.coordinate_columns = [self.coord_x, self.coord_y, self.coord_z]
         self.coordinate_labels = [self.coord_x_label, self.coord_y_label, self.coord_z_label]
         for combo in self.coordinate_columns:
@@ -701,7 +706,8 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         ButtonIcon.SAVE_AS.apply_to(ui.export_save)
         self.export_form = ui.export_form
         self.export_target = ui.export_target
-        self.export_target.addItems([target.value for target in ExportTarget])
+        for target in ExportTarget:
+            self.export_target.addItem(target.value, target.value)
         self.export_xy = ui.export_xy
         self.export_xy.setChecked(True)
         self.export_z = ui.export_z
@@ -710,9 +716,15 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.export_complex.setChecked(True)
         self.export_complex.hide()
         self.export_layout = ui.export_layout
+        self.export_ply_precision = ui.export_ply_precision
+        self.export_ply_precision.addItems([option.value for option in PlyPrecision])
+        self.export_form.setRowVisible(self.export_ply_precision, False)
         self.export_ply_colors = ui.export_ply_colors
         self.export_form.setRowVisible(self.export_ply_colors, False)
         self.export_format = ui.export_format
+        self._exporting_geometry = False
+        self._last_export_settings = {False: (ExportFormat.NPY, ExportLayout.ARRAY),
+                                      True: (ExportFormat.PLY, ExportLayout.XYZ_COLUMNS)}
         for format_ in ExportFormat:
             if format_ != ExportFormat.NPZ:
                 self.export_format.addItem(format_.value.upper(), format_.value)
@@ -726,6 +738,26 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.export_box.setEnabled(False)
         return self.export_box
 
+    def _sync_export_formats(self, geometry: bool) -> str:
+        """Switch format lists and return the layout last used for this type of data."""
+        if geometry == self._exporting_geometry:
+            return self.export_layout.currentText()
+        if self.export_layout.count():
+            self._last_export_settings[self._exporting_geometry] = (
+                ExportFormat(self.export_format.currentData()), ExportLayout(self.export_layout.currentText()))
+        self._exporting_geometry = geometry
+        preferred, layout = self._last_export_settings[geometry]
+        formats = [(item.value, item.value.upper()) for item in ExportFormat if item != ExportFormat.NPZ
+                   and not (geometry and item in (ExportFormat.PNG, ExportFormat.BMP))]
+        sync_export_choices(self.export_format, formats, preferred.value)
+        return layout.value
+
+    def _sync_export_targets(self, targets: list[ExportTarget], geometry: str = "") -> ExportTarget:
+        """Keep target IDs stable when switching between matrix and geometry labels."""
+        labels = {ExportTarget.RESULT: f"Current {geometry}", ExportTarget.ORIGINAL: f"Original {geometry}"} if geometry else {}
+        sync_export_choices(self.export_target, [(item.value, labels.get(item, item.value)) for item in targets])
+        return ExportTarget(self.export_target.currentData())
+
     def _sync_export_controls(self) -> None:
         """Offer slice and coordinate layouts only for compatible current data."""
         document, frame, selection = self.document, self.frame, self.frame_selection
@@ -735,15 +767,12 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         matrix = selection.mode == ViewMode.MATRIX
         channel_only = self._export_channel_only()
         all_channels = self._export_all_channels()
-        previous = self.export_target.currentText()
+        geometry = selection.mode == ViewMode.POINTS
+        previous_layout = self._sync_export_formats(geometry)
         targets = [ExportTarget.RESULT] if channel_only else [ExportTarget.RESULT, ExportTarget.ORIGINAL]
         if matrix:
             targets.insert(1, ExportTarget.SLICE)
-        with QtCore.QSignalBlocker(self.export_target):
-            self.export_target.clear()
-            self.export_target.addItems([target.value for target in targets])
-            self.export_target.setCurrentText(previous if previous in targets else ExportTarget.RESULT.value)
-        target = ExportTarget(self.export_target.currentText())
+        target = self._sync_export_targets(targets, selection.opening_mode(document).data_name if geometry else "")
         original = target == ExportTarget.ORIGINAL
         all_channels = all_channels and target != ExportTarget.SLICE
         complex_input = document.is_complex
@@ -755,6 +784,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         if selection.mode == ViewMode.POINTS:
             crop_label = "Apply point index and X / Y crop"
         self.export_xy.setText(crop_label)
+        self.export_z.setText("Apply Z bounds" if geometry else "Apply value bounds (Z / signal Y)")
         choices = [ExportLayout.ARRAY]
         shape = ((document.image_source.pixels.shape if document.image_source is not None else document.array.shape)
                  if all_channels else document.array.shape if original else frame.scalar.shape)
@@ -768,23 +798,29 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
                 choices.extend((ExportLayout.XYZ_COLUMNS, ExportLayout.XYZ_ROWS))
         format_ = ExportFormat(self.export_format.currentData())
         ply_supported = ExportLayout.XYZ_COLUMNS in choices
+        self.export_form.setRowVisible(self.export_layout, not (geometry and format_ == ExportFormat.PLY))
+        self.export_form.setRowVisible(self.export_ply_precision, format_ == ExportFormat.PLY and ply_supported)
         self.export_form.setRowVisible(self.export_ply_colors, format_ == ExportFormat.PLY and ply_supported
-                                       and selection.mode == ViewMode.POINTS and selection.coordinate_axis == 1
-                                       and document.has_model_colors)
+                                       and selection.has_model_colors(document))
         if format_ == ExportFormat.PLY and ply_supported:
             choices = [ExportLayout.XYZ_COLUMNS]
-        previous_layout = self.export_layout.currentText()
-        with QtCore.QSignalBlocker(self.export_layout):
-            self.export_layout.clear()
-            self.export_layout.addItems([layout.value for layout in choices])
-            self.export_layout.setCurrentText(previous_layout if previous_layout in choices else choices[0].value)
+        sync_export_choices(self.export_layout, [(item.value, item.value) for item in choices], previous_layout)
         text_format = format_ in (ExportFormat.CSV, ExportFormat.TXT)
         image_format = format_ in (ExportFormat.PNG, ExportFormat.BMP)
         supported = not (len(shape) > 2
                          and (text_format or format_ == ExportFormat.XLSX))
         hint = ("Original source values; ignores crop and bounds. Array layout keeps the source shape."
                 if original else "Full resolution, current displayed component. Bounds use the applied Clamp / Hide mode; gaps become NaN.")
-        if not document.supports_crop:
+        if geometry:
+            hint = ("Full source, ignoring crop and Z bounds." if original else
+                    "Full resolution before display sampling. Only the selected crop and Z bounds are applied.")
+            if not document.supports_crop:
+                hint = "Full imported geometry. Cropping is disabled for PLY models."
+            if format_ != ExportFormat.PLY:
+                hint += ("\nSource array only." if original and self.export_layout.currentText() == ExportLayout.ARRAY
+                         else "\nXYZ coordinates only.")
+                hint += " Use PLY to include separate colors, edges and faces."
+        elif not document.supports_crop:
             hint = "Full PLY vertex table. Open points only to enable cropping."
         if all_channels:
             hint = ("All source channels, preserving their original order and axes."
@@ -1043,7 +1079,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self._sync_export_controls()
         if not self.export_save.isEnabled():
             return
-        target = ExportTarget(self.export_target.currentText())
+        target = ExportTarget(self.export_target.currentData())
         all_channels = self._export_all_channels() and target != ExportTarget.SLICE
         options = ExportOptions(target,
                                 ExportLayout(self.export_layout.currentText()),
@@ -1072,7 +1108,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             if image is not None:
                 snapshot = replace(snapshot, image_depth=image.depth, image_range=image.input_range)
         except (ValueError, MemoryError) as exc:
-            QtWidgets.QMessageBox.warning(self._export_parent(), "Cannot export array", str(exc))
+            QtWidgets.QMessageBox.warning(self._export_parent(), "Cannot export data", str(exc))
             return
         directory = self._export_directory or document.path.parent
         default_path = directory / f"{snapshot.stem}.{format_.value}"
@@ -1082,7 +1118,8 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             default_path = directory / f"{snapshot.stem}_{suffix}.{format_.value}"
             suffix += 1
         defaults = output_paths(default_path, snapshot.values, format_)
-        choices = self._choose_export_files(defaults, format_, "Export image" if image else "Export array")
+        subject = "image" if image else selection.opening_mode(document).data_name
+        choices = self._choose_export_files(defaults, format_, f"Export {subject}")
         if choices is None:
             return
         destinations = tuple(path for path, _ in choices)
@@ -1097,8 +1134,14 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         arrays = (snapshot.values.real, snapshot.values.imag) if len(choices) == 2 else (snapshot.values,)
         outputs = tuple((replace(snapshot, values=array), path, selected_format)
                         for array, (path, selected_format) in zip(arrays, choices, strict=True))
+        self._submit_snapshots(outputs)
+
+    def _submit_snapshots(self, outputs: tuple[tuple[ExportSnapshot, Path, ExportFormat], ...]) -> None:
+        """Freeze the PLY settings on the GUI thread for the entire export."""
         include_colors = self.export_ply_colors.isChecked()
-        self._submit(JobKind.EXPORT, lambda: self._write_snapshots(outputs, include_colors=include_colors))
+        precision = PlyPrecision(self.export_ply_precision.currentText())
+        self._submit(JobKind.EXPORT, lambda: self._write_snapshots(
+            outputs, include_colors=include_colors, ply_precision=precision))
 
     def _choose_export_files(self, defaults: tuple[Path, ...], format_: ExportFormat,
                              title: str) -> tuple[tuple[Path, ExportFormat], ...] | None:
@@ -1124,7 +1167,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
                 resolved = path.resolve()
                 if resolved not in reserved:
                     break
-                QtWidgets.QMessageBox.warning(self._export_parent(), "Duplicate export path", "Each matrix needs a different output filename.")
+                QtWidgets.QMessageBox.warning(self._export_parent(), "Duplicate export path", "Each file needs a different output filename.")
             reserved.add(resolved)
             choices.append((path, selected_format))
             directory = path.parent
@@ -1149,7 +1192,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         if target.suffix.lower() in (".csv", ".txt") and format_ in (ExportFormat.CSV, ExportFormat.TXT):
             format_ = ExportFormat(target.suffix.lower()[1:])
         elif target.suffix.lower() != f".{format_.value}":
-            QtWidgets.QMessageBox.warning(self._export_parent(), "Cannot export array",
+            QtWidgets.QMessageBox.warning(self._export_parent(), "Cannot export data",
                                           f"Choose a .{format_.value} filename or change the export format.")
             return None
         return target, format_
@@ -1188,12 +1231,18 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
 
     @staticmethod
     def _write_snapshots(outputs: tuple[tuple[ExportSnapshot, Path, ExportFormat], ...], *,
-                         include_colors: bool = True) -> str:
+                         include_colors: bool = True, ply_precision: PlyPrecision = PlyPrecision.AUTO) -> str:
         """Stage snapshots with source image units, geometry and color choices intact."""
-        ViewerWindow._write_payloads((path, item.serialize(format_, include_colors=include_colors))
+        ViewerWindow._write_payloads((path, item.serialize(format_, include_colors=include_colors, ply_precision=ply_precision))
                                      for item, path, format_ in outputs)
-        saved = ", ".join(f"{path} [{item.values.shape}, {item.image_depth.name.lower() if item.image_depth else item.values.dtype}]"
-                          for item, path, _ in outputs)
+
+        def storage(item: ExportSnapshot, format_: ExportFormat) -> str:
+            if format_ == ExportFormat.PLY:
+                return coordinate_dtype(item.values, ply_precision).name
+            return item.image_depth.name.lower() if item.image_depth else item.values.dtype.name
+
+        saved = ", ".join(f"{path} [{item.values.shape}, {storage(item, format_)}]"
+                          for item, path, format_ in outputs)
         return f"Saved: {saved}"
 
     @staticmethod
@@ -1281,7 +1330,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             self.export_box.setEnabled(self._export_ready)
             self._sync_export_controls()
             self.statusBar().showMessage(f"Export failed: {message}")
-            QtWidgets.QMessageBox.warning(self._export_parent(), "Cannot export array", message)
+            QtWidgets.QMessageBox.warning(self._export_parent(), "Cannot export data", message)
             return
         self.controls.setEnabled(self.document is not None)
         if kind == JobKind.LOAD:
@@ -1422,11 +1471,10 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
                 item = mode_model.item(index)
                 if item is not None:
                     item.setEnabled((self.mode.itemData(index) == ViewMode.RAW.value) == document.is_text)
-            for mode, count in ((ViewMode.XY, 2), (ViewMode.POINTS, 3)):
+            for mode in (ViewMode.XY, ViewMode.POINTS):
                 item = mode_model.item(self.mode.findData(mode.value))
                 if item is not None:
-                    item.setEnabled(document.array.ndim == 2 and count in document.array.shape
-                                    and not np.iscomplexobj(document.array) and not document.is_text)
+                    item.setEnabled(bool(document.coordinate_axes(mode)))
         for combo in (self.x_axis, self.y_axis, self.channel_axis):
             combo.clear()
         self.channel_axis.addItem("None", -1)
@@ -1451,13 +1499,16 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.model_coloring.setVisible(selection.mode == ViewMode.POINTS)
         self.display_form.setRowVisible(self.settings_color_axis, selection.mode == ViewMode.POINTS)
         self.sync_color_axis(selection.mode)
+        self.point_color_range.setCurrentText(selection.point_color_range.value)
         if coordinates:
             count = 2 if selection.mode == ViewMode.XY else 3
             self.coordinate_axis.clear()
+            axes = document.coordinate_axes(selection.mode)
             for axis, label in ((1, "Columns (N x coordinates)"), (0, "Rows (coordinates x N)")):
-                if document.array.shape[axis] == count:
+                if axis in axes:
                     self.coordinate_axis.addItem(label, axis)
             self.coordinate_axis.setCurrentIndex(self.coordinate_axis.findData(selection.coordinate_axis))
+            self._sync_point_color_range()
             self.viewer_controls_coordinate_form.setRowVisible(
                 self.coordinate_axis, selection.mode == ViewMode.XY or self.coordinate_axis.count() > 1)
             for index, combo in enumerate(self.coordinate_columns):
@@ -1487,12 +1538,24 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             with QtCore.QSignalBlocker(self.mode):
                 self.mode.setCurrentIndex(self.mode.findData(self.frame_selection.mode.value) if self.frame_selection else 0)
             return
+        if self.document.point_color_columns:
+            selection = replace(selection, point_color_range=PointColorRange(self.point_color_range.currentText()))
         self._configure_selection(selection)
         self._reset_pending = True
         self._schedule_frame()
 
+    def _sync_point_color_range(self) -> None:
+        """Only ordinary tables read colors from columns after XYZ."""
+        width = self.document.point_color_columns if self.document is not None else 0
+        colored = (self.mode.currentData() == ViewMode.POINTS and self.coordinate_axis.currentData() == 1
+                   and width > 0)
+        self.viewer_controls_coordinate_form.setRowVisible(self.point_color_range, colored)
+        if colored:
+            self.point_color_range_label.setText("Grayscale range" if width == 1 else "RGB range")
+
     def _coordinate_layout_changed(self) -> None:
         if not self._updating and self.document is not None:
+            self._sync_point_color_range()
             self._configure_crop()
             self._reset_pending = True
             self._schedule_frame()
@@ -1611,7 +1674,8 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             count = 2 if mode == ViewMode.XY else 3
             axis = int(self.coordinate_axis.currentData())
             return Selection(mode, 1 - axis, None, None, 0, (0, 0), coordinate_axis=axis,
-                             coordinate_order=tuple(combo.currentIndex() for combo in self.coordinate_columns[:count]))
+                             coordinate_order=tuple(combo.currentIndex() for combo in self.coordinate_columns[:count]),
+                             point_color_range=PointColorRange(self.point_color_range.currentText()))
         channel_axis = self.channel_axis.currentIndex() - 1
         matrix = self.mode.currentIndex() == 0
         slices = tuple(self._slice_spins[axis].value() if axis in self._slice_spins else 0
@@ -1620,7 +1684,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
                          self.x_axis.currentIndex(), self.y_axis.currentIndex() if matrix else None,
                          channel_axis if channel_axis >= 0 else None, self.channel.value(), slices,
                          Component(self.display_channel.currentData()) if np.iscomplexobj(self.document.array) else Component.REAL,
-                         db_floor=self.db_floor.value())
+                         db_floor=self.db_floor.value(), point_color_range=PointColorRange(self.point_color_range.currentText()))
 
     @staticmethod
     def _bound(entry: QtWidgets.QLineEdit) -> float | None:

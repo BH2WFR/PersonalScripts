@@ -154,6 +154,12 @@ class WindowWorkflowTests(unittest.TestCase):
                 self._wait_until(ready)
                 window._activate(cloud)
                 self._wait_until(ready)
+                self.assertEqual(window.export_scope.itemText(0), "Selected point cloud")
+                self.assertIn("point clouds and 3D models", window.export_scope.itemText(window.export_scope.count() - 1))
+                window.export_scope.setCurrentIndex(window.export_scope.count() - 1)
+                self.assertIn("point clouds and 3D models", window.export_box.title())
+                self.assertEqual(window.export_target.currentText(), "Current geometry")
+                window.export_scope.setCurrentIndex(0)
                 window.model_color_mode.setCurrentText("Glossy material")
                 active = window._entry()
                 actors = {layer.uid: actor for actor, layer in surface.canvas.layers}
@@ -371,6 +377,115 @@ class WindowWorkflowTests(unittest.TestCase):
                 window.close()
                 app.processEvents()
 
+    def test_interpretation_defaults_and_colored_table_workflow(self) -> None:
+        with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
+            module = import_module("personal_matrix_viewer.application.workspace_window")
+            model = import_module("personal_matrix_viewer.core.data_model")
+            colors = import_module("personal_matrix_viewer.core.point_table").PointColorRange
+            app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+            assert isinstance(app, QtWidgets.QApplication)
+            configure_qt_application(app)
+
+        with TemporaryDirectory() as directory, patch.object(ConfigStore, "directory", return_value=Path(directory)):
+            window = module.WorkspaceWindow()
+            window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+            window.show()
+            try:
+                path = fixture_directory("unit-files/point-tables") / "table.npy"
+                modes = module.ViewMode
+                for width in (2, 3, 4, 6):
+                    doc = module.Document(path, np.zeros((10, width)))
+                    dialog = module.InterpretationDialog(window, doc, module.table_layouts(doc))
+                    self.assertEqual(dialog.selection().mode, modes.POINTS if width == 3 else modes.MATRIX)
+                    self.assertEqual(dialog.color_form.isRowVisible(dialog.color_range), width in (4, 6))
+                    dialog.columns.click()
+                    self.assertEqual(dialog.selection().mode, modes.XY if width == 2 else modes.POINTS)
+                    dialog.deleteLater()
+                doc = module.Document(path, np.zeros((3, 6)))
+                dialog = module.InterpretationDialog(window, doc, module.table_layouts(doc))
+                self.assertTrue(dialog.matrix.isChecked())
+                dialog.rows.click()
+                self.assertEqual(dialog.selection().coordinate_axis, 0)
+                rows_frame = model.prepare_frame(doc, dialog.selection(), model.Limits(), 0)
+                self.assertEqual(rows_frame.point_coordinates.shape, (6, 3))
+                self.assertIsNone(rows_frame.vertex_colors)
+                self.assertFalse(dialog.color_range.isEnabled())
+                dialog.deleteLater()
+                with patch.object(module.InterpretationDialog, "exec", return_value=QtWidgets.QDialog.DialogCode.Rejected):
+                    self.assertIsNone(window._opening_selection(doc))
+                    self.assertEqual(window._opening_selection(doc, modes.POINTS).coordinate_axis, 1)
+                values = np.column_stack((np.arange(24).reshape(8, 3), np.ones((8, 3))))
+                np.save(path, values)
+
+                def choose(dialog: QtWidgets.QDialog) -> int:
+                    assert isinstance(dialog, module.InterpretationDialog)
+                    dialog.columns.click()
+                    dialog.color_range.setCurrentText(colors.BYTE)
+                    dialog.apply_matching.setChecked(True)
+                    return QtWidgets.QDialog.DialogCode.Accepted
+
+                def ready() -> bool:
+                    return window.frame is not None and not window._jobs and not window._rebuild.isActive()
+
+                with patch.object(module.InterpretationDialog, "exec", choose):
+                    window.open_path(path)
+                    self._wait_until(ready)
+                self.assertEqual(window.frame_selection.mode, modes.POINTS)
+                np.testing.assert_array_equal(window.frame.surface.colors, values[:, 3:])
+                self.assertEqual(window.point_color_range.currentText(), colors.BYTE)
+                self.assertTrue(window.point_color_range.isVisible())
+                with patch.object(module.InterpretationDialog, "exec", side_effect=AssertionError("Repeated prompt")):
+                    same = window._opening_selection(module.Document(path, np.ones((35, 6))))
+                    self.assertEqual(same.point_color_range, colors.BYTE)
+                window.point_color_range.setCurrentText(colors.UNIT)
+                self._wait_until(ready)
+                np.testing.assert_array_equal(window.frame.surface.colors, np.full((8, 3), 255))
+                self.assertEqual(window.export_format.currentText(), "PLY")
+                self.assertEqual(window.export_scope.currentText(), "Selected point cloud")
+                self.assertEqual(window.export_target.currentText(), "Current point cloud")
+                self.assertIn("8 points", window.export_dialog.source_info.text())
+                self.assertEqual(window.export_format.findText("PNG"), -1)
+                menu = window.context_menus.matrix_menu(window._entry())
+                export = next(item for item in menu.findChildren(QtWidgets.QMenu) if item.title() == "Export")
+                self.assertIn("Point cloud…", [a.text() for a in export.actions()])
+                original = next(a for a in export.actions() if a.text() == "Original point cloud…")
+                with patch.object(window.export_dialog, "exec") as show:
+                    original.trigger()
+                    show.assert_called_once()
+                self.assertEqual(window.export_target.currentText(), "Original point cloud")
+                self.assertFalse(window.export_xy.isEnabled())
+                self.assertTrue(window.export_form.isRowVisible(window.export_ply_colors))
+                window.export_format.setCurrentText("CSV")
+                self.assertTrue(window.export_form.isRowVisible(window.export_layout))
+                window.mode.setCurrentIndex(window.mode.findData(modes.MATRIX.value))
+                self._wait_until(ready)
+                np.testing.assert_array_equal(window.frame.scalar, values)
+                self.assertEqual(window.export_format.currentText(), "NPY")
+                self.assertEqual(window.export_layout.currentText(), "Array (keep shape)")
+                self.assertGreaterEqual(window.export_format.findText("PNG"), 0)
+                self.assertEqual(window.export_scope.currentText(), "Selected matrix")
+                self.assertEqual(window.export_target.currentText(), "Original source matrix")
+                menu = window.context_menus.matrix_menu(window._entry())
+                export = next(item for item in menu.findChildren(QtWidgets.QMenu) if item.title() == "Export")
+                self.assertIn("Matrix…", [a.text() for a in export.actions()])
+                self.assertFalse(window.point_color_range.isVisible())
+                window.mode.setCurrentIndex(window.mode.findData(modes.POINTS.value))
+                self._wait_until(ready)
+                self.assertEqual(window.export_format.currentText(), "CSV")
+                self.assertTrue(window.frame.surface.has_model_colors)
+                self.assertEqual(window.point_color_range.currentText(), colors.UNIT)
+                window.model_color_mode.setCurrentText("Original colors (unlit)")
+                self.assertEqual(window.model_color_mode.currentText(), "Original colors (unlit)")
+                remove = next(a for a in window.fourier_button.menu().actions() if a.text() == "Remove model colors")
+                with patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.StandardButton.Yes):
+                    remove.trigger()
+                self._wait_until(ready)
+                np.testing.assert_array_equal(window.document.array, values[:, :3])
+                self.assertFalse(window.frame.surface.has_model_colors)
+            finally:
+                window.close()
+                app.processEvents()
+
     def test_ply_geometry_export_and_remove_model_colors(self) -> None:
         with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
             module = import_module("personal_matrix_viewer.application.workspace_window")
@@ -394,18 +509,42 @@ class WindowWorkflowTests(unittest.TestCase):
                 self._wait_until(ready)
                 source = window.document
                 self.assertTrue(window.export_ply_colors.isChecked())
-                for scope, colors in ((scopes.SELECTED, True), (scopes.VISIBLE, False)):
-                    window.export_scope.setCurrentText(scope)
+                self.assertEqual(window.export_format.currentText(), "PLY")
+                self.assertFalse(window.export_form.isRowVisible(window.export_layout))
+                self.assertTrue(window.export_form.isRowVisible(window.export_ply_precision))
+                self.assertIn("faces", window.export_dialog.source_info.text())
+                menu = window.context_menus.matrix_menu(window._entry())
+                export = next(item for item in menu.findChildren(QtWidgets.QMenu) if item.title() == "Export")
+                actions = [a.text() for a in export.actions()]
+                for name in ("Active 3D model", "3D model…", "Original 3D model…", "All source arrays as…"):
+                    self.assertIn(name, actions)
+                self.assertNotIn("Matrix…", actions)
+                with patch.object(window.export_dialog, "exec") as show:
+                    next(a for a in export.actions() if a.text() == "Original 3D model…").trigger()
+                    self.assertEqual(window.export_target.currentData(), exports.ExportTarget.ORIGINAL)
+                    next(a for a in export.actions() if a.text() == "3D model…").trigger()
+                    self.assertEqual(window.export_target.currentData(), exports.ExportTarget.RESULT)
+                    self.assertEqual(show.call_count, 2)
+                self.assertEqual(window.export_ply_precision.currentText(), exports.PlyPrecision.AUTO)
+                for scope, colors, dtype in ((scopes.SELECTED, True, "float32"), (scopes.VISIBLE, False, "float64")):
+                    window.export_scope.setCurrentIndex(window.export_scope.findData(scope))
                     self.assertEqual(window.export_scope.currentData(), scope)
+                    self.assertIn("3D model", window.export_scope.currentText())
+                    self.assertIn("3D model", window.export_dialog.windowTitle())
+                    self.assertNotIn("matri", window.export_hint.text().lower())
                     window.export_format.setCurrentText("PLY")
+                    self.assertTrue(window.export_form.isRowVisible(window.export_ply_precision))
+                    window.export_ply_precision.setCurrentText(dtype)
                     self.assertTrue(window.export_form.isRowVisible(window.export_ply_colors))
                     window.export_ply_colors.setChecked(colors)
                     path = Path(directory) / f"mesh-{colors}.ply"
-                    with patch.object(window, "_choose_export_files", return_value=((path, exports.ExportFormat.PLY),)):
+                    with patch.object(window, "_choose_export_files", return_value=((path, exports.ExportFormat.PLY),)) as save:
                         window._save_export()
+                        self.assertIn("3D model", save.call_args.args[2])
                     self._wait_until(lambda: not window._jobs and not window._export_busy)
                     saved = loader.load_document(path, ply_vertices_only=False)
-                    np.testing.assert_array_equal(saved.array, source.array)
+                    self.assertEqual(saved.array.dtype, np.dtype(dtype))
+                    np.testing.assert_array_equal(saved.array, source.array.astype(dtype))
                     np.testing.assert_array_equal(saved.topology.face_groups[0], source.topology.face_groups[0])
                     self.assertEqual(saved.has_model_colors, colors)
                 action = next(a for a in window.fourier_button.menu().actions() if a.text() == "Remove model colors")

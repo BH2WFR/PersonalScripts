@@ -236,7 +236,7 @@ class RawDataView(QtWidgets.QWidget, Ui_RawDataView):
         ButtonIcon.COPY.apply_to(self.form_copy)
         self.frame: Frame | None = None
         self.source_name = ""
-        self._step_mesh = False
+        self._geometry_note = ""
         self.hex_checkbox.setVisible(False)
         self.hex_checkbox.toggled.connect(self._hexadecimal_changed)
         self.geometry_combo.currentTextChanged.connect(self._geometry_changed)
@@ -306,12 +306,14 @@ class RawDataView(QtWidgets.QWidget, Ui_RawDataView):
         Args:
             frame: Prepared data preserving dtype, gaps and source indices.
             labels: Optional CSV column names.
-            document: Source metadata for image formatting and STEP mesh units.
+            document: Source metadata for image formatting and mesh descriptions.
             source_name: File/member/channel identity shown above the table.
         """
         self._set_geometry_choices(frame, retain=self.source_name == source_name)
         self.frame, self.source_name = frame, source_name
-        self._step_mesh = document is not None and document.path.suffix.lower() in (".step", ".stp")
+        suffix = document.path.suffix.lower() if document is not None else ""
+        self._geometry_note = (" | STEP display mesh (mm)" if suffix in (".step", ".stp") else
+                               " | Gmsh MSH (source units, zero-based point IDs)" if suffix == ".msh" else "")
         image_source = document.image_source if document is not None else None
         if frame.raw_topology is not None:
             self._geometry_changed(self.geometry_combo.currentText())
@@ -353,9 +355,7 @@ class RawDataView(QtWidgets.QWidget, Ui_RawDataView):
     def _update_note(self) -> None:
         if self.frame is not None and self.frame.point_coordinates is not None:
             name = self.geometry_combo.currentText() or Geometry.POINTS.value
-            source = self.source_name or "Raw data"
-            if self._step_mesh:
-                source += " | STEP display mesh (mm)"
+            source = (self.source_name or "Raw data") + self._geometry_note
             if name == Geometry.POINTS:
                 detail = f"XYZ ({self.frame.point_coordinates.dtype}) · Row numbers are point IDs."
             elif name == Geometry.EDGES:

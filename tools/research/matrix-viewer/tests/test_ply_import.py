@@ -202,6 +202,23 @@ class PlyImportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "precision"):
             export.serialize_array(np.array([[2**60 + 1, 0, 1]], dtype=np.int64), export.ExportFormat.PLY)
 
+    def test_ply_explicit_precision_and_overflow(self) -> None:
+        values = np.array([[1.000000000001, 2, 3], [4, 5, 6]], dtype=np.float64)
+        colors = np.array([[255, 0, 0], [0, 0, 255]], dtype=np.uint8)
+        path = fixture_directory("unit-files/ply") / "precision.ply"
+        for precision, dtype in ((exports.PlyPrecision.FLOAT32, np.float32), (exports.PlyPrecision.FLOAT64, np.float64)):
+            snapshot = exports.ExportSnapshot(values, "points", colors)
+            data = snapshot.serialize(exports.ExportFormat.PLY, ply_precision=precision)
+            path.write_bytes(data)
+            saved = loader.load_document(path)
+            self.assertEqual(saved.array.dtype, dtype)
+            np.testing.assert_array_equal(saved.array, values.astype(dtype))
+            np.testing.assert_array_equal(saved.vertex_colors, colors)
+            self.assertEqual(len(data.split(b"end_header\n", 1)[1]), 2 * (3 * np.dtype(dtype).itemsize + 3))
+        with self.assertRaisesRegex(ValueError, "finite range"):
+            exports.ExportSnapshot(values * 1e50, "overflow").serialize(
+                exports.ExportFormat.PLY, ply_precision=exports.PlyPrecision.FLOAT32)
+
     def test_original_cloud_export_preserves_assigned_coordinate_axes(self) -> None:
         export = import_module("personal_matrix_viewer.formats.exporting")
         xyz = np.arange(15, dtype=np.int32).reshape(5, 3)

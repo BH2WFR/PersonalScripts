@@ -1,5 +1,6 @@
 """Binary PLY 1.0 output for full-resolution points, explicit edges and polygons."""
 
+from enum import StrEnum
 from io import BytesIO
 
 import numpy as np
@@ -7,6 +8,25 @@ import numpy as np
 from ..core.array_types import Array, ColorArray
 from ..core.mesh_geometry import MeshTopology
 from .ply_loader import BLOCK_BYTES, SCALARS
+
+
+class PlyPrecision(StrEnum):
+    """Storage for XYZ only. Auto preserves existing coordinate precision."""
+
+    AUTO = "Auto (preserve precision)"
+    FLOAT32 = "float32"
+    FLOAT64 = "float64"
+
+
+def coordinate_dtype(values: Array, precision: PlyPrecision) -> np.dtype[np.generic]:
+    """Choose a little-endian PLY coordinate type without copying the table."""
+    if precision != PlyPrecision.AUTO:
+        return np.dtype(precision.value).newbyteorder("<")
+    kind = values.dtype.kind
+    code = "u1" if kind == "b" else f"{kind}{values.dtype.itemsize}"
+    if code not in SCALARS.values():
+        code = "f4" if code == "f2" else "f8"
+    return np.dtype("<" + code)
 
 
 def _color_properties(colors: ColorArray | None, count: int) -> str:
@@ -44,7 +64,8 @@ def _write_records(buffer: BytesIO, values: np.ndarray, code: str, colors: Color
         buffer.write(memoryview(out).cast("B"))
 
 
-def serialize_ply(values: Array, mesh: MeshTopology | None = None, colors: ColorArray | None = None) -> bytes:
+def serialize_ply(values: Array, mesh: MeshTopology | None = None, colors: ColorArray | None = None,
+                  *, precision: PlyPrecision = PlyPrecision.AUTO) -> bytes:
     """Encode finite XYZ, optional source colors and zero-based connectivity.
 
     Polygon widths and winding are retained. Raise ValueError for invalid
@@ -54,12 +75,10 @@ def serialize_ply(values: Array, mesh: MeshTopology | None = None, colors: Color
         raise ValueError("PLY export requires a nonempty N × 3 real XYZ table.")
     if not np.isfinite(values).all():
         raise ValueError("PLY export requires finite XYZ coordinates.")
-    kind = values.dtype.kind
-    code = "u1" if kind == "b" else f"{kind}{values.dtype.itemsize}"
-    if code not in SCALARS.values():
-        code = "f4" if code == "f2" else "f8"
-    dtype = np.dtype("<" + code)
-    if not np.can_cast(values.dtype, dtype, casting="safe") or (kind in "iu" and values.dtype.itemsize > 4):
+    dtype = coordinate_dtype(values, precision)
+    code = f"{dtype.kind}{dtype.itemsize}"
+    if precision == PlyPrecision.AUTO and (not np.can_cast(values.dtype, dtype, casting="safe")
+                                           or (values.dtype.kind in "iu" and values.dtype.itemsize > 4)):
         with np.errstate(invalid="ignore", over="ignore"):
             coordinates = values.astype(dtype)
             if not np.array_equal(coordinates.astype(values.dtype), values):
@@ -86,7 +105,11 @@ def serialize_ply(values: Array, mesh: MeshTopology | None = None, colors: Color
     header.append("end_header\n")
     buffer = BytesIO()
     buffer.write("".join(header).encode("ascii"))
-    _write_records(buffer, values, code, colors)
+    try:
+        with np.errstate(over="raise"):
+            _write_records(buffer, values, code, colors)
+    except FloatingPointError as exc:
+        raise ValueError(f"XYZ coordinates exceed the finite range of {dtype.name}. Choose a wider type.") from exc
     if mesh is not None:
         _write_records(buffer, mesh.edges, "i4", mesh.edge_colors)
         offset = 0

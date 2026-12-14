@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>InterpretationDialog</class>
+ <widget class="QDialog" name="InterpretationDialog">
+  <property name="windowTitle"><string>Choose matrix interpretation</string></property>
+  <layout class="QVBoxLayout" name="dialog_layout">
+   <item>
+    <widget class="QLabel" name="source">
+     <property name="textFormat"><enum>Qt::TextFormat::PlainText</enum></property>
+     <property name="wordWrap"><bool>true</bool></property>
+     <property name="textInteractionFlags"><set>Qt::TextInteractionFlag::TextSelectableByMouse</set></property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="choices">
+     <property name="title"><string>Open as</string></property>
+     <layout class="QVBoxLayout" name="choices_layout">
+      <item><widget class="QRadioButton" name="matrix">
+       <property name="text"><string>2D matrix (keep all rows and columns)</string></property>
+       <property name="checked"><bool>true</bool></property>
+      </widget></item>
+      <item><widget class="QRadioButton" name="columns">
+       <property name="text"><string>Point cloud (XYZ columns)</string></property>
+      </widget></item>
+      <item><widget class="QRadioButton" name="rows">
+       <property name="text"><string>Point cloud (XYZ rows)</string></property>
+      </widget></item>
+      <item>
+       <layout class="QFormLayout" name="color_form">
+        <item row="0" column="0"><widget class="QLabel" name="color_label">
+         <property name="text"><string>Color range</string></property>
+         <property name="buddy"><cstring>color_range</cstring></property>
+        </widget></item>
+        <item row="0" column="1"><widget class="NoWheelComboBox" name="color_range" /></item>
+       </layout>
+      </item>
+      <item><widget class="QLabel" name="note">
+       <property name="wordWrap"><bool>true</bool></property>
+      </widget></item>
+     </layout>
+    </widget>
+   </item>
+   <item><widget class="QCheckBox" name="apply_matching">
+    <property name="text"><string>Apply to matching arrays in this import</string></property>
+    <property name="toolTip"><string>Reuse this choice for later arrays with the same available layouts and real or complex type. Auto detects each table's color range separately.</string></property>
+   </widget></item>
+   <item><widget class="QDialogButtonBox" name="buttons">
+    <property name="standardButtons"><set>QDialogButtonBox::StandardButton::Cancel|QDialogButtonBox::StandardButton::Open</set></property>
+   </widget></item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>NoWheelComboBox</class>
+   <extends>QComboBox</extends>
+   <header>utils.qt_widgets</header>
+  </customwidget>
+ </customwidgets>
+ <resources />
+ <connections />
+</ui>

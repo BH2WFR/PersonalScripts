@@ -7,10 +7,28 @@ complex components. The same question supports adding independent slice matrices
 in memory. The chosen region/slice is preserved in either case.
 """
 
+from collections.abc import Sequence
+
 from PySide6 import QtCore, QtWidgets
 
 from .complex_input import ComplexDataChoice as ComplexExportChoice, choose_complex_data
 from ..forms.ui_matrix_export_dialog import Ui_MatrixExportDialog
+
+
+def sync_export_choices(combo: QtWidgets.QComboBox, choices: Sequence[tuple[str, str]],
+                        preferred: str | None = None) -> None:
+    """Update export captions without changing the selected key or firing edit signals."""
+    selected = preferred if preferred is not None else combo.currentData()
+    with QtCore.QSignalBlocker(combo):
+        if combo.count() != len(choices) or any(combo.itemData(i) != key for i, (key, _) in enumerate(choices)):
+            combo.clear()
+            for key, label in choices:
+                combo.addItem(label, key)
+        else:
+            for i, (_, label) in enumerate(choices):
+                if combo.itemText(i) != label:
+                    combo.setItemText(i, label)
+        combo.setCurrentIndex(max(0, combo.findData(selected)))
 
 
 def choose_complex_export(parent: QtWidgets.QWidget, source: str, channel: str,
