@@ -14,6 +14,7 @@ import unittest
 import numpy as np
 from fixture_store import preserve_document
 import pyvista as pv
+from vtkmodules.vtkRenderingCore import vtkPropPicker
 
 os.environ["QT_API"] = "pyside6"
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -31,6 +32,146 @@ lighting = importlib.import_module("personal_matrix_viewer.views.surface_lightin
 
 class SurfaceClippingTests(unittest.TestCase):
     """Threshold caps preserve footprint and strictly bound displayed heights."""
+
+    def test_occluded_light_outline(self) -> None:
+        """Keep a pickable rim through points and faces without covering their centers."""
+        plot = pv.Plotter(off_screen=True, lighting="none", window_size=(241, 241))
+        try:
+            plot.render_window.SetMultiSamples(0)
+            material = lighting.SurfaceLighting()
+            material.enabled = True
+            plot.add_light(material.light)
+            plot.renderer.AddActor(material.marker)
+            bounds = np.array([[-1., 1.]] * 3)
+            plane = pv.Plane(i_resolution=96, j_resolution=96)
+            blocker = plot.add_mesh(plane, color="green", lighting=False, point_size=4)
+            plot.camera_position = [(0., 0., 2.5), (0., 0., 0.), (0., 1., 0.)]
+            plot.camera.SetParallelScale(.5)
+            plot.camera.SetClippingRange(.01, 6.)
+            plot.show(auto_close=False)
+            picker = vtkPropPicker()
+
+            def red_row() -> np.ndarray:
+                plot.render()
+                return np.all(plot.screenshot()[120, :, :3] == (255, 0, 0), axis=1)
+
+            for parallel in (False, True):
+                plot.camera.SetParallelProjection(parallel)
+                material.set_position((0., 0., .4), bounds)
+                self.assertTrue(red_row()[120])
+                material.set_position((0., 0., -.4), bounds)
+                for style in ("surface", "points"):
+                    blocker.prop.style = style
+                    row = red_row()
+                    self.assertFalse(row[120])
+                    self.assertTrue(row[:120].any() and row[121:].any())
+                    picker.PickProp(int(np.flatnonzero(row)[0]), 120, plot.renderer)
+                    self.assertEqual(picker.GetViewProp(), material.marker)
+                    picker.PickProp(120, 120, plot.renderer)
+                    self.assertEqual(picker.GetViewProp(), blocker)
+                    blocker.SetPosition(-.5, 0., 0.)
+                    partial = red_row()
+                    self.assertTrue(partial[:120].any())
+                    self.assertFalse(partial[116])
+                    self.assertTrue(partial[124])
+                    blocker.SetPosition(0., 0., 0.)
+        finally:
+            plot.close()
+
+    def test_parallel_headlight_uniformity_and_rotation(self) -> None:
+        """Both projections give a flat plane one shade that follows camera tilt."""
+        plot = pv.Plotter(off_screen=True, lighting="none", window_size=(161, 161))
+        try:
+            plot.render_window.SetMultiSamples(0)
+            plane = pv.Plane(i_resolution=1, j_resolution=1)
+            actor = plot.add_mesh(plane, show_scalar_bar=False)
+            material = lighting.SurfaceLighting()
+            plot.add_light(material.headlight)
+            self.assertFalse(material.headlight.positional)
+            lighting.apply_glossy_material(actor, plane, "#c89664")
+            lighting.apply_face_edges(actor, lighting.FaceEdges.INVERTED)
+            lighting.apply_light_source(actor, lighting.LightSource.HEADLIGHT)
+            plot.view_xy()
+            plot.show(auto_close=False)
+            for parallel in (False, True):
+                plot.camera.SetParallelProjection(parallel)
+                plot.render()
+                pixels = plot.screenshot()[55:106, 55:106, :3]
+                self.assertLessEqual(np.ptp(pixels, axis=(0, 1)).max(), 1)
+                # Leave visible headroom in the brightest channel and keep
+                # the darker channels from washing out in the frontal view.
+                np.testing.assert_allclose(pixels[25, 25], [217, 171, 125], atol=2)
+                lighting.apply_material_properties(actor, lighting.MaterialProperties(specular=0, fill=0))
+                plot.camera.Elevation(60)
+                plot.render()
+                np.testing.assert_allclose(plot.screenshot()[80, 80, :3], np.array([200, 150, 100]) * .39, atol=2)
+                plot.camera.Elevation(-60)
+                lighting.apply_material_properties(actor, lighting.MaterialProperties())
+            plot.remove_all_lights()
+            plot.add_light(material.light)
+            material.light.position = (0., 0., 2.)
+            lighting.apply_light_source(actor, lighting.LightSource.POINT)
+            lighting.apply_material_properties(actor, lighting.MaterialProperties(specular=0, fill=0))
+            plot.render()
+            np.testing.assert_allclose(plot.screenshot()[80, 80, :3], np.array([200, 150, 100]) * .78, atol=2)
+        finally:
+            plot.close()
+
+    def test_camera_point_light_follows_view_and_diverges(self) -> None:
+        """The top of a plane stays brighter as the camera rolls in either projection."""
+        plot = pv.Plotter(off_screen=True, lighting="none", window_size=(161, 161))
+        try:
+            plot.render_window.SetMultiSamples(0)
+            plane = pv.Plane(i_size=2., j_size=2., i_resolution=1, j_resolution=1)
+            actor = plot.add_mesh(plane, show_scalar_bar=False)
+            material = lighting.SurfaceLighting()
+            plot.add_light(material.camera_point)
+            self.assertTrue(material.camera_point.positional)
+            lighting.apply_glossy_material(
+                actor, plane, "#c89664", source=lighting.LightSource.CAMERA_POINT,
+                properties=lighting.MaterialProperties(ambient=0, diffuse=1, specular=0, fill=0))
+            lighting.apply_face_edges(actor, lighting.FaceEdges.INVERTED)
+            plot.camera_position = [(0., 0., 2.), (0., 0., 0.), (0., 1., 0.)]
+            plot.camera.SetParallelScale(1.)
+            plot.show(auto_close=False)
+            for parallel in (True, False):
+                plot.camera.SetParallelProjection(parallel)
+                for roll in (0., 90.):
+                    plot.camera.SetRoll(roll)
+                    plot.render()
+                    np.testing.assert_allclose(
+                        material.camera_point.GetTransformedPosition(),
+                        np.array(plot.camera.position) + 1.5 * np.array(plot.camera.up), atol=1e-6)
+                    pixels = plot.screenshot()
+                    np.testing.assert_allclose(pixels[80, 80, :3], [160, 120, 80], atol=2)
+                    self.assertGreater(pixels[30, 80, 0], pixels[80, 80, 0])
+                    self.assertGreater(pixels[80, 80, 0], pixels[130, 80, 0])
+        finally:
+            plot.close()
+
+    def test_headlight_preserves_source_hues_and_low_intensities(self) -> None:
+        """Direct light should compress bright RGB uniformly and leave darker colors alone."""
+        plot = pv.Plotter(off_screen=True, lighting="none", window_size=(101, 101))
+        try:
+            rgb = np.array([250, 150, 50], dtype=np.uint8)
+            plane = pv.Plane(i_resolution=1, j_resolution=1)
+            plane.point_data[lighting.MODEL_RGB] = np.tile(rgb, (plane.n_points, 1))
+            actor = plot.add_mesh(plane, show_scalar_bar=False)
+            plot.add_light(lighting.SurfaceLighting().headlight)
+            lighting.apply_glossy_material(actor, plane, None, source=lighting.LightSource.HEADLIGHT)
+            plot.view_xy()
+            plot.show(auto_close=False)
+            self.assertLess(plot.screenshot()[50, 50, 0], 230)
+            lighting.apply_material_properties(actor, lighting.MaterialProperties(specular=0))
+            plot.render()
+            matte = plot.screenshot()[50, 50, :3].astype(float)
+            self.assertGreater(matte[0], 210)
+            np.testing.assert_allclose(matte / matte[0], rgb / rgb[0], atol=.01)
+            lighting.set_material_color(actor, "#503020")
+            plot.render()
+            np.testing.assert_allclose(plot.screenshot()[50, 50, :3], np.array([80, 48, 32]) * .78 * 1.72, atol=2)
+        finally:
+            plot.close()
 
     def test_glossy_ambient_floor_before_highlights(self) -> None:
         """Check the rendered shader for both RGB and uniform material colors."""

@@ -17,7 +17,7 @@ from .data_model import (BoolArray, Component, Crop, Document, FloatArray, Frame
 from .coordinates import AxisMap
 from .value_markers import MarkerStyle
 from .render_style import (DEFAULT_DASH_SCALE, DEFAULT_LINE_WIDTH, DEFAULT_POINT_SIZE, CurveStyle, FaceEdges,
-                           ImageStyle, LineStyle, MaterialProperties, PointShape, SurfaceColoring, SurfaceStyle)
+                           ImageStyle, LightSource, LineStyle, MaterialProperties, PointShape, SurfaceColoring, SurfaceStyle)
 
 COLORS: tuple[str, ...] = ("#e53935", "#1976d2", "#279638", "#ab47bc", "#ef8c00", "#00a6a6", "#bc557f")
 CHANNEL_COLORS: dict[ImageMember, str] = {
@@ -95,6 +95,7 @@ class PlotPresentation:
     z_range: tuple[float, float] | None
     face_edges: FaceEdges = FaceEdges.OFF
     material_properties: MaterialProperties = MaterialProperties()
+    light_source: LightSource = LightSource.POINT
 
 
 @dataclass(eq=False)

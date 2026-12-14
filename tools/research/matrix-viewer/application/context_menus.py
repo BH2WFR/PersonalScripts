@@ -385,7 +385,6 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
                   checked=lock.isChecked(), enabled=lock.isEnabled())
         colors.menuAction().setToolTip("The active channel shares its color range across 2D and 3D. The 3D background is independent.")
         overlay = window._overlay()
-        glossy = view == FigureView.SURFACE and window.surface_view.coloring.glossy
         original = view == FigureView.SURFACE and window.original_colors.isChecked()
         if view == FigureView.SURFACE and window.glossy_material.isEnabled():
             colors.addSection("3D lighting")
@@ -406,8 +405,10 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
                       enabled=window.clear_material.isEnabled())
             self._add(colors, window.material_properties_button.text(), window.material_properties_button.click,
                       enabled=window.material_properties_button.isEnabled())
-            self._add(colors, "Light position…", window.surface_view.choose_light_position, enabled=glossy)
-            self._add(colors, "Reset light position", window.surface_view.reset_light, enabled=glossy)
+            self._combo_menu(colors, "Light source", window.light_source)
+            if window.surface_view.canvas.material.movable:
+                self._add(colors, "Light position…", window.surface_view.choose_light_position)
+                self._add(colors, "Reset light position", window.surface_view.reset_light)
         colors.addSection("Scalar colors")
         scalar = active is not None and active.frame is not None and not active.frame.composite
         mapped = not overlay and scalar and (view == FigureView.IMAGE or window.surface_view.coloring.uses_color_map)

@@ -131,8 +131,16 @@ class SurfaceColoring(StrEnum):
 
     @property
     def glossy(self) -> bool:
-        """Use the movable light and editable material properties."""
+        """Use the selected light and editable material properties."""
         return self in (SurfaceColoring.GLOSSY, SurfaceColoring.SCALAR_GLOSSY)
+
+
+class LightSource(StrEnum):
+    """Light shared by the glossy actors in a single 3D view."""
+
+    POINT = "Movable point light"
+    HEADLIGHT = "Parallel headlight"
+    CAMERA_POINT = "Camera point light"
 
 
 @dataclass(frozen=True)

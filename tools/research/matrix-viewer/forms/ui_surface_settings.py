@@ -105,30 +105,41 @@ class Ui_SurfaceSettings(object):
 
         self.surface.setWidget(7, QFormLayout.FieldRole, self.material_properties_button)
 
+        self.light_source_label = QLabel(SurfaceSettings)
+        self.light_source_label.setObjectName(u"light_source_label")
+
+        self.surface.setWidget(8, QFormLayout.LabelRole, self.light_source_label)
+
+        self.light_source = NoWheelComboBox(SurfaceSettings)
+        self.light_source.setObjectName(u"light_source")
+
+        self.surface.setWidget(8, QFormLayout.FieldRole, self.light_source)
+
         self.original_colors = QCheckBox(SurfaceSettings)
         self.original_colors.setObjectName(u"original_colors")
 
-        self.surface.setWidget(8, QFormLayout.SpanningRole, self.original_colors)
+        self.surface.setWidget(9, QFormLayout.SpanningRole, self.original_colors)
 
         self.face_edges_label = QLabel(SurfaceSettings)
         self.face_edges_label.setObjectName(u"face_edges_label")
 
-        self.surface.setWidget(9, QFormLayout.LabelRole, self.face_edges_label)
+        self.surface.setWidget(10, QFormLayout.LabelRole, self.face_edges_label)
 
         self.face_edges = NoWheelComboBox(SurfaceSettings)
         self.face_edges.setObjectName(u"face_edges")
 
-        self.surface.setWidget(9, QFormLayout.FieldRole, self.face_edges)
+        self.surface.setWidget(10, QFormLayout.FieldRole, self.face_edges)
 
         self.mesh_lines = QCheckBox(SurfaceSettings)
         self.mesh_lines.setObjectName(u"mesh_lines")
 
-        self.surface.setWidget(10, QFormLayout.SpanningRole, self.mesh_lines)
+        self.surface.setWidget(11, QFormLayout.SpanningRole, self.mesh_lines)
 
 #if QT_CONFIG(shortcut)
         self.style_label.setBuddy(self.surface_style)
         self.point_size_2_label.setBuddy(self.point_size)
         self.matrix_height_multiplier_label.setBuddy(self.height_scale)
+        self.light_source_label.setBuddy(self.light_source)
         self.face_edges_label.setBuddy(self.face_edges)
 #endif // QT_CONFIG(shortcut)
 
@@ -155,7 +166,7 @@ class Ui_SurfaceSettings(object):
         self.parallel.setText(QCoreApplication.translate("SurfaceSettings", u"Orthographic projection", None))
         self.glossy_material.setText(QCoreApplication.translate("SurfaceSettings", u"Glossy material", None))
 #if QT_CONFIG(tooltip)
-        self.glossy_material.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Drag the red sphere to move the light across the view. Scroll over it (or Shift+scroll anywhere) to change depth while keeping its screen center fixed. Move the pointer away to resume zooming. Shift+left drag orbits the light.", None))
+        self.glossy_material.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Light the original colors or a uniform material with the selected light source.", None))
 #endif // QT_CONFIG(tooltip)
         self.material_color_button.setText(QCoreApplication.translate("SurfaceSettings", u"Material color: Auto\u2026", None))
 #if QT_CONFIG(tooltip)
@@ -173,6 +184,10 @@ class Ui_SurfaceSettings(object):
         self.glossy_color_map.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Light the selected coordinate or matrix value color map using the glossy material settings. The color bar shows the colors before lighting.", None))
 #endif // QT_CONFIG(tooltip)
         self.material_properties_button.setText(QCoreApplication.translate("SurfaceSettings", u"Material properties\u2026", None))
+        self.light_source_label.setText(QCoreApplication.translate("SurfaceSettings", u"Light source", None))
+#if QT_CONFIG(tooltip)
+        self.light_source.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Camera point light follows the view from above the camera. Parallel headlight sends parallel rays along the viewing direction, even in perspective. For a movable point light, drag the red sphere, scroll over it or Shift+scroll to change depth, and Shift+drag to orbit.", None))
+#endif // QT_CONFIG(tooltip)
         self.original_colors.setText(QCoreApplication.translate("SurfaceSettings", u"Original colors (unlit)", None))
 #if QT_CONFIG(tooltip)
         self.original_colors.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Show the embedded point, edge and face colors without lighting or a material override.", None))

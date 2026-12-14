@@ -47,6 +47,7 @@ from vtkmodules.vtkCommonMath import vtkMatrix4x4
 from vtkmodules.vtkCommonDataModel import vtkPlane
 from vtkmodules.vtkCommonCore import vtkDataArray, vtkDoubleArray, vtkStringArray
 
+from utils.qt_widgets import on_layout_metrics_change
 from ..core.data_model import (DEFAULT_CLIP_COLOR, LUMINANCE_WEIGHTS, ColorArray, FilterMode, FloatArray,
                                Frame, SurfaceData, format_sample, sample_cloud, sample_grid)
 from ..core.coordinates import Axis, AxisMap
@@ -54,9 +55,9 @@ from ..core.cloud_sampling import CloudPlan
 from ..core.grid_sampling import OVERVIEW_EDGE, REFINE_DELAY_MS, GridPlan
 from ..core.workspace import RenderLayer, profile_series
 from .cursor_readings import CursorSample, raster_sample
-from ..core.render_style import DEFAULT_POINT_SIZE, FaceEdges, MaterialProperties, SurfaceColoring, SurfaceStyle
-from .surface_lighting import (SurfaceLighting, apply_face_edges, apply_glossy_material, apply_original_colors,
-                               apply_material_properties, attach_model_colors, set_material_color)
+from ..core.render_style import DEFAULT_POINT_SIZE, FaceEdges, LightSource, MaterialProperties, SurfaceColoring, SurfaceStyle
+from .surface_lighting import (SurfaceLighting, apply_face_edges, apply_glossy_material, apply_light_source,
+                               apply_material_properties, apply_original_colors, attach_model_colors, set_material_color)
 from .plot_support import PAN_MARGIN_PIXELS, NavigationLimits, RangeLabel, minimum_axis_pixels
 from ..forms.ui_surface_view import Ui_SurfaceView
 
@@ -168,6 +169,7 @@ class SurfaceCanvas(QtInteractor):
         self.axis_scale = (1.0, 1.0, 1.0)
         self.navigation = NavigationLimits()
         self.material = SurfaceLighting()
+        on_layout_metrics_change(self, self._sync_marker_width)
         self._light_picker = vtkPropPicker()
         self._light_wheel_anchor: QtCore.QPointF | None = None
         self.fit_view_angle = self.camera.GetViewAngle()
@@ -187,6 +189,11 @@ class SurfaceCanvas(QtInteractor):
         self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
         self.setAcceptDrops(False)
 
+    def _sync_marker_width(self) -> None:
+        self.material.set_marker_pixel_ratio(self.devicePixelRatioF())
+        if self.material.movable:
+            self.render()
+
     def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
         """Start pan, orbit or roll according to button and modifier state.
 
@@ -200,7 +207,7 @@ class SurfaceCanvas(QtInteractor):
         modifiers = event.modifiers()
         if event.button() == QtCore.Qt.MouseButton.LeftButton:
             self._action = (Gesture.MOVE_LIGHT if modifiers == QtCore.Qt.KeyboardModifier.NoModifier and self._over_light(self._last) else
-                            Gesture.LIGHT if self.material.enabled and modifiers == QtCore.Qt.KeyboardModifier.ShiftModifier else
+                            Gesture.LIGHT if self.material.movable and modifiers == QtCore.Qt.KeyboardModifier.ShiftModifier else
                             Gesture.ROLL if modifiers & QtCore.Qt.KeyboardModifier.AltModifier else
                             Gesture.ORBIT if modifiers & QtCore.Qt.KeyboardModifier.ControlModifier
                             else Gesture.PAN)
@@ -243,7 +250,7 @@ class SurfaceCanvas(QtInteractor):
         delta = position - self._last
         if self._action in (Gesture.LIGHT, Gesture.MOVE_LIGHT):
             bounds = self._navigation_box()
-            if self.material.enabled and bounds is not None:
+            if self.material.movable and bounds is not None:
                 if self._action == Gesture.MOVE_LIGHT:
                     shift = self._screen_shift(self._last, position, self.material.light.position)
                     self.material.translate(shift, bounds)
@@ -320,7 +327,7 @@ class SurfaceCanvas(QtInteractor):
             event.accept()
             return
         bounds = self._navigation_box()
-        if self.material.enabled and bounds is not None:
+        if self.material.movable and bounds is not None:
             position = event.position()
             self._release_light_wheel_if_moved(position)
             explicit = self._action == Gesture.MOVE_LIGHT or event.modifiers() == QtCore.Qt.KeyboardModifier.ShiftModifier
@@ -470,8 +477,8 @@ class SurfaceCanvas(QtInteractor):
                 (self.height() - position.y() - 1) * height / max(self.height(), 1))
 
     def _over_light(self, position: QtCore.QPointF) -> bool:
-        """Hit-test the visible sphere without intercepting gestures on the model."""
-        if not self.material.enabled:
+        """Pick the solid handle or its outline, leaving its hollow center to the model."""
+        if not self.material.movable:
             return False
         x, y = self._display_point(position)
         return bool(self._light_picker.PickProp(x, y, self.renderer)
@@ -480,7 +487,7 @@ class SurfaceCanvas(QtInteractor):
     def refresh_clipping(self) -> None:
         """Include the light handle in clipping, but exclude it from data bounds and fitting."""
         marker = self.material.marker
-        marker.SetUseBounds(self.material.enabled)
+        marker.SetUseBounds(self.material.movable)
         try:
             self.reset_camera_clipping_range()
         finally:
@@ -510,7 +517,7 @@ class SurfaceCanvas(QtInteractor):
         box = np.asarray(axes.bounds, dtype=np.float64).reshape(3, 2)
         if not np.isfinite(box).all() or (box[:, 1] < box[:, 0]).any():
             return None
-        if include_light and self.material.enabled:
+        if include_light and self.material.movable:
             light = np.asarray(self.material.marker.GetBounds(), dtype=np.float64).reshape(3, 2)
             return np.column_stack((np.minimum(box[:, 0], light[:, 0]), np.maximum(box[:, 1], light[:, 1])))
         return box
@@ -903,7 +910,38 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
                 if item is layer:
                     self.canvas.layers[index] = (actor, updated)
 
+    def set_light_source(self, source: LightSource) -> None:
+        """Relight all visible layers in place and keep the current camera."""
+        material = self.canvas.material
+        if source == material.source:
+            return
+        material.source = source
+        if not material.enabled:
+            return
+        self.canvas.renderer.remove_all_lights()
+        self.canvas.renderer.RemoveActor(material.marker)
+        self._add_scene_light()
+        if material.movable:
+            material.position(self.canvas._navigation_box())
+        for actors in self._glossy_actors.values():
+            for actor in actors:
+                apply_light_source(actor, source)
+        self.canvas.render_light()
+
+    def _add_scene_light(self) -> None:
+        material = self.canvas.material
+        self.canvas._light_wheel_anchor = None
+        renderer = self.canvas.renderer
+        if material.movable:
+            renderer.add_light(material.light)
+            renderer.AddActor(material.marker)
+        elif material.enabled:
+            renderer.add_light(material.camera_point if material.source == LightSource.CAMERA_POINT
+                               else material.headlight)
+
     def reset_light(self) -> None:
+        if not self.canvas.material.movable:
+            return
         self.canvas.material.reset()
         self.canvas.material.position(self.canvas._navigation_box())
         self.canvas.render_light()
@@ -911,7 +949,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
     def choose_light_position(self) -> None:
         """Enter world coordinates after height scaling and overlay alignment."""
         bounds = self.canvas._navigation_box()
-        if bounds is None or not self.canvas.material.enabled:
+        if bounds is None or not self.canvas.material.movable:
             return
         material = self.canvas.material
         text = ", ".join(f"{v:.12g}" for v in material.light.position)
@@ -932,15 +970,11 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             return
 
     def _clear_scene(self, glossy_eligible: bool) -> None:
-        material = self.canvas.material
-        self.canvas._light_wheel_anchor = None
         self._glossy_actors.clear()
         self._point_normals = None
         self.canvas.clear()
-        material.enabled = self.coloring.glossy and glossy_eligible
-        if material.enabled:
-            self.canvas.renderer.add_light(material.light)
-            self.canvas.renderer.AddActor(material.marker)
+        self.canvas.material.enabled = self.coloring.glossy and glossy_eligible
+        self._add_scene_light()
 
     def set_frame(self, frame: Frame, cmap: str, levels: tuple[float, float],
                   z_scale: float, reset: bool, point_size: float = DEFAULT_POINT_SIZE, *,
@@ -1219,7 +1253,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             stored = layer.material_properties if layer else self.canvas.material.properties
             properties = self._material_preview.get(uid, stored)
             apply_glossy_material(actor, mesh, color, properties=properties, preserve_creases=model,
-                                  use_color_map=self.coloring.uses_color_map)
+                                  use_color_map=self.coloring.uses_color_map, source=self.canvas.material.source)
             if actor.GetProperty().GetLighting():
                 self._glossy_actors.setdefault(uid, []).append(actor)
         elif self.coloring == SurfaceColoring.ORIGINAL and surface.has_model_colors:
@@ -1570,7 +1604,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             axes.SetAxisLabels(2, None)
             axes.SetZLabelFormat("%.4g")
         self._space_axis_labels()
-        if self.canvas.material.enabled:
+        if self.canvas.material.movable:
             self.canvas.material.position(self.canvas._navigation_box())
         self._update_color_ticks()
         self._update_range_notes(lower, upper)

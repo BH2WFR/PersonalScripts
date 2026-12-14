@@ -162,7 +162,7 @@ class Ui_MaterialDialog(object):
         self.fill_slider.setAccessibleName(QCoreApplication.translate("MaterialDialog", u"Fill light", None))
 #endif // QT_CONFIG(accessibility)
 #if QT_CONFIG(tooltip)
-        self.fill_slider.setToolTip(QCoreApplication.translate("MaterialDialog", u"Lift shadows with soft light from the camera without adding a second highlight. Set to zero to use only the movable light and ambient floor.", None))
+        self.fill_slider.setToolTip(QCoreApplication.translate("MaterialDialog", u"Lift shadows with soft light from the camera without adding a second highlight. Set to zero to use only the selected light and ambient floor.", None))
 #endif // QT_CONFIG(tooltip)
     # retranslateUi
 

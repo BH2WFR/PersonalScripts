@@ -70,7 +70,7 @@ from ..dialogs.image_export_dialog import ImageExportDialog, ImageExportSettings
 from ..formats.exporting import (ExportFormat, ExportLayout, ExportOptions, ExportSnapshot, ExportTarget,
                                 image_export_error, output_paths, prepare_export)
 from ..views.qt_widgets import NoWheelSpinBox
-from ..core.render_style import (DEFAULT_POINT_SIZE, FaceEdges, ImageStyle, SurfaceColoring, SurfaceStyle,
+from ..core.render_style import (DEFAULT_POINT_SIZE, FaceEdges, ImageStyle, LightSource, SurfaceColoring, SurfaceStyle,
                                 MIN_POINT_SIZE, MAX_POINT_SIZE)
 from ..core.grid_sampling import AUTO_EDGE
 from ..core.cloud_sampling import AUTO_POINTS
@@ -456,6 +456,11 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.face_edges = surface_settings_ui.face_edges
         self.face_edges.setToolTip(self.model_edges.toolTip())
         self.surface_form = surface_settings_ui.surface
+        self.light_source = surface_settings_ui.light_source
+        self.model_light_source.setToolTip(self.light_source.toolTip())
+        for combo in (self.model_light_source, self.light_source):
+            combo.addItems([source.value for source in LightSource])
+            combo.currentTextChanged.connect(self._set_light_source)
         for combo in (self.model_edges, self.face_edges):
             combo.addItems([item.value for item in FaceEdges])
             combo.currentTextChanged.connect(self._set_face_edges)
@@ -564,6 +569,12 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.surface_view.set_coloring(coloring)
         self._surface_dirty = True
         self._refresh_surface()
+
+    def _set_light_source(self, text: str) -> None:
+        self.surface_view.set_light_source(LightSource(text))
+        for combo in (self.model_light_source, self.light_source):
+            with QtCore.QSignalBlocker(combo):
+                combo.setCurrentText(text)
 
     def _set_face_edges(self, text: str) -> None:
         self.surface_view.set_face_edges(FaceEdges(text))

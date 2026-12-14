@@ -77,6 +77,7 @@ def capture_view_properties(window: "ChannelWindow", entry: MatrixEntry) -> View
                 material = entry.color
         base_color = window.colormap.currentText() if mapped_glossy else material or "Auto (source colors or default material)"
         color_rows.append(("3D glossy material", base_color))
+        color_rows.append(("Light source", window.surface_view.canvas.material.source.value))
         color_rows.extend((("Ambient", f"{properties.ambient:.0%}"), ("Diffuse", f"{properties.diffuse:.0%}"),
                            ("Specular", f"{properties.specular:.0%}"), ("Shininess", str(properties.shininess)),
                            ("Fill light", f"{properties.fill:.0%}")))

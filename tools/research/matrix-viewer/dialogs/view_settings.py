@@ -157,6 +157,10 @@ class ViewSettingsDialog(QtWidgets.QDialog, Ui_ViewSettingsDialog):
                       window.surface_view.show_mesh_lines and window.surface_style.currentText() == SurfaceStyle.SURFACE)
         for button in (window.material_properties_button, window.model_properties_button):
             button.setEnabled(editable and not wires_only)
+        for combo in (window.model_light_source, window.light_source):
+            with QtCore.QSignalBlocker(combo):
+                combo.setCurrentText(window.surface_view.canvas.material.source.value)
+            combo.setEnabled(ready and glossy and (overlay or not wires_only))
         for view, button in self.scaling_buttons.items():
             button.setEnabled(window.scaling.available(view))
         self.source.setText(f"Editing: {entry.channel_label}" if entry else "No matrix selected")

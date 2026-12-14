@@ -70,7 +70,7 @@
     <widget class="QSlider" name="fill_slider">
      <property name="orientation"><enum>Qt::Horizontal</enum></property>
      <property name="accessibleName"><string>Fill light</string></property>
-     <property name="toolTip"><string>Lift shadows with soft light from the camera without adding a second highlight. Set to zero to use only the movable light and ambient floor.</string></property>
+     <property name="toolTip"><string>Lift shadows with soft light from the camera without adding a second highlight. Set to zero to use only the selected light and ambient floor.</string></property>
     </widget>
    </item>
    <item row="4" column="2"><widget class="NoWheelSpinBox" name="fill"/></item>

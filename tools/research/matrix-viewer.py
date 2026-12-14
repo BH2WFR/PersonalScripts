@@ -267,10 +267,19 @@ bounds always use Z. Glossy Auto uses PLY and STEP point, edge and face colors,
 falling back to the default material for uncolored geometry. A per-channel
 material override is cleared with the adjacent reset button. Each channel
 retains independent ambient, diffuse and specular coefficients and shininess.
-Camera-facing fill lifts weak diffuse lighting up to the material's diffuse
-limit without adding another highlight. At zero fill only the movable light
-and ambient floor remain. Specular highlights blend the shaded
+Glossy views can use a movable point light, a parallel headlight or a
+camera point light. The camera point light follows the view from above
+the eye and casts diverging rays even in orthographic projection.
+The parallel headlight follows the camera axis across the entire view.
+Its fill broadens the diffuse response. Bright diffuse colors roll off
+together across RGB channels to retain their hue before specular highlights.
+Switching sources retains the movable light's position and reuses normals.
+The camera point light combines broad fill with one Blinn-Phong highlight.
+The movable light's fill lifts weak diffuse lighting up to the material's
+diffuse limit. At zero fill only the selected light and ambient floor remain.
+Specular highlights blend the shaded
 color toward white to preserve highlight detail on bright surfaces.
+Occluded parts of the red light handle show only a draggable outline.
 Wheel depth changes follow the light's projection ray. The gesture stays on
 the light until the pointer moves away, even if the marker becomes occluded.
 Live material edits reuse the current geometry and normals. All model coloring

@@ -77,6 +77,12 @@ class WindowWorkflowTests(unittest.TestCase):
                     np.testing.assert_allclose(projected(), start, atol=1e-7)
                     self.assertGreater(np.subtract(material.light.position, camera.GetPosition())
                                        @ camera.GetDirectionOfProjection(), 0)
+                material.source = views.LightSource.HEADLIGHT
+                initial = material.light.position
+                zoom = camera.GetParallelScale()
+                wheel(300., 1, shift=True)
+                self.assertLess(camera.GetParallelScale(), zoom)
+                self.assertEqual(material.light.position, initial)
         finally:
             canvas.close()
             parent.close()
@@ -105,10 +111,37 @@ class WindowWorkflowTests(unittest.TestCase):
                 self._wait_until(ready)
                 surface = window.surface_view
                 self.assertFalse(window.model_properties_button.isEnabled())
+                self.assertFalse(window.model_light_source.isEnabled())
                 window.model_color_mode.setCurrentText("Glossy material")
                 window.model_edges.setCurrentText("Black")
                 actor = surface._surface_actor
                 normals = actor.mapper.dataset.GetPointData().GetNormals()
+                material = surface.canvas.material
+                renderer = surface.canvas.renderer
+                self.assertTrue(material.movable)
+                self.assertTrue(renderer.HasViewProp(material.marker))
+                position = material.light.position
+                window.model_light_source.setCurrentText("Parallel headlight")
+                self.assertEqual(window.light_source.currentText(), "Parallel headlight")
+                self.assertFalse(material.movable)
+                self.assertFalse(renderer.HasViewProp(material.marker))
+                self.assertEqual(renderer.GetLights().GetNumberOfItems(), 1)
+                self.assertEqual(renderer.GetLights().GetItemAsObject(0), material.headlight)
+                menu = window.context_menus.view_menu(views.FigureView.SURFACE)
+                actions = {a.text(): a for a in menu.findChildren(QtGui.QAction)}
+                self.assertNotIn("Light position…", actions)
+                actions["Camera point light"].trigger()
+                self.assertEqual(window.model_light_source.currentText(), "Camera point light")
+                self.assertFalse(material.movable)
+                self.assertFalse(renderer.HasViewProp(material.marker))
+                self.assertEqual(renderer.GetLights().GetNumberOfItems(), 1)
+                self.assertEqual(renderer.GetLights().GetItemAsObject(0), material.camera_point)
+                self.assertIs(surface._surface_actor, actor)
+                self.assertIs(actor.mapper.dataset.GetPointData().GetNormals(), normals)
+                actions["Movable point light"].trigger()
+                self.assertTrue(renderer.HasViewProp(material.marker))
+                self.assertEqual(material.light.position, position)
+                self.assertEqual(window.model_light_source.currentText(), "Movable point light")
                 prop = actor.GetProperty()
                 previews = []
 
@@ -164,6 +197,7 @@ class WindowWorkflowTests(unittest.TestCase):
                 active = window._entry()
                 actors = {layer.uid: actor for actor, layer in surface.canvas.layers}
                 self.assertEqual(actors[active.uid].GetProperty().GetDiffuse(), .78)
+                window.light_source.setCurrentText("Camera point light")
 
                 def edit_cloud(dialog: QtWidgets.QDialog) -> int:
                     assert isinstance(dialog, dialogs.MaterialDialog)
@@ -180,9 +214,11 @@ class WindowWorkflowTests(unittest.TestCase):
                 snapshot = window.comparison_snapshot(active)
                 self.assertEqual(snapshot.members[0].presentation.material_properties.diffuse, .12)
                 self.assertEqual(snapshot.members[0].presentation.material_properties.fill, 0.)
+                self.assertEqual(snapshot.members[0].presentation.light_source.value, "Camera point light")
                 window._show_only(active)
                 self._wait_until(ready)
                 window.model_color_mode.setCurrentText("Glossy material")
+                self.assertTrue(surface.canvas.material.movable)
                 self.assertEqual(surface._surface_actor.GetProperty().GetDiffuse(), .12)
                 self.assertEqual(surface.canvas.material.properties.fill, 0.)
             finally:
@@ -329,6 +365,8 @@ class WindowWorkflowTests(unittest.TestCase):
                 self.assertEqual(surface.canvas.material.color, "#fe3050")
                 normals = surface._surface_actor.mapper.dataset.GetPointData().GetNormals()
                 self.assertIsNotNone(normals)
+                window.model_light_source.setCurrentText("Parallel headlight")
+                self.assertFalse(surface.canvas.material.movable)
                 for axis, field, limit in (("X", "X", 200.), ("Y", "Y", 300.), ("Z", "Value", 1000.)):
                     window.color_axis.setCurrentText(axis)
                     actor = surface._surface_actor
@@ -339,6 +377,8 @@ class WindowWorkflowTests(unittest.TestCase):
                     self.assertEqual(actor.mapper.GetScalarRange(), (-limit, limit))
                     self.assertIs(actor.mapper.dataset.GetPointData().GetNormals(), normals)
                     self.assertNotIn("ModelRGB", actor.mapper.dataset.point_data)
+                self.assertEqual(window.light_source.currentText(), "Parallel headlight")
+                window.light_source.setCurrentText("Movable point light")
                 window.color_axis.setCurrentText("X")
                 self.assertEqual(surface.canvas.camera.GetPosition(), camera)
                 menu = window.context_menus.view_menu(views.FigureView.SURFACE)

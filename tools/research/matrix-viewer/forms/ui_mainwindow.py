@@ -268,10 +268,20 @@ class Ui_ViewerWindow(object):
 
         self.model_coloring_form.setWidget(1, QFormLayout.FieldRole, self.color_axis)
 
+        self.model_light_label = QLabel(self.model_coloring)
+        self.model_light_label.setObjectName(u"model_light_label")
+
+        self.model_coloring_form.setWidget(2, QFormLayout.LabelRole, self.model_light_label)
+
+        self.model_light_source = NoWheelComboBox(self.model_coloring)
+        self.model_light_source.setObjectName(u"model_light_source")
+
+        self.model_coloring_form.setWidget(2, QFormLayout.FieldRole, self.model_light_source)
+
         self.model_material_label = QLabel(self.model_coloring)
         self.model_material_label.setObjectName(u"model_material_label")
 
-        self.model_coloring_form.setWidget(2, QFormLayout.LabelRole, self.model_material_label)
+        self.model_coloring_form.setWidget(3, QFormLayout.LabelRole, self.model_material_label)
 
         self.model_material_controls = QHBoxLayout()
         self.model_material_controls.setObjectName(u"model_material_controls")
@@ -286,28 +296,28 @@ class Ui_ViewerWindow(object):
         self.model_material_controls.addWidget(self.model_clear_material)
 
 
-        self.model_coloring_form.setLayout(2, QFormLayout.FieldRole, self.model_material_controls)
+        self.model_coloring_form.setLayout(3, QFormLayout.FieldRole, self.model_material_controls)
 
         self.model_properties_button = QPushButton(self.model_coloring)
         self.model_properties_button.setObjectName(u"model_properties_button")
         self.model_properties_button.setEnabled(False)
 
-        self.model_coloring_form.setWidget(3, QFormLayout.SpanningRole, self.model_properties_button)
+        self.model_coloring_form.setWidget(4, QFormLayout.SpanningRole, self.model_properties_button)
 
         self.model_edges_label = QLabel(self.model_coloring)
         self.model_edges_label.setObjectName(u"model_edges_label")
 
-        self.model_coloring_form.setWidget(4, QFormLayout.LabelRole, self.model_edges_label)
+        self.model_coloring_form.setWidget(5, QFormLayout.LabelRole, self.model_edges_label)
 
         self.model_edges = NoWheelComboBox(self.model_coloring)
         self.model_edges.setObjectName(u"model_edges")
 
-        self.model_coloring_form.setWidget(4, QFormLayout.FieldRole, self.model_edges)
+        self.model_coloring_form.setWidget(5, QFormLayout.FieldRole, self.model_edges)
 
         self.model_background_label = QLabel(self.model_coloring)
         self.model_background_label.setObjectName(u"model_background_label")
 
-        self.model_coloring_form.setWidget(5, QFormLayout.LabelRole, self.model_background_label)
+        self.model_coloring_form.setWidget(6, QFormLayout.LabelRole, self.model_background_label)
 
         self.model_background_controls = QHBoxLayout()
         self.model_background_controls.setObjectName(u"model_background_controls")
@@ -322,7 +332,7 @@ class Ui_ViewerWindow(object):
         self.model_background_controls.addWidget(self.reset_model_background)
 
 
-        self.model_coloring_form.setLayout(5, QFormLayout.FieldRole, self.model_background_controls)
+        self.model_coloring_form.setLayout(6, QFormLayout.FieldRole, self.model_background_controls)
 
 
         self.viewer_controls_layout.addWidget(self.model_coloring)
@@ -675,6 +685,7 @@ class Ui_ViewerWindow(object):
         self.alpha_background_label.setBuddy(self.alpha_background_button)
         self.model_color_mode_label.setBuddy(self.model_color_mode)
         self.color_axis_label.setBuddy(self.color_axis)
+        self.model_light_label.setBuddy(self.model_light_source)
         self.model_material_label.setBuddy(self.model_material_button)
         self.model_edges_label.setBuddy(self.model_edges)
         self.model_background_label.setBuddy(self.model_background_button)
@@ -736,6 +747,7 @@ class Ui_ViewerWindow(object):
 #if QT_CONFIG(tooltip)
         self.color_axis.setToolTip(QCoreApplication.translate("ViewerWindow", u"Use the selected coordinate for colors. Value bounds still apply to Z. Each axis remembers its own color range.", None))
 #endif // QT_CONFIG(tooltip)
+        self.model_light_label.setText(QCoreApplication.translate("ViewerWindow", u"Light source", None))
         self.model_material_label.setText(QCoreApplication.translate("ViewerWindow", u"Material color", None))
         self.model_material_button.setText(QCoreApplication.translate("ViewerWindow", u"Auto\u2026", None))
         self.model_clear_material.setText(QCoreApplication.translate("ViewerWindow", u"\u00d7", None))

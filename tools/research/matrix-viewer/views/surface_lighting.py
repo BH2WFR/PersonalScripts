@@ -1,4 +1,4 @@
-"""Scene-relative movable light and reflective materials for the 3D viewer."""
+"""Scene and camera lights and reflective materials for 3D views."""
 
 import math
 
@@ -6,10 +6,11 @@ import numpy as np
 from numpy.typing import NDArray
 import pyvista as pv
 from scipy.spatial.transform import Rotation
+from vtkmodules.vtkCommonDataModel import vtkPolyData
 from vtkmodules.vtkRenderingCore import vtkActor, vtkCamera
 
 from ..core.data_model import SurfaceData
-from ..core.render_style import FaceEdges, MaterialProperties
+from ..core.render_style import FaceEdges, LightSource, MaterialProperties
 
 DEFAULT_MATERIAL_COLOR = "#77c892"
 DEFAULT_LIGHT_DIRECTION = (0.8, 0.25, 1.2)
@@ -17,22 +18,56 @@ MODEL_RGB = "ModelRGB"
 CELL_COLORS = "EntityColors"
 MESH_CREASE_ANGLE = 45.0
 LIGHT_MARKER_RADIUS = 0.018
+LIGHT_OUTLINE_WIDTH = 2.0
 LIGHT_DEPTH_STEP = 0.04
 
 
 class SurfaceLighting:
-    """Orbit one positional light around the displayed geometry in world coordinates."""
+    """Retain the movable light's position while using camera-relative sources."""
 
     def __init__(self) -> None:
         self.enabled = False
+        self.source = LightSource.POINT
         self.color: str | None = None
         self.properties = MaterialProperties()
         self.light = pv.Light(light_type="scene light", positional=True, cone_angle=180)
-        self.marker = pv.Actor(mapper=pv.DataSetMapper(dataset=pv.Sphere(radius=1.0)))
+        self.headlight = pv.Light(light_type="headlight", positional=False)
+        # Camera-light coordinates put the eye at (0, 0, 1). Raise the
+        # source along view-up to separate the reflection from the view axis.
+        self.camera_point = pv.Light(light_type="camera light", positional=True, cone_angle=180,
+                                     position=(0.0, 0.75, 1.0), focal_point=(0.0, 0.0, 0.0))
+        sphere = pv.Sphere(radius=1.0, theta_resolution=64, phi_resolution=48)
+        self.marker = pv.Actor(mapper=pv.DataSetMapper(dataset=sphere))
         self.marker.prop.color = "red"
-        self.marker.prop.lighting = False
+        # Keep VTK's eye-space normals but give the handle a constant color.
+        self.marker.prop.interpolation = "phong"
+        self.marker.prop.ambient = 1.0
+        self.marker.prop.diffuse = 0.0
+        self.marker.prop.backface_culling = True
+        # Squared facing falls to zero at the silhouette. Its screen gradient
+        # converts that distance to pixels. Only the rim bypasses occlusion.
+        self.marker.GetShaderProperty().AddFragmentShaderReplacement(
+            "//VTK::Light::Impl", True,
+            "  vec3 eye = cameraParallel != 0 ? vec3(0.0, 0.0, 1.0) : normalize(-vertexVC.xyz);\n"
+            "  float facing = dot(normalVCVSOutput, eye);\n"
+            "  float rim = facing * facing;\n"
+            "  float gradient = length(vec2(dFdx(rim), dFdy(rim)));\n"
+            "  gl_FragDepth = rim <= outlineWidth * gradient ? 0.0 : gl_FragCoord.z;\n"
+            "//VTK::Light::Impl", False,
+        )
+        self.set_marker_pixel_ratio(1.0)
         self.marker.UseBoundsOff()
         self.reset()
+
+    def set_marker_pixel_ratio(self, ratio: float) -> None:
+        """Convert the light outline width to framebuffer pixels."""
+        uniforms = self.marker.GetShaderProperty().GetFragmentCustomUniforms()
+        uniforms.SetUniformf("outlineWidth", LIGHT_OUTLINE_WIDTH * ratio)
+
+    @property
+    def movable(self) -> bool:
+        """Whether the red handle and position gestures are active."""
+        return self.enabled and self.source == LightSource.POINT
 
     def reset(self) -> None:
         """Restore the initial light offset, expressed in scene diagonals."""
@@ -81,7 +116,7 @@ class SurfaceLighting:
         return center, diameter or 1.0
 
     def position(self, bounds: NDArray[np.float64] | None) -> None:
-        if bounds is None or not self.enabled:
+        if bounds is None or not self.movable:
             return
         center, diameter = self._scene_dimensions(bounds)
         self.light.focal_point = tuple(center)
@@ -234,9 +269,77 @@ def apply_material_properties(actor: vtkActor, properties: MaterialProperties) -
     actor.GetShaderProperty().GetFragmentCustomUniforms().SetUniformf("viewerFill", properties.fill)
 
 
+# Both camera lights compress bright diffuse colors with one gain for all
+# three channels, then blend in the highlight without clipping the hue.
+_CAMERA_LIGHT_OUTPUT = (
+    "  vec3 lit = diffuseColor * irradiance;\n"
+    "  float peak = max(lit.r, max(lit.g, lit.b));\n"
+    "  float excess = max(peak - knee, 0.0);\n"
+    "  float compressed = knee + excess / (1.0 + excess / (ceiling - knee));\n"
+    "  vec3 base = max(ambientColor, lit * (compressed / max(peak, knee)));\n"
+    "  fragOutput0 = vec4(mix(base, vec3(1.0), clamp(highlight, 0.0, 1.0)), opacity);\n"
+)
+
+
+def _camera_light_shader(source: LightSource) -> str:
+    """Calculate camera lighting in view space, including two-sided PCA normals."""
+    if source == LightSource.HEADLIGHT:
+        # One direction across the viewport, even in perspective.
+        return (
+            "  float facing = clamp(abs(normalVCVSOutput.z), 0.0, 1.0);\n"
+            "  float irradiance = facing + 0.9 * viewerFill * sqrt(facing);\n"
+            "  const float knee = 0.68;\n"
+            "  const float ceiling = 0.93;\n"
+            "  vec3 highlight = specularColor * pow(facing, specularPower) * 0.24;\n"
+        ) + _CAMERA_LIGHT_OUTPUT
+
+    # VTK transforms the single camera light on every render. Use a local
+    # incident ray for each sample and a broad Blinn-Phong reflection.
+    return (
+        "  vec3 eye = cameraParallel != 0 ? vec3(0.0, 0.0, 1.0) : normalize(-vertexVC.xyz);\n"
+        "  vec3 normal = faceforward(normalVCVSOutput, -eye, normalVCVSOutput);\n"
+        "  vec3 lightDir = normalize(lightPositionVC0 - vertexVC.xyz);\n"
+        "  float direct = max(dot(normal, lightDir), 0.0);\n"
+        "  float fill = viewerFill * (0.75 + 0.25 * dot(normal, eye));\n"
+        "  float irradiance = mix(direct, 1.4, fill);\n"
+        "  float alignment = clamp(dot(normal, normalize(lightDir + eye)), 0.0, 1.0);\n"
+        "  vec3 highlight = direct > 0.0 ? specularColor * pow(alignment, specularPower) * 0.75 : vec3(0.0);\n"
+        "  const float knee = 0.90;\n"
+        "  const float ceiling = 1.0;\n"
+    ) + _CAMERA_LIGHT_OUTPUT
+
+
+def apply_light_source(actor: vtkActor, source: LightSource) -> None:
+    """Switch lighting on an existing actor without rebuilding geometry or normals."""
+    shader = actor.GetShaderProperty()
+    if source != LightSource.POINT:
+        shader.AddFragmentShaderReplacement("//VTK::Light::Impl", True, _camera_light_shader(source), False)
+        return
+
+    # Orient point normals toward the eye before VTK evaluates its positional
+    # light. Preserve VTK's geometry-shader renaming when face edges are on.
+    mesh = actor.GetMapper().GetInput()
+    orient = ""
+    if isinstance(mesh, vtkPolyData) and not mesh.GetNumberOfPolys() and mesh.GetNumberOfPoints() >= 3:
+        orient = ("  vec3 towardEye = cameraParallel != 0 ? vec3(0.0, 0.0, 1.0) : -vertexVC.xyz;\n"
+                  "  if (dot(normalVCVSOutput, towardEye) < 0.0) normalVCVSOutput = -normalVCVSOutput;\n")
+    shader.AddFragmentShaderReplacement(
+        "//VTK::Light::Impl", True, orient +
+        "  vec3 fillEye = cameraParallel != 0 ? vec3(0.0, 0.0, 1.0) : normalize(-vertexVC.xyz);\n"
+        "  float fillWeight = viewerFill * (0.5 + 0.5 * abs(dot(normalVCVSOutput, fillEye)));\n"
+        "//VTK::Light::Impl", False,
+    )
+    # Fill only the unused diffuse range, retaining the single highlight.
+    shader.AddFragmentShaderReplacement(
+        "ambientColor + diffuse + specular", False,
+        "mix(max(ambientColor, mix(diffuse, diffuseColor, fillWeight)), "
+        "vec3(1.0), clamp(specular, 0.0, 1.0))", False,
+    )
+
+
 def apply_glossy_material(actor: vtkActor, mesh: pv.PolyData, color: str | None,
                           *, properties: MaterialProperties = MaterialProperties(), preserve_creases: bool = True,
-                          use_color_map: bool = False) -> None:
+                          use_color_map: bool = False, source: LightSource = LightSource.POINT) -> None:
     """Light polygons or local XYZ tangent planes, optionally retaining the mapper's scalar colors."""
     mapper = actor.GetMapper()
     # Keep normals on the mapper's concrete geometry. The scalar-selection
@@ -264,36 +367,8 @@ def apply_glossy_material(actor: vtkActor, mesh: pv.PolyData, color: str | None,
             pca.SetNormalOrientationToAsComputed()
             pca.Update()
             normals = pca.GetOutput().GetPointData().GetNormals()
-        # Orient the transformed normal toward the eye before VTK evaluates
-        # its positional light. Camera and axis changes then need no new PCA.
-        actor.GetShaderProperty().AddFragmentShaderReplacement(
-            "//VTK::Normal::Impl", True,
-            "//VTK::Normal::Impl\n"
-            "  vec3 towardEye = cameraParallel != 0 ? vec3(0.0, 0.0, 1.0) : -vertexVC.xyz;\n"
-            "  if (dot(normalVCVSOutput, towardEye) < 0.0) normalVCVSOutput = -normalVCVSOutput;\n",
-            False,
-        )
     else:
         prop.SetRenderPointsAsSpheres(True)
-    if prop.GetLighting():
-        apply_material_properties(actor, properties)
-        shader = actor.GetShaderProperty()
-        # A broad camera-facing fill is strongest on front-facing surfaces
-        # and half as strong at grazing angles. Use VTK's final eye-space
-        # normal, including its geometry-shader rename when edges are on.
-        shader.AddFragmentShaderReplacement(
-            "//VTK::Light::Impl", True,
-            "  vec3 fillEye = cameraParallel != 0 ? vec3(0.0, 0.0, 1.0) : normalize(-vertexVC.xyz);\n"
-            "  float fillWeight = viewerFill * (0.5 + 0.5 * abs(dot(normalVCVSOutput, fillEye)));\n"
-            "//VTK::Light::Impl", False,
-        )
-        # Fill only the unused diffuse range, leaving fully lit faces and
-        # the movable light's single highlight intact. Ambient stays a floor.
-        shader.AddFragmentShaderReplacement(
-            "ambientColor + diffuse + specular", False,
-            "mix(max(ambientColor, mix(diffuse, diffuseColor, fillWeight)), "
-            "vec3(1.0), clamp(specular, 0.0, 1.0))", False,
-        )
     if normals is not None:
         mesh.GetPointData().SetNormals(normals)
     if use_color_map:
@@ -303,3 +378,6 @@ def apply_glossy_material(actor: vtkActor, mesh: pv.PolyData, color: str | None,
     else:
         mapper.SetInputDataObject(_material_mesh(mesh))
         set_material_color(actor, color)
+    if prop.GetLighting():
+        apply_material_properties(actor, properties)
+        apply_light_source(actor, source)
