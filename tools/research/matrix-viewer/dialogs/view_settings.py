@@ -120,7 +120,7 @@ class ViewSettingsDialog(QtWidgets.QDialog, Ui_ViewSettingsDialog):
                     if item.visible and item.frame is not None and item.frame.surface is not None]
         glossy_available = any(surface.glossy_eligible for surface in surfaces)
         coloring = window.surface_view.coloring
-        glossy = glossy_available and coloring == SurfaceColoring.GLOSSY
+        glossy = glossy_available and coloring.glossy
         original = coloring == SurfaceColoring.ORIGINAL
         colored_model = any(surface.has_model_colors for surface in surfaces)
         polygons = any(surface.lines is not None and surface.faces.size > 0 for surface in surfaces)
@@ -128,9 +128,12 @@ class ViewSettingsDialog(QtWidgets.QDialog, Ui_ViewSettingsDialog):
         window.mesh_lines.setVisible(lines)
         with QtCore.QSignalBlocker(window.mesh_lines):
             window.mesh_lines.setChecked(window.surface_view.show_mesh_lines)
-        window.glossy_material.setEnabled(glossy_available)
-        with QtCore.QSignalBlocker(window.glossy_material):
-            window.glossy_material.setChecked(glossy)
+        window.glossy_color_map.setVisible(not overlay and glossy_available)
+        for control, choice in ((window.glossy_material, SurfaceColoring.GLOSSY),
+                                (window.glossy_color_map, SurfaceColoring.SCALAR_GLOSSY)):
+            control.setEnabled(glossy_available)
+            with QtCore.QSignalBlocker(control):
+                control.setChecked(glossy and coloring == choice)
         window.sync_model_color_mode(overlay=overlay, colored=colored_model)
         window.original_colors.setVisible(colored_model)
         with QtCore.QSignalBlocker(window.original_colors):
@@ -143,12 +146,12 @@ class ViewSettingsDialog(QtWidgets.QDialog, Ui_ViewSettingsDialog):
             combo.setEnabled(ready and polygons and
                              (overlay or window.surface_style.currentText() == SurfaceStyle.SURFACE))
         window.model_coloring.setEnabled(ready and glossy_available)
-        coordinate_colors = ready and mode == ViewMode.POINTS and not overlay and coloring == SurfaceColoring.SCALAR
+        coordinate_colors = ready and mode == ViewMode.POINTS and not overlay and coloring.uses_color_map
         window.color_axis.setEnabled(coordinate_colors)
         window.settings_color_axis.setEnabled(coordinate_colors)
         active_surface = entry.frame.surface if entry is not None and entry.frame is not None else None
         editable = ready and glossy and active_surface is not None and active_surface.glossy_eligible
-        window._sync_material_controls(editable)
+        window._sync_material_controls(editable and not coloring.uses_color_map)
         wires_only = (active_surface is not None and active_surface.lines is not None and
                       active_surface.lines.size > 0 and active_surface.faces.size == 0 and
                       window.surface_view.show_mesh_lines and window.surface_style.currentText() == SurfaceStyle.SURFACE)
@@ -184,7 +187,7 @@ class ViewSettingsDialog(QtWidgets.QDialog, Ui_ViewSettingsDialog):
         # original colors; overlay color/opacity belong to the active entry.
         window.display_box.setVisible(spatial and not overlay)
         window.display_box.setEnabled(ready and entry is not None and entry.frame is not None
-                                      and not entry.frame.composite and not (mode == ViewMode.POINTS and (glossy or original)))
+                                      and not entry.frame.composite and (mode != ViewMode.POINTS or coloring.uses_color_map))
         window.overlay_appearance.setVisible(overlay)
         window.overlay_appearance.setEnabled(ready)
         window.layer_color.setEnabled(not (entry and entry.frame and entry.frame.composite)

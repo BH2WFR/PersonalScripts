@@ -94,6 +94,11 @@ class Ui_SurfaceSettings(object):
 
         self.surface.setLayout(6, QFormLayout.FieldRole, self.material_controls)
 
+        self.glossy_color_map = QCheckBox(SurfaceSettings)
+        self.glossy_color_map.setObjectName(u"glossy_color_map")
+
+        self.surface.setWidget(7, QFormLayout.LabelRole, self.glossy_color_map)
+
         self.material_properties_button = QPushButton(SurfaceSettings)
         self.material_properties_button.setObjectName(u"material_properties_button")
         self.material_properties_button.setEnabled(False)
@@ -162,6 +167,10 @@ class Ui_SurfaceSettings(object):
 #endif // QT_CONFIG(accessibility)
 #if QT_CONFIG(tooltip)
         self.clear_material.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Restore original colors or the default material.", None))
+#endif // QT_CONFIG(tooltip)
+        self.glossy_color_map.setText(QCoreApplication.translate("SurfaceSettings", u"Glossy color map", None))
+#if QT_CONFIG(tooltip)
+        self.glossy_color_map.setToolTip(QCoreApplication.translate("SurfaceSettings", u"Light the selected coordinate or matrix value color map using the glossy material settings. The color bar shows the colors before lighting.", None))
 #endif // QT_CONFIG(tooltip)
         self.material_properties_button.setText(QCoreApplication.translate("SurfaceSettings", u"Material properties\u2026", None))
         self.original_colors.setText(QCoreApplication.translate("SurfaceSettings", u"Original colors (unlit)", None))

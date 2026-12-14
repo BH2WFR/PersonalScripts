@@ -117,11 +117,22 @@ class ImageStyle(StrEnum):
 
 
 class SurfaceColoring(StrEnum):
-    """Choose scalar mapping, unlit source colors or a reflective material."""
+    """Choose a base color source and whether to apply material lighting."""
 
     SCALAR = "Coordinate colors"
+    SCALAR_GLOSSY = "Coordinate colors (glossy)"
     ORIGINAL = "Original colors (unlit)"
     GLOSSY = "Glossy material"
+
+    @property
+    def uses_color_map(self) -> bool:
+        """Map coordinates or matrix values through the active color scale."""
+        return self in (SurfaceColoring.SCALAR, SurfaceColoring.SCALAR_GLOSSY)
+
+    @property
+    def glossy(self) -> bool:
+        """Use the movable light and editable material properties."""
+        return self in (SurfaceColoring.GLOSSY, SurfaceColoring.SCALAR_GLOSSY)
 
 
 @dataclass(frozen=True)

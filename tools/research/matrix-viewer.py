@@ -256,8 +256,10 @@ View settings buttons beside the plot tabs/profile open one live appearance
 dialog with 1D, 2D, 3D, Colors and Markers pages. Opening settings never changes
 the visible plot tab or computes derivatives. Color-range reset leaves data
 bounds intact. The sidebar retains interpretation, index/value crops, sampling
-and overlay alignment. XYZ clouds and meshes offer coordinate coloring,
-unlit original colors when available, and glossy material. Coordinate layout
+and overlay alignment. XYZ clouds and meshes offer coordinate coloring with
+optional glossy lighting, unlit original colors when available, and glossy
+material. Glossy color maps retain the unlit legend and ignore material color
+overrides. Overlays keep their per-layer color sources. Coordinate layout
 below the coloring controls allows reordering XYZ. The storage direction
 appears for XYZ tables only when both directions are possible.
 X, Y and Z remember separate color ranges. Value
@@ -312,7 +314,7 @@ Images expose source channels, stored bit depth, weighted luminance and the
 arithmetic mean of R/G/B. Images with alpha also offer grayscale composited
 over a per-channel background (default white) in source units. For MA images
 the original M channel supplies grayscale without alpha. Scalar channels
-support Z coloring and glossy materials. Composite RGB/RGBA/M/MA views keep
+support Z coloring with optional glossy lighting. Composite RGB/RGBA/M/MA views keep
 image colors in 2D and 3D. Image loading prints decoder diagnostics.
 Monochrome images hide RGB color. All images offer RGBA modes only when a
 source alpha channel exists; RGB images never acquire a synthetic A channel.

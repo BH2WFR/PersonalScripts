@@ -45,7 +45,7 @@ from pyvistaqt import QtInteractor
 from vtkmodules.vtkRenderingCore import vtkActor, vtkCellPicker, vtkPropPicker
 from vtkmodules.vtkCommonMath import vtkMatrix4x4
 from vtkmodules.vtkCommonDataModel import vtkPlane
-from vtkmodules.vtkCommonCore import vtkDoubleArray, vtkStringArray
+from vtkmodules.vtkCommonCore import vtkDataArray, vtkDoubleArray, vtkStringArray
 
 from ..core.data_model import (DEFAULT_CLIP_COLOR, LUMINANCE_WEIGHTS, ColorArray, FilterMode, FloatArray,
                                Frame, SurfaceData, format_sample, sample_cloud, sample_grid)
@@ -691,6 +691,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._profile_actor: vtkActor | None = None
         self._clip_actors: list[vtkActor] = []
         self._glossy_actors: dict[int | None, list[vtkActor]] = {}
+        self._point_normals: tuple[SurfaceData, vtkDataArray] | None = None
         self._material_preview: dict[int | None, MaterialProperties] = {}
         self._colored_caps: list[pv.PolyData] = []
         self.clip_color = DEFAULT_CLIP_COLOR
@@ -855,17 +856,17 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
     @property
     def show_mesh_lines(self) -> bool:
         """Line visibility for the current 3D coloring mode."""
-        return self._mesh_lines_by_glossy[self.coloring == SurfaceColoring.GLOSSY]
+        return self._mesh_lines_by_glossy[self.coloring.glossy]
 
     def set_mesh_lines(self, visible: bool) -> None:
-        self._mesh_lines_by_glossy[self.coloring == SurfaceColoring.GLOSSY] = visible
+        self._mesh_lines_by_glossy[self.coloring.glossy] = visible
         self._layer_signature = ()
 
     def set_material_color(self, color: str | None) -> None:
         """Recolor the current single surface without rebuilding its normals."""
         material = self.canvas.material
         material.color = color
-        if self._layers or not material.enabled:
+        if self._layers or not material.enabled or self.coloring.uses_color_map:
             return
         for actor in (self._surface_actor, *self._clip_actors):
             if actor is not None and not (self.highlight_clipped and actor in self._clip_actors):
@@ -934,8 +935,9 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         material = self.canvas.material
         self.canvas._light_wheel_anchor = None
         self._glossy_actors.clear()
+        self._point_normals = None
         self.canvas.clear()
-        material.enabled = self.coloring == SurfaceColoring.GLOSSY and glossy_eligible
+        material.enabled = self.coloring.glossy and glossy_eligible
         if material.enabled:
             self.canvas.renderer.add_light(material.light)
             self.canvas.renderer.AddActor(material.marker)
@@ -969,11 +971,12 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._layer_signature = ()
         self._layer_profiles.clear()
         self.canvas.layers.clear()
+        previous_normals = self._point_normals
         self._clear_scene(surface.glossy_eligible and len(surface.points) > 0)
         self.z_range_label.set_limits(None)
         material = self.canvas.material
         original = self.coloring == SurfaceColoring.ORIGINAL and surface.has_model_colors
-        self._color_limits = None if frame.composite or material.enabled or original else levels
+        self._color_limits = levels if self.coloring.uses_color_map and not frame.composite else None
         cloud = frame.point_coordinates is not None
         self.color_range_label.title = f"Color range ({color_axis.name})" if cloud else "Color range"
         self.color_range_label.set_limits(self._color_limits)
@@ -1015,7 +1018,14 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
                     show_scalar_bar=self._color_limits is not None, reset_camera=False, render=False,
                     scalar_bar_args=bar_args,
                 )
+                # Recoloring an unchanged point sample does not change its tangent
+                # planes. Clipping can split or reorder samples, so skip that case.
+                cache_normals = material.enabled and points and remaining is mesh and not caps
+                if cache_normals and previous_normals is not None and previous_normals[0] is surface:
+                    remaining.GetPointData().SetNormals(previous_normals[1])
                 self._apply_model_style(actor, remaining, surface, material.color)
+                if cache_normals and (normals := remaining.GetPointData().GetNormals()) is not None:
+                    self._point_normals = (surface, normals)
                 actor.SetScale(1, 1, z_scale)
                 self._surface_actor = actor
                 self.canvas.picker.AddPickList(actor)
@@ -1208,7 +1218,8 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             uid = layer.uid if layer else None
             stored = layer.material_properties if layer else self.canvas.material.properties
             properties = self._material_preview.get(uid, stored)
-            apply_glossy_material(actor, mesh, color, properties=properties, preserve_creases=model)
+            apply_glossy_material(actor, mesh, color, properties=properties, preserve_creases=model,
+                                  use_color_map=self.coloring.uses_color_map)
             if actor.GetProperty().GetLighting():
                 self._glossy_actors.setdefault(uid, []).append(actor)
         elif self.coloring == SurfaceColoring.ORIGINAL and surface.has_model_colors:
@@ -1225,7 +1236,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             if colors.shape[1] == 4 and np.all(colors[:, 3] == 255):
                 colors = np.ascontiguousarray(colors[:, :3])
             mesh.point_data[SOURCE_COLOR_FIELD] = colors
-        elif self.coloring != SurfaceColoring.SCALAR and surface.has_model_colors:
+        elif not self.coloring.uses_color_map and surface.has_model_colors:
             attach_model_colors(mesh, surface)
         return mesh, points
 

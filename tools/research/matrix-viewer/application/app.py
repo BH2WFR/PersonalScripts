@@ -447,6 +447,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.surface_style.addItems([style.value for style in SurfaceStyle])
         self.surface_style.currentIndexChanged.connect(self._presentation_changed)
         self.glossy_material = surface_settings_ui.glossy_material
+        self.glossy_color_map = surface_settings_ui.glossy_color_map
         self.original_colors = surface_settings_ui.original_colors
         for mode in (SurfaceColoring.SCALAR, SurfaceColoring.GLOSSY):
             self.model_color_mode.addItem(mode.value, mode.value)
@@ -471,6 +472,8 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             clear_button.clicked.connect(lambda: self._set_material_color(None))
         self.glossy_material.toggled.connect(lambda on: self._set_surface_coloring(
             SurfaceColoring.GLOSSY if on else SurfaceColoring.SCALAR))
+        self.glossy_color_map.toggled.connect(lambda on: self._set_surface_coloring(
+            SurfaceColoring.SCALAR_GLOSSY if on else SurfaceColoring.SCALAR))
         self.original_colors.toggled.connect(lambda on: self._set_surface_coloring(
             SurfaceColoring.ORIGINAL if on else SurfaceColoring.SCALAR))
         self.model_color_mode.currentIndexChanged.connect(
@@ -540,6 +543,13 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         with QtCore.QSignalBlocker(combo):
             scalar = SurfaceColoring.SCALAR.value
             combo.setItemText(combo.findData(scalar), "Solid colors" if overlay else scalar)
+            mapped = SurfaceColoring.SCALAR_GLOSSY.value
+            index = combo.findData(mapped)
+            if not overlay and index < 0:
+                combo.insertItem(1, mapped, mapped)
+                combo.setItemData(1, self.glossy_color_map.toolTip(), tooltip)
+            elif overlay and index >= 0:
+                combo.removeItem(index)
             original = SurfaceColoring.ORIGINAL.value
             index = combo.findData(original)
             if colored and index < 0:
@@ -1801,7 +1811,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         """
         levels = self._color_levels(automatic)
         if (not self.color_range_lock.isChecked() or self.frame is None or self.frame.composite
-                or (self.frame.point_coordinates is not None and self.surface_view.coloring != SurfaceColoring.SCALAR)):
+                or (self.frame.point_coordinates is not None and not self.surface_view.coloring.uses_color_map)):
             return levels
         previous = self._locked_color_limits.get(self.active_color_axis)
         if not np.any(self.frame.valid):

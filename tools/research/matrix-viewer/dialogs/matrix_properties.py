@@ -52,10 +52,14 @@ def capture_view_properties(window: "ChannelWindow", entry: MatrixEntry) -> View
     frame = entry.frame
     if frame is None or entry.document.is_text or entry.selection.mode not in (ViewMode.MATRIX, ViewMode.POINTS):
         return ViewProperties()
-    glossy = frame.surface is not None and frame.surface.glossy_eligible and window.glossy_material.isChecked()
+    coloring = window.surface_view.coloring
+    glossy = frame.surface is not None and frame.surface.glossy_eligible and coloring.glossy
+    mapped_glossy = glossy and coloring.uses_color_map
     original = frame.surface is not None and frame.surface.has_model_colors and window.original_colors.isChecked()
     mapping = ("Original image colors" if frame.composite else
                "Original model colors (unlit)" if original else
+               "Coordinate colors (glossy)" if mapped_glossy and entry.selection.mode == ViewMode.POINTS else
+               "2D image / 3D View (glossy)" if mapped_glossy else
                "None" if glossy and entry.selection.mode == ViewMode.POINTS else
                "2D image only" if glossy else "2D image / 3D View")
     color_rows: list[tuple[str, str]] = [("Scalar color mapping", mapping),
@@ -71,7 +75,8 @@ def capture_view_properties(window: "ChannelWindow", entry: MatrixEntry) -> View
             properties = state.material_properties
             if entry.selection.mode == ViewMode.MATRIX and material is None:
                 material = entry.color
-        color_rows.append(("3D glossy material", material or "Auto (source colors or default material)"))
+        base_color = window.colormap.currentText() if mapped_glossy else material or "Auto (source colors or default material)"
+        color_rows.append(("3D glossy material", base_color))
         color_rows.extend((("Ambient", f"{properties.ambient:.0%}"), ("Diffuse", f"{properties.diffuse:.0%}"),
                            ("Specular", f"{properties.specular:.0%}"), ("Shininess", str(properties.shininess)),
                            ("Fill light", f"{properties.fill:.0%}")))
@@ -83,7 +88,7 @@ def capture_view_properties(window: "ChannelWindow", entry: MatrixEntry) -> View
         color_rows.append(("Current color range", "Not applicable: original image colors"))
     elif original:
         color_rows.append(("Current color range", "Not applicable: original model colors"))
-    elif glossy and entry.selection.mode == ViewMode.POINTS:
+    elif glossy and not mapped_glossy and entry.selection.mode == ViewMode.POINTS:
         color_rows.append(("Current color range", "Not applicable: glossy material"))
     elif window._overlay():
         color_rows.append(("Current color range", "Not applicable: solid-color overlay"))

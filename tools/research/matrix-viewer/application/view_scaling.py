@@ -36,7 +36,6 @@ from pyqtgraph.graphicsItems.ViewBox.ViewBox import ViewBox
 from utils.qt_button_icons import ButtonIcon
 from ..core.coordinates import Axis as Axis
 from ..core.data_model import ViewMode
-from ..core.render_style import SurfaceColoring
 from ..views.figure_export import FigureView
 from ..views.image_view import IMAGE_FIT_PADDING
 from ..views.surface_view import MAX_AXIS_SCALE, MIN_AXIS_SCALE
@@ -405,7 +404,7 @@ class ViewScaling(QtCore.QObject):
         entry = window._entry()
         return (entry is not None and entry.visible and entry.frame is not None
                 and entry.selection.mode in (ViewMode.MATRIX, ViewMode.POINTS)
-                and not (entry.selection.mode == ViewMode.POINTS and window.surface_view.coloring != SurfaceColoring.SCALAR)
+                and (entry.selection.mode != ViewMode.POINTS or window.surface_view.coloring.uses_color_map)
                 and not entry.frame.composite and not window._overlay()
                 and window.controls.isEnabled() and window.matrix_box.isEnabled())
 

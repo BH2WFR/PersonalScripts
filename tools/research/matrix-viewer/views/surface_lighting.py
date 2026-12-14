@@ -235,8 +235,9 @@ def apply_material_properties(actor: vtkActor, properties: MaterialProperties) -
 
 
 def apply_glossy_material(actor: vtkActor, mesh: pv.PolyData, color: str | None,
-                          *, properties: MaterialProperties = MaterialProperties(), preserve_creases: bool = True) -> None:
-    """Light actual polygon normals or local tangent planes of unconnected XYZ samples."""
+                          *, properties: MaterialProperties = MaterialProperties(), preserve_creases: bool = True,
+                          use_color_map: bool = False) -> None:
+    """Light polygons or local XYZ tangent planes, optionally retaining the mapper's scalar colors."""
     mapper = actor.GetMapper()
     # Keep normals on the mapper's concrete geometry. The scalar-selection
     # pipeline created by add_mesh can otherwise replace its output on render.
@@ -253,15 +254,16 @@ def apply_glossy_material(actor: vtkActor, mesh: pv.PolyData, color: str | None,
         # Curve segments have no surface normal.
         prop.LightingOff()
     elif mesh.n_points >= 3:
-        from vtkmodules.vtkFiltersPoints import vtkPCANormalEstimation
+        if mesh.GetPointData().GetNormals() is None:
+            from vtkmodules.vtkFiltersPoints import vtkPCANormalEstimation
 
-        pca = vtkPCANormalEstimation()
-        pca.SetInputData(mesh)
-        pca.SetSampleSize(min(20, mesh.n_points))
-        # Isolated samples have a tangent plane but no intrinsic front face.
-        pca.SetNormalOrientationToAsComputed()
-        pca.Update()
-        normals = pca.GetOutput().GetPointData().GetNormals()
+            pca = vtkPCANormalEstimation()
+            pca.SetInputData(mesh)
+            pca.SetSampleSize(min(20, mesh.n_points))
+            # Isolated samples have a tangent plane but no intrinsic front face.
+            pca.SetNormalOrientationToAsComputed()
+            pca.Update()
+            normals = pca.GetOutput().GetPointData().GetNormals()
         # Orient the transformed normal toward the eye before VTK evaluates
         # its positional light. Camera and axis changes then need no new PCA.
         actor.GetShaderProperty().AddFragmentShaderReplacement(
@@ -294,5 +296,10 @@ def apply_glossy_material(actor: vtkActor, mesh: pv.PolyData, color: str | None,
         )
     if normals is not None:
         mesh.GetPointData().SetNormals(normals)
-    mapper.SetInputDataObject(_material_mesh(mesh))
-    set_material_color(actor, color)
+    if use_color_map:
+        # Keep the selected point field, lookup table and legend bound by add_mesh.
+        mapper.SetInputDataObject(mesh)
+        prop.SetSpecularColor(1, 1, 1)
+    else:
+        mapper.SetInputDataObject(_material_mesh(mesh))
+        set_material_color(actor, color)

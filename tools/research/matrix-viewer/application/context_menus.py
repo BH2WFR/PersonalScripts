@@ -385,14 +385,16 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
                   checked=lock.isChecked(), enabled=lock.isEnabled())
         colors.menuAction().setToolTip("The active channel shares its color range across 2D and 3D. The 3D background is independent.")
         overlay = window._overlay()
-        glossy = view == FigureView.SURFACE and window.glossy_material.isChecked()
+        glossy = view == FigureView.SURFACE and window.surface_view.coloring.glossy
         original = view == FigureView.SURFACE and window.original_colors.isChecked()
         if view == FigureView.SURFACE and window.glossy_material.isEnabled():
             colors.addSection("3D lighting")
             if not window.original_colors.isHidden():
                 self._add(colors, window.original_colors.text(), window.original_colors.toggle, checked=original)
-            action = self._add(colors, "Glossy material", window.glossy_material.toggle, checked=glossy)
-            action.setToolTip(window.glossy_material.toolTip())
+            for control in (window.glossy_material, window.glossy_color_map):
+                if not control.isHidden():
+                    action = self._add(colors, control.text(), control.toggle, checked=control.isChecked())
+                    action.setToolTip(control.toolTip())
             if not window.face_edges.isHidden():
                 self._combo_menu(colors, "Face edges", window.face_edges)
             if not window.mesh_lines.isHidden():
@@ -408,13 +410,14 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
             self._add(colors, "Reset light position", window.surface_view.reset_light, enabled=glossy)
         colors.addSection("Scalar colors")
         scalar = active is not None and active.frame is not None and not active.frame.composite
+        mapped = not overlay and scalar and (view == FigureView.IMAGE or window.surface_view.coloring.uses_color_map)
         if view == FigureView.SURFACE and active is not None and active.selection.mode == ViewMode.POINTS:
-            self._combo_menu(colors, window.color_axis_label.text(), window.color_axis, not glossy and not overlay)
-        self._combo_menu(colors, "Color map", window.colormap, not glossy and not original and not overlay and scalar)
+            self._combo_menu(colors, window.color_axis_label.text(), window.color_axis, mapped)
+        self._combo_menu(colors, "Color map", window.colormap, mapped)
         self._add(colors, "Color range…", partial(window.scaling.show_for, view),
-                  enabled=not glossy and window.scaling.color_available())
+                  enabled=mapped and window.scaling.color_available())
         self._add(colors, "Lock color range (2D / 3D, expand only)", window.color_range_lock.toggle,
-                  enabled=not glossy and window.scaling.color_available(), checked=window.color_range_lock.isChecked())
+                  enabled=mapped and window.scaling.color_available(), checked=window.color_range_lock.isChecked())
         colors.addSection("Overlay")
         color = self._add(colors, "Solid color…", window._choose_layer_color,
                           enabled=overlay and window.layer_color.isEnabled())
