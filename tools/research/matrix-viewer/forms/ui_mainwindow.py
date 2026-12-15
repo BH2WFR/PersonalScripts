@@ -17,8 +17,9 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QApplication, QComboBox, QFormLayout, QGroupBox,
     QHBoxLayout, QLabel, QLineEdit, QMainWindow,
-    QPushButton, QScrollArea, QSizePolicy, QSpacerItem,
-    QSplitter, QToolButton, QVBoxLayout, QWidget)
+    QPushButton, QScrollArea, QSizePolicy, QSlider,
+    QSpacerItem, QSplitter, QToolButton, QVBoxLayout,
+    QWidget)
 
 from ..views.viewer_panel import ViewerPanel
 from utils.qt_widgets import (NoWheelComboBox, NoWheelDoubleSpinBox, NoWheelSpinBox)
@@ -278,31 +279,43 @@ class Ui_ViewerWindow(object):
 
         self.model_coloring_form.setWidget(2, QFormLayout.FieldRole, self.model_light_source)
 
-        self.model_material_label = QLabel(self.model_coloring)
-        self.model_material_label.setObjectName(u"model_material_label")
+        self.model_shininess_label = QLabel(self.model_coloring)
+        self.model_shininess_label.setObjectName(u"model_shininess_label")
 
-        self.model_coloring_form.setWidget(3, QFormLayout.LabelRole, self.model_material_label)
+        self.model_coloring_form.setWidget(3, QFormLayout.LabelRole, self.model_shininess_label)
 
-        self.model_material_controls = QHBoxLayout()
-        self.model_material_controls.setObjectName(u"model_material_controls")
-        self.model_material_button = QPushButton(self.model_coloring)
-        self.model_material_button.setObjectName(u"model_material_button")
+        self.model_shininess_row = QHBoxLayout()
+        self.model_shininess_row.setObjectName(u"model_shininess_row")
+        self.model_shininess_slider = QSlider(self.model_coloring)
+        self.model_shininess_slider.setObjectName(u"model_shininess_slider")
+        self.model_shininess_slider.setOrientation(Qt.Horizontal)
 
-        self.model_material_controls.addWidget(self.model_material_button)
+        self.model_shininess_row.addWidget(self.model_shininess_slider)
 
-        self.model_clear_material = QToolButton(self.model_coloring)
-        self.model_clear_material.setObjectName(u"model_clear_material")
+        self.model_shininess = NoWheelSpinBox(self.model_coloring)
+        self.model_shininess.setObjectName(u"model_shininess")
 
-        self.model_material_controls.addWidget(self.model_clear_material)
+        self.model_shininess_row.addWidget(self.model_shininess)
 
 
-        self.model_coloring_form.setLayout(3, QFormLayout.FieldRole, self.model_material_controls)
+        self.model_coloring_form.setLayout(3, QFormLayout.FieldRole, self.model_shininess_row)
+
+        self.model_property_buttons = QHBoxLayout()
+        self.model_property_buttons.setObjectName(u"model_property_buttons")
+        self.model_light_button = QPushButton(self.model_coloring)
+        self.model_light_button.setObjectName(u"model_light_button")
+        self.model_light_button.setEnabled(False)
+
+        self.model_property_buttons.addWidget(self.model_light_button)
 
         self.model_properties_button = QPushButton(self.model_coloring)
         self.model_properties_button.setObjectName(u"model_properties_button")
         self.model_properties_button.setEnabled(False)
 
-        self.model_coloring_form.setWidget(4, QFormLayout.SpanningRole, self.model_properties_button)
+        self.model_property_buttons.addWidget(self.model_properties_button)
+
+
+        self.model_coloring_form.setLayout(4, QFormLayout.SpanningRole, self.model_property_buttons)
 
         self.model_edges_label = QLabel(self.model_coloring)
         self.model_edges_label.setObjectName(u"model_edges_label")
@@ -314,87 +327,79 @@ class Ui_ViewerWindow(object):
 
         self.model_coloring_form.setWidget(5, QFormLayout.FieldRole, self.model_edges)
 
-        self.model_background_label = QLabel(self.model_coloring)
-        self.model_background_label.setObjectName(u"model_background_label")
-
-        self.model_coloring_form.setWidget(6, QFormLayout.LabelRole, self.model_background_label)
-
-        self.model_background_controls = QHBoxLayout()
-        self.model_background_controls.setObjectName(u"model_background_controls")
-        self.model_background_button = QPushButton(self.model_coloring)
-        self.model_background_button.setObjectName(u"model_background_button")
-
-        self.model_background_controls.addWidget(self.model_background_button)
-
-        self.reset_model_background = QToolButton(self.model_coloring)
-        self.reset_model_background.setObjectName(u"reset_model_background")
-
-        self.model_background_controls.addWidget(self.reset_model_background)
-
-
-        self.model_coloring_form.setLayout(6, QFormLayout.FieldRole, self.model_background_controls)
-
 
         self.viewer_controls_layout.addWidget(self.model_coloring)
 
         self.coordinate_box = QGroupBox(self.controls)
         self.coordinate_box.setObjectName(u"coordinate_box")
-        self.viewer_controls_coordinate_form = QFormLayout(self.coordinate_box)
-        self.viewer_controls_coordinate_form.setObjectName(u"viewer_controls_coordinate_form")
-        self.viewer_controls_coordinates_stored_in_label = QLabel(self.coordinate_box)
-        self.viewer_controls_coordinates_stored_in_label.setObjectName(u"viewer_controls_coordinates_stored_in_label")
-
-        self.viewer_controls_coordinate_form.setWidget(0, QFormLayout.LabelRole, self.viewer_controls_coordinates_stored_in_label)
-
-        self.coordinate_axis = NoWheelComboBox(self.coordinate_box)
-        self.coordinate_axis.setObjectName(u"coordinate_axis")
-
-        self.viewer_controls_coordinate_form.setWidget(0, QFormLayout.FieldRole, self.coordinate_axis)
-
+        self.coordinate_layout = QVBoxLayout(self.coordinate_box)
+        self.coordinate_layout.setSpacing(3)
+        self.coordinate_layout.setObjectName(u"coordinate_layout")
+        self.coordinate_row = QHBoxLayout()
+        self.coordinate_row.setSpacing(3)
+        self.coordinate_row.setObjectName(u"coordinate_row")
         self.coord_x_label = QLabel(self.coordinate_box)
         self.coord_x_label.setObjectName(u"coord_x_label")
 
-        self.viewer_controls_coordinate_form.setWidget(1, QFormLayout.LabelRole, self.coord_x_label)
+        self.coordinate_row.addWidget(self.coord_x_label)
 
         self.coord_x = NoWheelComboBox(self.coordinate_box)
         self.coord_x.setObjectName(u"coord_x")
 
-        self.viewer_controls_coordinate_form.setWidget(1, QFormLayout.FieldRole, self.coord_x)
+        self.coordinate_row.addWidget(self.coord_x)
 
         self.coord_y_label = QLabel(self.coordinate_box)
         self.coord_y_label.setObjectName(u"coord_y_label")
 
-        self.viewer_controls_coordinate_form.setWidget(2, QFormLayout.LabelRole, self.coord_y_label)
+        self.coordinate_row.addWidget(self.coord_y_label)
 
         self.coord_y = NoWheelComboBox(self.coordinate_box)
         self.coord_y.setObjectName(u"coord_y")
 
-        self.viewer_controls_coordinate_form.setWidget(2, QFormLayout.FieldRole, self.coord_y)
+        self.coordinate_row.addWidget(self.coord_y)
 
         self.coord_z_label = QLabel(self.coordinate_box)
         self.coord_z_label.setObjectName(u"coord_z_label")
 
-        self.viewer_controls_coordinate_form.setWidget(3, QFormLayout.LabelRole, self.coord_z_label)
+        self.coordinate_row.addWidget(self.coord_z_label)
 
         self.coord_z = NoWheelComboBox(self.coordinate_box)
         self.coord_z.setObjectName(u"coord_z")
 
-        self.viewer_controls_coordinate_form.setWidget(3, QFormLayout.FieldRole, self.coord_z)
+        self.coordinate_row.addWidget(self.coord_z)
 
-        self.viewer_controls_swap = QPushButton(self.coordinate_box)
+        self.viewer_controls_swap = QToolButton(self.coordinate_box)
         self.viewer_controls_swap.setObjectName(u"viewer_controls_swap")
 
-        self.viewer_controls_coordinate_form.setWidget(4, QFormLayout.SpanningRole, self.viewer_controls_swap)
+        self.coordinate_row.addWidget(self.viewer_controls_swap)
+
+        self.coordinate_row.setStretch(1, 1)
+        self.coordinate_row.setStretch(3, 1)
+        self.coordinate_row.setStretch(5, 1)
+
+        self.coordinate_layout.addLayout(self.coordinate_row)
+
+        self.coordinate_options_row = QHBoxLayout()
+        self.coordinate_options_row.setObjectName(u"coordinate_options_row")
+        self.coordinate_axis = NoWheelComboBox(self.coordinate_box)
+        self.coordinate_axis.setObjectName(u"coordinate_axis")
+
+        self.coordinate_options_row.addWidget(self.coordinate_axis)
 
         self.point_color_range_label = QLabel(self.coordinate_box)
         self.point_color_range_label.setObjectName(u"point_color_range_label")
 
-        self.viewer_controls_coordinate_form.setWidget(5, QFormLayout.LabelRole, self.point_color_range_label)
+        self.coordinate_options_row.addWidget(self.point_color_range_label)
 
         self.point_color_range = NoWheelComboBox(self.coordinate_box)
         self.point_color_range.setObjectName(u"point_color_range")
 
-        self.viewer_controls_coordinate_form.setWidget(5, QFormLayout.FieldRole, self.point_color_range)
+        self.coordinate_options_row.addWidget(self.point_color_range)
+
+        self.coordinate_options_row.setStretch(0, 1)
+        self.coordinate_options_row.setStretch(2, 1)
+
+        self.coordinate_layout.addLayout(self.coordinate_options_row)
 
 
         self.viewer_controls_layout.addWidget(self.coordinate_box)
@@ -686,10 +691,8 @@ class Ui_ViewerWindow(object):
         self.model_color_mode_label.setBuddy(self.model_color_mode)
         self.color_axis_label.setBuddy(self.color_axis)
         self.model_light_label.setBuddy(self.model_light_source)
-        self.model_material_label.setBuddy(self.model_material_button)
+        self.model_shininess_label.setBuddy(self.model_shininess)
         self.model_edges_label.setBuddy(self.model_edges)
-        self.model_background_label.setBuddy(self.model_background_button)
-        self.viewer_controls_coordinates_stored_in_label.setBuddy(self.coordinate_axis)
         self.coord_x_label.setBuddy(self.coord_x)
         self.coord_y_label.setBuddy(self.coord_y)
         self.coord_z_label.setBuddy(self.coord_z)
@@ -741,46 +744,53 @@ class Ui_ViewerWindow(object):
         self.reset_alpha_background.setToolTip(QCoreApplication.translate("ViewerWindow", u"Restore the white background.", None))
 #endif // QT_CONFIG(tooltip)
         self.slice_box.setTitle(QCoreApplication.translate("ViewerWindow", u"Other-axis slices", None))
-        self.model_coloring.setTitle(QCoreApplication.translate("ViewerWindow", u"3D model coloring", None))
+        self.model_coloring.setTitle(QCoreApplication.translate("ViewerWindow", u"3D color and lighting", None))
         self.model_color_mode_label.setText(QCoreApplication.translate("ViewerWindow", u"Color mode", None))
         self.color_axis_label.setText(QCoreApplication.translate("ViewerWindow", u"Color by which coordinate", None))
 #if QT_CONFIG(tooltip)
         self.color_axis.setToolTip(QCoreApplication.translate("ViewerWindow", u"Use the selected coordinate for colors. Value bounds still apply to Z. Each axis remembers its own color range.", None))
 #endif // QT_CONFIG(tooltip)
         self.model_light_label.setText(QCoreApplication.translate("ViewerWindow", u"Light source", None))
-        self.model_material_label.setText(QCoreApplication.translate("ViewerWindow", u"Material color", None))
-        self.model_material_button.setText(QCoreApplication.translate("ViewerWindow", u"Auto\u2026", None))
-        self.model_clear_material.setText(QCoreApplication.translate("ViewerWindow", u"\u00d7", None))
+#if QT_CONFIG(tooltip)
+        self.model_light_source.setToolTip(QCoreApplication.translate("ViewerWindow", u"Switch the scene light. Open Light properties to adjust intensity and position.", None))
+#endif // QT_CONFIG(tooltip)
+        self.model_shininess_label.setText(QCoreApplication.translate("ViewerWindow", u"Shininess", None))
 #if QT_CONFIG(accessibility)
-        self.model_clear_material.setAccessibleName(QCoreApplication.translate("ViewerWindow", u"Clear material color", None))
+        self.model_shininess_slider.setAccessibleName(QCoreApplication.translate("ViewerWindow", u"Shininess", None))
 #endif // QT_CONFIG(accessibility)
 #if QT_CONFIG(tooltip)
-        self.model_clear_material.setToolTip(QCoreApplication.translate("ViewerWindow", u"Restore original colors or the default material.", None))
+        self.model_shininess_slider.setToolTip(QCoreApplication.translate("ViewerWindow", u"Higher values concentrate the selected material's highlight into a smaller area.", None))
+#endif // QT_CONFIG(tooltip)
+        self.model_light_button.setText(QCoreApplication.translate("ViewerWindow", u"Light properties\u2026", None))
+#if QT_CONFIG(tooltip)
+        self.model_light_button.setToolTip(QCoreApplication.translate("ViewerWindow", u"Adjust the light source, intensity and position for the scene.", None))
 #endif // QT_CONFIG(tooltip)
         self.model_properties_button.setText(QCoreApplication.translate("ViewerWindow", u"Material properties\u2026", None))
 #if QT_CONFIG(tooltip)
-        self.model_properties_button.setToolTip(QCoreApplication.translate("ViewerWindow", u"Adjust ambient, diffuse and specular reflection and shininess for this channel.", None))
+        self.model_properties_button.setToolTip(QCoreApplication.translate("ViewerWindow", u"Adjust the selected channel's color and reflection for this session.", None))
 #endif // QT_CONFIG(tooltip)
         self.model_edges_label.setText(QCoreApplication.translate("ViewerWindow", u"Face edges", None))
 #if QT_CONFIG(tooltip)
         self.model_edges.setToolTip(QCoreApplication.translate("ViewerWindow", u"Outline polygons in black or the inverse of the local color in any coloring mode.", None))
 #endif // QT_CONFIG(tooltip)
-        self.model_background_label.setText(QCoreApplication.translate("ViewerWindow", u"3D background", None))
-        self.model_background_button.setText(QCoreApplication.translate("ViewerWindow", u"#C0C0C0", None))
-#if QT_CONFIG(tooltip)
-        self.model_background_button.setToolTip(QCoreApplication.translate("ViewerWindow", u"Choose the background color for all 3D views in this window.", None))
-#endif // QT_CONFIG(tooltip)
-        self.reset_model_background.setText(QCoreApplication.translate("ViewerWindow", u"Reset", None))
-#if QT_CONFIG(tooltip)
-        self.reset_model_background.setToolTip(QCoreApplication.translate("ViewerWindow", u"Restore the default gray 3D background.", None))
-#endif // QT_CONFIG(tooltip)
         self.coordinate_box.setTitle(QCoreApplication.translate("ViewerWindow", u"Coordinate layout", None))
-        self.viewer_controls_coordinates_stored_in_label.setText(QCoreApplication.translate("ViewerWindow", u"Coordinates stored in", None))
         self.coord_x_label.setText(QCoreApplication.translate("ViewerWindow", u"X", None))
         self.coord_y_label.setText(QCoreApplication.translate("ViewerWindow", u"Y", None))
         self.coord_z_label.setText(QCoreApplication.translate("ViewerWindow", u"Z", None))
-        self.viewer_controls_swap.setText(QCoreApplication.translate("ViewerWindow", u"Swap X / Y", None))
-        self.point_color_range_label.setText(QCoreApplication.translate("ViewerWindow", u"Color range", None))
+        self.viewer_controls_swap.setText(QCoreApplication.translate("ViewerWindow", u"X \u2194 Y", None))
+#if QT_CONFIG(accessibility)
+        self.viewer_controls_swap.setAccessibleName(QCoreApplication.translate("ViewerWindow", u"Swap X / Y", None))
+#endif // QT_CONFIG(accessibility)
+#if QT_CONFIG(tooltip)
+        self.viewer_controls_swap.setToolTip(QCoreApplication.translate("ViewerWindow", u"Swap X and Y coordinates", None))
+#endif // QT_CONFIG(tooltip)
+#if QT_CONFIG(accessibility)
+        self.coordinate_axis.setAccessibleName(QCoreApplication.translate("ViewerWindow", u"Coordinates stored in", None))
+#endif // QT_CONFIG(accessibility)
+#if QT_CONFIG(tooltip)
+        self.coordinate_axis.setToolTip(QCoreApplication.translate("ViewerWindow", u"Columns store one point per row. Rows store one point per column.", None))
+#endif // QT_CONFIG(tooltip)
+        self.point_color_range_label.setText(QCoreApplication.translate("ViewerWindow", u"RGB", None))
         self.crop_box.setTitle(QCoreApplication.translate("ViewerWindow", u"Crop by source index (inclusive)", None))
         self.crop_x_fields_label.setText(QCoreApplication.translate("ViewerWindow", u"X range", None))
         self.crop_x_to.setText(QCoreApplication.translate("ViewerWindow", u"to", None))

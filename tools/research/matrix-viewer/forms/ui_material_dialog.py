@@ -16,8 +16,8 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QDialog, QDialogButtonBox,
-    QGridLayout, QLabel, QSizePolicy, QSlider,
-    QWidget)
+    QGridLayout, QLabel, QPushButton, QSizePolicy,
+    QSlider, QWidget)
 
 from utils.qt_widgets import NoWheelSpinBox
 
@@ -107,11 +107,26 @@ class Ui_MaterialDialog(object):
 
         self.controls.addWidget(self.fill, 4, 2, 1, 1)
 
+        self.material_label = QLabel(MaterialDialog)
+        self.material_label.setObjectName(u"material_label")
+
+        self.controls.addWidget(self.material_label, 5, 0, 1, 1)
+
+        self.material_color_button = QPushButton(MaterialDialog)
+        self.material_color_button.setObjectName(u"material_color_button")
+
+        self.controls.addWidget(self.material_color_button, 5, 1, 1, 1)
+
+        self.clear_material = QPushButton(MaterialDialog)
+        self.clear_material.setObjectName(u"clear_material")
+
+        self.controls.addWidget(self.clear_material, 5, 2, 1, 1)
+
         self.buttons = QDialogButtonBox(MaterialDialog)
         self.buttons.setObjectName(u"buttons")
         self.buttons.setStandardButtons(QDialogButtonBox.Cancel|QDialogButtonBox.Ok|QDialogButtonBox.RestoreDefaults)
 
-        self.controls.addWidget(self.buttons, 5, 0, 1, 3)
+        self.controls.addWidget(self.buttons, 6, 0, 1, 3)
 
         self.controls.setColumnStretch(1, 1)
 #if QT_CONFIG(shortcut)
@@ -120,6 +135,7 @@ class Ui_MaterialDialog(object):
         self.specular_label.setBuddy(self.specular)
         self.shininess_label.setBuddy(self.shininess)
         self.fill_label.setBuddy(self.fill)
+        self.material_label.setBuddy(self.material_color_button)
 #endif // QT_CONFIG(shortcut)
 
         self.retranslateUi(MaterialDialog)
@@ -163,6 +179,15 @@ class Ui_MaterialDialog(object):
 #endif // QT_CONFIG(accessibility)
 #if QT_CONFIG(tooltip)
         self.fill_slider.setToolTip(QCoreApplication.translate("MaterialDialog", u"Lift shadows with soft light from the camera without adding a second highlight. Set to zero to use only the selected light and ambient floor.", None))
+#endif // QT_CONFIG(tooltip)
+        self.material_label.setText(QCoreApplication.translate("MaterialDialog", u"Material color", None))
+        self.material_color_button.setText(QCoreApplication.translate("MaterialDialog", u"Auto\u2026", None))
+#if QT_CONFIG(tooltip)
+        self.material_color_button.setToolTip(QCoreApplication.translate("MaterialDialog", u"Choose a uniform color for this channel. Auto uses source colors when available.", None))
+#endif // QT_CONFIG(tooltip)
+        self.clear_material.setText(QCoreApplication.translate("MaterialDialog", u"Clear", None))
+#if QT_CONFIG(tooltip)
+        self.clear_material.setToolTip(QCoreApplication.translate("MaterialDialog", u"Restore the original colors or the default material.", None))
 #endif // QT_CONFIG(tooltip)
     # retranslateUi
 

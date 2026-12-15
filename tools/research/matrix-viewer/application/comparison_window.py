@@ -8,7 +8,7 @@ from ..core.coordinates import Axis
 from ..core.data_model import ViewMode
 from ..views.plot_support import pyside_graphics_view
 from ..views.qt_widgets import NoWheelComboBox
-from ..core.render_style import SurfaceColoring
+from ..core.surface_profiles import SurfaceProfile
 from ..core.workspace import MatrixEntry, active_channel
 from ..views.channel_navigation import ChannelView
 from .channel_window import ChannelWindow
@@ -23,7 +23,7 @@ class ComparisonSnapshot:
     group_uid: int
     active_uid: int
     theme: str
-    surface_background: str
+    surface_defaults: dict[ViewMode, SurfaceProfile]
     pan_limit: bool
     zoom_limit: bool
     endpoint_ticks: bool
@@ -31,10 +31,8 @@ class ComparisonSnapshot:
     y_histories: tuple[tuple[float, float] | None, ...]
     z_lock: bool
     z_history: tuple[float, float] | None
-    color_lock: bool
-    color_history: dict[Axis, tuple[float, float]]
+    color_range_locks: dict[Axis | None, tuple[float, float] | None]
     split: tuple[int, ...]
-    overlay_coloring: SurfaceColoring
 
 
 class ComparisonWindow(ChannelWindow):
@@ -86,7 +84,7 @@ class ComparisonWindow(ChannelWindow):
         back = bar.addAction("Open in main window")
         back.triggered.connect(self.open_in_main)
         self.theme.setCurrentText(snapshot.theme)
-        self.set_surface_background(snapshot.surface_background)
+        self.surface_state.defaults = snapshot.surface_defaults.copy()
         for lock in self.appearance_locks.values():
             lock.setChecked(False)
         self.scaling.navigation.pan = snapshot.pan_limit
@@ -97,10 +95,9 @@ class ComparisonWindow(ChannelWindow):
             local.bounds = source_history
         self.scaling.set_z_range_lock(snapshot.z_lock)
         self.surface_view._locked_z_range = snapshot.z_history
-        self.color_range_lock.setChecked(snapshot.color_lock)
-        self._locked_color_limits = snapshot.color_history
+        self.color_range_locks = snapshot.color_range_locks.copy()
+        self.color_range_lock.setChecked(self.active_color_scope in self.color_range_locks)
         self._matrix_split = list(snapshot.split)
-        self._overlay_coloring = snapshot.overlay_coloring
         self.session.import_snapshot(snapshot.members)
         self.session.reference_uid = snapshot.active_uid
 

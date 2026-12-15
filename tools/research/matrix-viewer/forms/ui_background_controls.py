@@ -67,7 +67,13 @@ class Ui_BackgroundControls(object):
     def retranslateUi(self, BackgroundControls):
         self.plot_background_label.setText(QCoreApplication.translate("BackgroundControls", u"1D / 2D background", None))
         self.surface_background_label.setText(QCoreApplication.translate("BackgroundControls", u"3D background", None))
-        self.surface_background_button.setText(QCoreApplication.translate("BackgroundControls", u"#C0C0C0", None))
+#if QT_CONFIG(tooltip)
+        self.surface_background_button.setToolTip(QCoreApplication.translate("BackgroundControls", u"Matrix surfaces and 3D geometry remember separate backgrounds.", None))
+#endif // QT_CONFIG(tooltip)
+        self.surface_background_button.setText(QCoreApplication.translate("BackgroundControls", u"#FFFFFF", None))
+#if QT_CONFIG(tooltip)
+        self.reset_surface_background.setToolTip(QCoreApplication.translate("BackgroundControls", u"Restore white for matrix surfaces or deep blue for point clouds and models.", None))
+#endif // QT_CONFIG(tooltip)
         self.reset_surface_background.setText(QCoreApplication.translate("BackgroundControls", u"Reset", None))
         pass
     # retranslateUi

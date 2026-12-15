@@ -55,6 +55,10 @@ class NavigationViewBox(ViewBox):
         super().__init__()
         self.sigResized.connect(self._reflow_sample_size)
 
+    def data_bounds(self) -> PlotBounds | None:
+        """Return displayed data bounds independently of the current pan and zoom."""
+        return self._navigation_bounds()
+
     def set_sample_size(self, dx: float, dy: float | None) -> None:
         """Set coordinates per physical pixel, keeping the center as axis labels reflow."""
         view = self.getViewWidget()

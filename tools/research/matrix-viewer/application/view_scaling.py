@@ -398,24 +398,31 @@ class ViewScaling(QtCore.QObject):
             dialog.exec()
             dialog.deleteLater()
 
-    def color_available(self) -> bool:
-        """Allow scalar color editing only for the visible active matrix/channel."""
+    def color_available(self, view: FigureView | None = None) -> bool:
+        """Offer range controls only when the requested view uses a scalar color map."""
         window = self.window
         entry = window._entry()
-        return (entry is not None and entry.visible and entry.frame is not None
-                and entry.selection.mode in (ViewMode.MATRIX, ViewMode.POINTS)
-                and (entry.selection.mode != ViewMode.POINTS or window.surface_view.coloring.uses_color_map)
-                and not entry.frame.composite and not window._overlay()
-                and window.controls.isEnabled() and window.matrix_box.isEnabled())
+        if (entry is None or not entry.visible or entry.frame is None or entry.frame.composite
+                or window._overlay() or not window.controls.isEnabled() or not window.matrix_box.isEnabled()):
+            return False
+        if view is None:
+            if window.tabs.currentIndex() not in (0, 1):
+                return False
+            view = FigureView.SURFACE if window.tabs.currentIndex() == 1 else FigureView.IMAGE
+        if view == FigureView.IMAGE:
+            return entry.selection.mode == ViewMode.MATRIX
+        return (view == FigureView.SURFACE and entry.selection.mode in (ViewMode.MATRIX, ViewMode.POINTS)
+                and window.surface_view.coloring.uses_color_map)
 
-    def set_color_range(self, lower: float | None, upper: float | None) -> None:
-        """Apply shared 2D/3D color bounds; None restores the automatic endpoint.
+    def set_color_range(self, lower: float | None, upper: float | None, *, view: FigureView | None = None) -> None:
+        """Apply bounds for the requested view. None restores an automatic endpoint.
 
+        A settings dialog can edit the 2D scale while a material-only 3D tab is active.
         Invalid bounds raise ValueError before changing widgets or renderers.
         Color settings stay with the active channel and never alter its samples.
         """
         entry = self.window._entry()
-        if not self.color_available() or entry is None or entry.frame is None:
+        if not self.color_available(view) or entry is None or entry.frame is None:
             return
         automatic = entry.frame.color_limits(self.window.active_color_axis)
         low = automatic[0] if lower is None else lower
@@ -531,7 +538,6 @@ class ScalingDialog(QtWidgets.QDialog, Ui_ScalingDialog):
         self.color_lock.toggled.connect(self._color_lock_changed)
         self.effective_color_extents = self._range_label()
         color_layout.addWidget(self.effective_color_extents, 5, 0, 1, 4)
-        self.color_box.setVisible(view in (FigureView.IMAGE, FigureView.SURFACE))
         buttons = self.form_buttons
         buttons.rejected.connect(self.reject)
         self._refresh()
@@ -575,14 +581,15 @@ class ScalingDialog(QtWidgets.QDialog, Ui_ScalingDialog):
         return (min(low for low, _ in ranges), max(high for _, high in ranges)) if ranges else None
 
     def _refresh(self) -> None:
-        self.color_box.setEnabled(self.controller.color_available())
+        mapped = self.controller.color_available(self.view)
+        self.color_box.setVisible(mapped)
         self.color_minimum.setText(self.controller.window.color_low.text())
         self.color_maximum.setText(self.controller.window.color_high.text())
         entry = self.controller.window._entry()
         axis = self.controller.window.active_color_axis
         if entry is not None and entry.selection.mode == ViewMode.POINTS:
             self.color_box.setTitle(f"Color scale ({axis.name} coordinate)")
-        color_bounds = (entry.frame.color_limits(axis) if self.controller.color_available()
+        color_bounds = (entry.frame.color_limits(axis) if mapped
                         and entry is not None and entry.frame is not None else None)
         self._show_extents(self.color_extents, "Automatic color range", color_bounds)
         self._refresh_color_lock()
@@ -627,12 +634,11 @@ class ScalingDialog(QtWidgets.QDialog, Ui_ScalingDialog):
             self.color_lock.setChecked(window.color_range_lock.isChecked())
         entry = window._entry()
         levels = None
-        if self.controller.color_available() and entry is not None and entry.frame is not None:
+        if self.controller.color_available(self.view) and entry is not None and entry.frame is not None:
             try:
                 axis = window.active_color_axis
                 levels = window._color_levels(entry.frame.color_limits(axis))
-                if window.color_range_lock.isChecked():
-                    levels = window._locked_color_limits.get(axis, levels)
+                levels = window.color_range_locks.get(window.active_color_scope) or levels
             except ValueError:
                 pass
         self._show_extents(self.effective_color_extents, "Displayed color range", levels)
@@ -649,14 +655,14 @@ class ScalingDialog(QtWidgets.QDialog, Ui_ScalingDialog):
     def _apply_colors(self) -> None:
         try:
             low, high = self.color_minimum.text().strip(), self.color_maximum.text().strip()
-            self.controller.set_color_range(float(low) if low else None, float(high) if high else None)
+            self.controller.set_color_range(float(low) if low else None, float(high) if high else None, view=self.view)
         except ValueError as exc:
             QtWidgets.QMessageBox.warning(self, "Invalid color range", str(exc))
             return
         self._refresh()
 
     def _auto_colors(self) -> None:
-        self.controller.set_color_range(None, None)
+        self.controller.set_color_range(None, None, view=self.view)
         self._refresh()
 
     def _apply_geometry(self) -> None:

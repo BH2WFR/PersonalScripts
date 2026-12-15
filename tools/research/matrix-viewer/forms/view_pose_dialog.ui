@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>ViewPoseDialog</class>
+ <widget class="QDialog" name="ViewPoseDialog">
+  <property name="windowTitle"><string>View parameters</string></property>
+  <layout class="QVBoxLayout" name="main_layout">
+   <item><widget class="QGroupBox" name="position_box">
+    <property name="title"><string>Position and zoom</string></property>
+    <layout class="QGridLayout" name="position_grid">
+     <item row="0" column="1"><widget class="QLabel" name="x_label"><property name="text"><string>X</string></property></widget></item>
+     <item row="0" column="2"><widget class="QLabel" name="y_label"><property name="text"><string>Y</string></property></widget></item>
+     <item row="0" column="3"><widget class="QLabel" name="z_label"><property name="text"><string>Z</string></property></widget></item>
+     <item row="1" column="0"><widget class="QLabel" name="center_label"><property name="text"><string>Center</string></property></widget></item>
+     <item row="1" column="1"><widget class="QLineEdit" name="center_x"><property name="accessibleName"><string>Center X</string></property></widget></item>
+     <item row="1" column="2"><widget class="QLineEdit" name="center_y"><property name="accessibleName"><string>Center Y</string></property></widget></item>
+     <item row="1" column="3"><widget class="QLineEdit" name="center_z"><property name="accessibleName"><string>Center Z</string></property></widget></item>
+     <item row="2" column="0"><widget class="QLabel" name="zoom_label"><property name="text"><string>Zoom (×)</string></property></widget></item>
+     <item row="2" column="1"><widget class="QLineEdit" name="zoom_x"><property name="accessibleName"><string>Zoom X</string></property></widget></item>
+     <item row="2" column="2"><widget class="QLineEdit" name="zoom_y"><property name="accessibleName"><string>Zoom Y</string></property></widget></item>
+     <item row="2" column="3"><widget class="QCheckBox" name="parallel"><property name="text"><string>Orthographic projection</string></property></widget></item>
+    </layout>
+   </widget></item>
+   <item><widget class="QGroupBox" name="camera_box">
+    <property name="title"><string>Camera</string></property>
+    <layout class="QGridLayout" name="camera_grid">
+     <item row="0" column="0"><widget class="QRadioButton" name="by_angle"><property name="text"><string>Angles and distance</string></property><property name="checked"><bool>true</bool></property></widget></item>
+     <item row="0" column="1"><widget class="QLabel" name="azimuth_label"><property name="text"><string>Azimuth (°)</string></property></widget></item>
+     <item row="0" column="2"><widget class="QLabel" name="elevation_label"><property name="text"><string>Elevation (°)</string></property></widget></item>
+     <item row="0" column="3"><widget class="QLabel" name="distance_label"><property name="text"><string>Distance</string></property></widget></item>
+     <item row="1" column="1"><widget class="QLineEdit" name="azimuth"><property name="accessibleName"><string>azimuth</string></property></widget></item>
+     <item row="1" column="2"><widget class="QLineEdit" name="elevation"><property name="accessibleName"><string>elevation</string></property></widget></item>
+     <item row="1" column="3"><widget class="QLineEdit" name="distance"><property name="accessibleName"><string>distance</string></property></widget></item>
+     <item row="2" column="0"><widget class="QRadioButton" name="by_position"><property name="text"><string>Camera position</string></property></widget></item>
+     <item row="2" column="1"><widget class="QLabel" name="eye_x_label"><property name="text"><string>X</string></property></widget></item>
+     <item row="2" column="2"><widget class="QLabel" name="eye_y_label"><property name="text"><string>Y</string></property></widget></item>
+     <item row="2" column="3"><widget class="QLabel" name="eye_z_label"><property name="text"><string>Z</string></property></widget></item>
+     <item row="3" column="1"><widget class="QLineEdit" name="eye_x"><property name="accessibleName"><string>Camera X</string></property></widget></item>
+     <item row="3" column="2"><widget class="QLineEdit" name="eye_y"><property name="accessibleName"><string>Camera Y</string></property></widget></item>
+     <item row="3" column="3"><widget class="QLineEdit" name="eye_z"><property name="accessibleName"><string>Camera Z</string></property></widget></item>
+     <item row="4" column="0"><widget class="QLabel" name="roll_label"><property name="text"><string>Roll (°)</string></property></widget></item>
+     <item row="4" column="1"><widget class="QLineEdit" name="roll"><property name="accessibleName"><string>Roll</string></property></widget></item>
+    </layout>
+   </widget></item>
+   <item><widget class="QLabel" name="readout">
+    <property name="textInteractionFlags"><set>Qt::TextSelectableByMouse</set></property>
+    <property name="textFormat"><enum>Qt::PlainText</enum></property>
+   </widget></item>
+   <item><widget class="QLabel" name="hint">
+    <property name="wordWrap"><bool>true</bool></property>
+   </widget></item>
+   <item><layout class="QHBoxLayout" name="clipboard_row">
+   <item><widget class="QPushButton" name="copy_button">
+    <property name="text"><string>Copy view</string></property>
+    <property name="toolTip"><string>Copy the values in this editor as text.</string></property>
+   </widget></item>
+   <item><widget class="QPushButton" name="paste_button">
+    <property name="text"><string>Paste view</string></property>
+    <property name="toolTip"><string>Load the exact plot ranges or camera in displayed coordinates.</string></property>
+   </widget></item>
+   <item><widget class="QPushButton" name="relative_button">
+    <property name="text"><string>Paste relative</string></property>
+    <property name="toolTip"><string>Scale pan and zoom with the target data, keeping camera angles.</string></property>
+   </widget></item>
+   <item><widget class="QPushButton" name="current_button">
+    <property name="text"><string>Read current</string></property>
+    <property name="toolTip"><string>Reload the current view and discard unapplied edits.</string></property>
+   </widget></item>
+   </layout></item>
+   <item><widget class="QDialogButtonBox" name="buttons">
+    <property name="standardButtons"><set>QDialogButtonBox::Apply|QDialogButtonBox::Cancel|QDialogButtonBox::Ok</set></property>
+   </widget></item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

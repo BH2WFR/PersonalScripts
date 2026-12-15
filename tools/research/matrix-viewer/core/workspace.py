@@ -16,8 +16,9 @@ from .data_model import (BoolArray, Component, Crop, Document, FloatArray, Frame
                          OpeningMode, Selection, ViewMode, select_image_member)
 from .coordinates import AxisMap
 from .value_markers import MarkerStyle
-from .render_style import (DEFAULT_DASH_SCALE, DEFAULT_LINE_WIDTH, DEFAULT_POINT_SIZE, CurveStyle, FaceEdges,
-                           ImageStyle, LightSource, LineStyle, MaterialProperties, PointShape, SurfaceColoring, SurfaceStyle)
+from .render_style import (DEFAULT_DASH_SCALE, DEFAULT_LINE_WIDTH, DEFAULT_POINT_SIZE, CurveStyle,
+                           ImageStyle, LineStyle, MaterialProperties, PointShape, SurfaceStyle)
+from .surface_profiles import SURFACE_DEFAULTS, SurfaceProfile
 
 COLORS: tuple[str, ...] = ("#e53935", "#1976d2", "#279638", "#ab47bc", "#ef8c00", "#00a6a6", "#bc557f")
 CHANNEL_COLORS: dict[ImageMember, str] = {
@@ -86,16 +87,9 @@ class PlotPresentation:
     image_equal_xy: bool | None
     signal_equal_xy: bool
     derivative_equal_xy: bool
-    material_color: str | None
-    light_offset: tuple[float, float, float]
-    mesh_lines: tuple[bool, bool]
-    parallel: bool
     axis_scale: tuple[float, float, float]
     equal_xy: bool
     z_range: tuple[float, float] | None
-    face_edges: FaceEdges = FaceEdges.OFF
-    material_properties: MaterialProperties = MaterialProperties()
-    light_source: LightSource = LightSource.POINT
 
 
 @dataclass(eq=False)
@@ -124,12 +118,23 @@ class MatrixEntry:
     matrix_uid: int = 0
     image_key: str | None = None
     align_z: Alignment = Alignment.ORIGINAL
-    surface_coloring: SurfaceColoring = SurfaceColoring.SCALAR
+    surface_profiles: dict[ViewMode, SurfaceProfile] = field(default_factory=dict)
     presentation: PlotPresentation | None = None
     raw_column_width: int | None = None
     raw_hexadecimal: bool = False
     manual_ranges: dict[str, PlotRange] = field(default_factory=dict)
     is_workspace_copy: bool = False
+
+    @property
+    def surface_profile(self) -> SurfaceProfile:
+        """Return the style of the current interpretation, including for overlay layers."""
+        mode = self.selection.mode
+        return self.surface_profiles.get(mode) or SURFACE_DEFAULTS.get(mode, SURFACE_DEFAULTS[ViewMode.MATRIX])
+
+    @surface_profile.setter
+    def surface_profile(self, profile: SurfaceProfile) -> None:
+        # Copies used for comparisons and duplicates may share the previous mapping.
+        self.surface_profiles = {**self.surface_profiles, self.selection.mode: profile}
 
     @property
     def channel_label(self) -> str:

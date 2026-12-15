@@ -55,7 +55,7 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 from utils.qt_button_icons import ButtonIcon
 from utils.qt_styles import color_swatch_icon
-from utils.qt_widgets import configure_qt_application
+from utils.qt_widgets import configure_qt_application, on_layout_metrics_change
 
 from .jobs import Job, JobKind
 from ..core.coordinates import Axis, AxisCoordinates
@@ -70,13 +70,12 @@ from ..dialogs.image_export_dialog import ImageExportDialog, ImageExportSettings
 from ..formats.exporting import (ExportFormat, ExportLayout, ExportOptions, ExportSnapshot, ExportTarget,
                                 image_export_error, output_paths, prepare_export)
 from ..views.qt_widgets import NoWheelSpinBox
-from ..core.render_style import (DEFAULT_POINT_SIZE, FaceEdges, ImageStyle, LightSource, SurfaceColoring, SurfaceStyle,
+from ..core.render_style import (DEFAULT_POINT_SIZE, ImageStyle, SurfaceStyle,
                                 MIN_POINT_SIZE, MAX_POINT_SIZE)
 from ..core.grid_sampling import AUTO_EDGE
 from ..core.cloud_sampling import AUTO_POINTS
-from ..views.surface_lighting import DEFAULT_MATERIAL_COLOR
 from ..views.surface_view import (DEFAULT_PROFILE_COLOR, DEFAULT_PROFILE_LIFT,
-                           DEFAULT_SECTION_OPACITY, DEFAULT_SURFACE_BACKGROUND, ProfileStyle, SurfaceView)
+                           DEFAULT_SECTION_OPACITY, ProfileStyle, SurfaceView)
 from ..core.value_markers import DEFAULT_MARKER_SIZE, MAX_MARKER_SIZE, MIN_MARKER_SIZE, MarkerStyle, NonfiniteKind
 from ..forms.ui_background_controls import Ui_BackgroundControls
 from ..forms.ui_color_settings import Ui_ColorSettings
@@ -219,9 +218,11 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self._reset_pending = True
         self._surface_dirty = True
         self._surface_reset = True
-        self._locked_color_limits: dict[Axis, tuple[float, float]] = {}
-        self.color_ranges: dict[Axis, tuple[str, str]] = {}
-        self.active_color_axis = Axis.Z
+        # None identifies ordinary scalar values. A present lock with no
+        # bounds is waiting for the first finite frame in that scope.
+        self.active_color_scope: Axis | None = None
+        self.color_range_locks: dict[Axis | None, tuple[float, float] | None] = {}
+        self.color_ranges: dict[Axis | None, tuple[str, str]] = {}
         self._serial = 0
         self._latest: dict[JobKind, int] = {}
         self._jobs: dict[int, Job] = {}
@@ -324,6 +325,10 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.point_color_range.currentIndexChanged.connect(self._schedule_frame)
         self.coordinate_columns = [self.coord_x, self.coord_y, self.coord_z]
         self.coordinate_labels = [self.coord_x_label, self.coord_y_label, self.coord_z_label]
+        # The initial empty combo hint is much wider than a single digit.
+        for combo in (self.coordinate_axis, *self.coordinate_columns, self.point_color_range):
+            combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
+        on_layout_metrics_change(self.coordinate_box, self._fit_coordinate_controls)
         for combo in self.coordinate_columns:
             combo.currentIndexChanged.connect(self._schedule_frame)
         swap = self.viewer_controls_swap
@@ -429,13 +434,6 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.theme.currentIndexChanged.connect(self._theme_changed)
         self.surface_background_button = background_controls_ui.surface_background_button
         self.reset_surface_background = background_controls_ui.reset_surface_background
-        self.surface_background_button.setToolTip(self.model_background_button.toolTip())
-        self.reset_surface_background.setToolTip(self.reset_model_background.toolTip())
-        for button in (self.surface_background_button, self.model_background_button):
-            button.clicked.connect(self._choose_surface_background)
-        for reset in (self.reset_surface_background, self.reset_model_background):
-            reset.clicked.connect(lambda: self.set_surface_background(DEFAULT_SURFACE_BACKGROUND))
-        self.set_surface_background(DEFAULT_SURFACE_BACKGROUND)
         reset_limits = color_settings_ui.reset_limits
         self.reset_limits_button = reset_limits
         reset_limits.clicked.connect(self._reset_color_limits)
@@ -445,45 +443,14 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         surface_settings_ui.setupUi(surface_box)
         self.surface_style = surface_settings_ui.surface_style
         self.surface_style.addItems([style.value for style in SurfaceStyle])
-        self.surface_style.currentIndexChanged.connect(self._presentation_changed)
-        self.glossy_material = surface_settings_ui.glossy_material
-        self.glossy_color_map = surface_settings_ui.glossy_color_map
-        self.original_colors = surface_settings_ui.original_colors
-        for mode in (SurfaceColoring.SCALAR, SurfaceColoring.GLOSSY):
-            self.model_color_mode.addItem(mode.value, mode.value)
-        self.model_color_mode.setItemData(self.model_color_mode.findData(SurfaceColoring.GLOSSY.value),
-                                          self.glossy_material.toolTip(), QtCore.Qt.ItemDataRole.ToolTipRole)
+        self.settings_color_mode = surface_settings_ui.color_mode
         self.face_edges = surface_settings_ui.face_edges
         self.face_edges.setToolTip(self.model_edges.toolTip())
         self.surface_form = surface_settings_ui.surface
-        self.light_source = surface_settings_ui.light_source
-        self.model_light_source.setToolTip(self.light_source.toolTip())
-        for combo in (self.model_light_source, self.light_source):
-            combo.addItems([source.value for source in LightSource])
-            combo.currentTextChanged.connect(self._set_light_source)
-        for combo in (self.model_edges, self.face_edges):
-            combo.addItems([item.value for item in FaceEdges])
-            combo.currentTextChanged.connect(self._set_face_edges)
+        self.light_properties_button = surface_settings_ui.light_properties_button
         self.mesh_lines = surface_settings_ui.mesh_lines
-        self.mesh_lines.setChecked(self.surface_view.show_mesh_lines)
-        self.mesh_lines.toggled.connect(self._set_mesh_lines)
-        self.material_color_button = surface_settings_ui.material_color_button
         self.material_properties_button = surface_settings_ui.material_properties_button
         self.material_properties_button.setToolTip(self.model_properties_button.toolTip())
-        self.clear_material = surface_settings_ui.clear_material
-        self.model_material_button.setToolTip(self.material_color_button.toolTip())
-        self.model_material_button.clicked.connect(self._choose_material_color)
-        for clear_button in (self.clear_material, self.model_clear_material):
-            clear_button.clicked.connect(lambda: self._set_material_color(None))
-        self.glossy_material.toggled.connect(lambda on: self._set_surface_coloring(
-            SurfaceColoring.GLOSSY if on else SurfaceColoring.SCALAR))
-        self.glossy_color_map.toggled.connect(lambda on: self._set_surface_coloring(
-            SurfaceColoring.SCALAR_GLOSSY if on else SurfaceColoring.SCALAR))
-        self.original_colors.toggled.connect(lambda on: self._set_surface_coloring(
-            SurfaceColoring.ORIGINAL if on else SurfaceColoring.SCALAR))
-        self.model_color_mode.currentIndexChanged.connect(
-            lambda: self._set_surface_coloring(SurfaceColoring(self.model_color_mode.currentData())))
-        self.material_color_button.clicked.connect(self._choose_material_color)
         sampling = self.viewer_controls_sampling
         self.sampling_form = sampling
         self.max_edge.setRange(AUTO_EDGE, MAX_QT_INDEX)
@@ -518,7 +485,6 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.point_size.setSuffix(" px")
         self.point_size.setKeyboardTracking(False)
         self.point_size.setValue(DEFAULT_POINT_SIZE)
-        self.point_size.valueChanged.connect(self._presentation_changed)
         self.auto_height = surface_settings_ui.auto_height
         self.auto_height.setChecked(True)
         self.auto_height.toggled.connect(self._auto_height_changed)
@@ -536,106 +502,9 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.height_slider.setEnabled(False)
         self.height_slider.valueChanged.connect(self._height_slider_changed)
         self.parallel = surface_settings_ui.parallel
-        self.parallel.toggled.connect(self._projection_changed)
         hint = self.viewer_controls_hint
         self.sampling_hint = hint
         self.surface_controls = surface_box
-
-    def sync_model_color_mode(self, *, overlay: bool, colored: bool) -> None:
-        """Keep the selected mode stable when the available colors or overlay label change."""
-        combo = self.model_color_mode
-        tooltip = QtCore.Qt.ItemDataRole.ToolTipRole
-        with QtCore.QSignalBlocker(combo):
-            scalar = SurfaceColoring.SCALAR.value
-            combo.setItemText(combo.findData(scalar), "Solid colors" if overlay else scalar)
-            mapped = SurfaceColoring.SCALAR_GLOSSY.value
-            index = combo.findData(mapped)
-            if not overlay and index < 0:
-                combo.insertItem(1, mapped, mapped)
-                combo.setItemData(1, self.glossy_color_map.toolTip(), tooltip)
-            elif overlay and index >= 0:
-                combo.removeItem(index)
-            original = SurfaceColoring.ORIGINAL.value
-            index = combo.findData(original)
-            if colored and index < 0:
-                combo.addItem(original, original)
-                combo.setItemData(combo.count() - 1, self.original_colors.toolTip(), tooltip)
-            elif not colored and index >= 0:
-                combo.removeItem(index)
-            combo.setCurrentIndex(max(0, combo.findData(self.surface_view.coloring.value)))
-            combo.setToolTip(combo.currentData(tooltip) or "")
-
-    def _set_surface_coloring(self, coloring: SurfaceColoring) -> None:
-        self.surface_view.set_coloring(coloring)
-        self._surface_dirty = True
-        self._refresh_surface()
-
-    def _set_light_source(self, text: str) -> None:
-        self.surface_view.set_light_source(LightSource(text))
-        for combo in (self.model_light_source, self.light_source):
-            with QtCore.QSignalBlocker(combo):
-                combo.setCurrentText(text)
-
-    def _set_face_edges(self, text: str) -> None:
-        self.surface_view.set_face_edges(FaceEdges(text))
-        for combo in (self.model_edges, self.face_edges):
-            with QtCore.QSignalBlocker(combo):
-                combo.setCurrentText(text)
-        self._surface_dirty = True
-        self._refresh_surface()
-
-    def _set_mesh_lines(self, visible: bool) -> None:
-        self.surface_view.set_mesh_lines(visible)
-        self._surface_dirty = True
-        self._refresh_surface()
-
-    def _material_override(self) -> str | None:
-        return self.surface_view.canvas.material.color
-
-    def _sync_material_controls(self, enabled: bool) -> None:
-        override = self._material_override()
-        text = override.upper() if override else "Auto…"
-        icon = color_swatch_icon(QtGui.QColor(override)) if override else QtGui.QIcon()
-        for button in (self.material_color_button, self.model_material_button):
-            button.setText(f"Material color: {text}" if button is self.material_color_button else text)
-            button.setIcon(icon)
-            button.setEnabled(enabled)
-        for clear_button in (self.clear_material, self.model_clear_material):
-            clear_button.setEnabled(enabled and override is not None)
-
-    def _set_material_color(self, color: str | None) -> None:
-        self.surface_view.set_material_color(color)
-        self._sync_material_controls(self.glossy_material.isChecked())
-
-    def _choose_material_color(self) -> None:
-        initial = self._material_override() or DEFAULT_MATERIAL_COLOR
-        color = QtWidgets.QColorDialog.getColor(QtGui.QColor(initial), self, "Material color")
-        if color.isValid():
-            self._set_material_color(color.name())
-
-    def set_surface_background(self, color: str) -> None:
-        """Update the window's 3D background and both color swatches."""
-        selected = QtGui.QColor(color)
-        if not selected.isValid():
-            return
-        name = selected.name()
-        self.surface_view.set_background_color(name)
-        for button in (self.surface_background_button, self.model_background_button):
-            self._set_color_icon(button, selected)
-            button.setText(name.upper())
-        for reset in (self.reset_surface_background, self.reset_model_background):
-            reset.setEnabled(name != DEFAULT_SURFACE_BACKGROUND)
-
-    def _choose_surface_background(self) -> None:
-        previous = self.surface_view.canvas.background_color.hex_rgb
-        dialog = QtWidgets.QColorDialog(QtGui.QColor(previous), self)
-        dialog.setWindowTitle("3D background")
-        dialog.currentColorChanged.connect(lambda color: self.set_surface_background(color.name()))
-        try:
-            accepted = dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted
-            self.set_surface_background(dialog.selectedColor().name() if accepted else previous)
-        finally:
-            dialog.deleteLater()
 
     def _choose_alpha_background(self) -> None:
         if self.document is None:
@@ -1517,7 +1386,6 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             self.db_floor.setValue(selection.db_floor)
         coordinates = selection.mode in (ViewMode.XY, ViewMode.POINTS)
         self.coordinate_box.setVisible(coordinates)
-        self.model_coloring.setVisible(selection.mode == ViewMode.POINTS)
         self.display_form.setRowVisible(self.settings_color_axis, selection.mode == ViewMode.POINTS)
         self.sync_color_axis(selection.mode)
         self.point_color_range.setCurrentText(selection.point_color_range.value)
@@ -1525,19 +1393,19 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             count = 2 if selection.mode == ViewMode.XY else 3
             self.coordinate_axis.clear()
             axes = document.coordinate_axes(selection.mode)
-            for axis, label in ((1, "Columns (N x coordinates)"), (0, "Rows (coordinates x N)")):
+            for axis, label in ((1, "Cols"), (0, "Rows")):
                 if axis in axes:
                     self.coordinate_axis.addItem(label, axis)
             self.coordinate_axis.setCurrentIndex(self.coordinate_axis.findData(selection.coordinate_axis))
             self._sync_point_color_range()
-            self.viewer_controls_coordinate_form.setRowVisible(
-                self.coordinate_axis, selection.mode == ViewMode.XY or self.coordinate_axis.count() > 1)
+            self.coordinate_axis.setVisible(selection.mode == ViewMode.XY or self.coordinate_axis.count() > 1)
             for index, combo in enumerate(self.coordinate_columns):
                 combo.clear()
                 combo.addItems([str(i) for i in range(count)])
                 combo.setCurrentIndex(selection.coordinate_order[index] if index < count else 0)
                 combo.setVisible(index < count)
                 self.coordinate_labels[index].setVisible(index < count)
+            self._fit_coordinate_controls()
         self._updating = False
         self._refresh_axis_controls()
         if not coordinates:
@@ -1565,14 +1433,22 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self._reset_pending = True
         self._schedule_frame()
 
+    def _fit_coordinate_controls(self) -> None:
+        """Replace Qt's cached empty-combo minimum with the current content hint."""
+        for combo in (self.coordinate_axis, *self.coordinate_columns, self.point_color_range):
+            if combo.count():
+                combo.setMinimumWidth(combo.sizeHint().width())
+
     def _sync_point_color_range(self) -> None:
         """Only ordinary tables read colors from columns after XYZ."""
         width = self.document.point_color_columns if self.document is not None else 0
         colored = (self.mode.currentData() == ViewMode.POINTS and self.coordinate_axis.currentData() == 1
                    and width > 0)
-        self.viewer_controls_coordinate_form.setRowVisible(self.point_color_range, colored)
+        self.point_color_range.setVisible(colored)
+        self.point_color_range_label.setVisible(colored)
         if colored:
-            self.point_color_range_label.setText("Grayscale range" if width == 1 else "RGB range")
+            self.point_color_range_label.setText("Gray" if width == 1 else "RGB")
+            self.point_color_range.setAccessibleName("Grayscale range" if width == 1 else "RGB range")
 
     def _coordinate_layout_changed(self) -> None:
         if not self._updating and self.document is not None:
@@ -1780,17 +1656,23 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.statusBar().showMessage("Preparing views…")
         self._submit(JobKind.FRAME, lambda: prepare_frame(document, selection, limits, edge, crop, max_points=points))
 
+    @property
+    def active_color_axis(self) -> Axis:
+        """Use the value field for matrices while keeping its range separate from point Z."""
+        return Axis.Z if self.active_color_scope is None else self.active_color_scope
+
     def sync_color_axis(self, mode: ViewMode, *, restoring: bool = False) -> None:
         """Switch the range editor to the selected coordinate or the ordinary value scale."""
         with QtCore.QSignalBlocker(self.settings_color_axis):
             self.settings_color_axis.setCurrentIndex(self.color_axis.currentIndex())
-        axis = Axis(self.color_axis.currentIndex()) if mode == ViewMode.POINTS else Axis.Z
+        scope = Axis(self.color_axis.currentIndex()) if mode == ViewMode.POINTS else None
         if not restoring:
-            if axis == self.active_color_axis:
+            if scope == self.active_color_scope:
                 return
-            self.color_ranges[self.active_color_axis] = self.color_low.text(), self.color_high.text()
-        self.active_color_axis = axis
-        low, high = self.color_ranges.get(axis, ("", ""))
+            self.color_ranges[self.active_color_scope] = self.color_low.text(), self.color_high.text()
+        self.active_color_scope = scope
+        self.color_range_lock.setChecked(scope in self.color_range_locks)
+        low, high = self.color_ranges.get(scope, ("", ""))
         self.color_low.setText(low)
         self.color_high.setText(high)
 
@@ -1808,9 +1690,15 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             raise ValueError("Color minimum must be less than color maximum.")
         return lower, upper
 
-    def _color_range_lock_changed(self, _enabled: bool) -> None:
-        """Start/end a shared color-range session without editing channel settings."""
-        self._locked_color_limits.clear()
+    def _color_range_lock_changed(self, enabled: bool) -> None:
+        """Toggle only the active range. Restoring an existing lock keeps its history."""
+        scope = self.active_color_scope
+        if enabled == (scope in self.color_range_locks):
+            return
+        if enabled:
+            self.color_range_locks[scope] = None
+        else:
+            del self.color_range_locks[scope]
         self._presentation_changed()
 
     def _display_color_levels(self, automatic: tuple[float, float]) -> tuple[float, float]:
@@ -1821,15 +1709,17 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         writes per-channel manual bounds or changes source/cropped samples.
         """
         levels = self._color_levels(automatic)
-        if (not self.color_range_lock.isChecked() or self.frame is None or self.frame.composite
-                or (self.frame.point_coordinates is not None and not self.surface_view.coloring.uses_color_map)):
+        scope = self.active_color_scope
+        if (scope not in self.color_range_locks or self.frame is None or self.frame.composite
+                or (self.frame.point_coordinates is None) != (scope is None)
+                or (scope is not None and not self.surface_view.coloring.uses_color_map)):
             return levels
-        previous = self._locked_color_limits.get(self.active_color_axis)
+        previous = self.color_range_locks[scope]
         if not np.any(self.frame.valid):
             return previous or levels
         if previous is not None:
             levels = min(levels[0], previous[0]), max(levels[1], previous[1])
-        self._locked_color_limits[self.active_color_axis] = levels
+        self.color_range_locks[scope] = levels
         return levels
 
     def _show_frame(self, reset: bool) -> None:
@@ -2140,9 +2030,6 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             pane.plot_item.getAxis("bottom").enableAutoSIPrefix(grid is None)
             if grid is not None:
                 pane.plot_item.setLabel("bottom", grid.label())
-
-    def _projection_changed(self) -> None:
-        self.surface_view.canvas.set_parallel_projection(self.parallel.isChecked())
 
     def _theme_changed(self) -> None:
         dark = self.theme.currentIndex() == 0

@@ -8,13 +8,19 @@ from PySide6 import QtCore, QtWidgets
 from utils.config import ConfigStore
 
 from ..core.cloud_sampling import AUTO_POINTS
+from ..core.coordinates import Axis
 from ..core.data_model import ViewMode
 from ..core.grid_sampling import AUTO_EDGE
+from ..core.surface_profiles import load_profiles
 
 if TYPE_CHECKING:
     from .workspace_window import WorkspaceWindow
 
 _SAMPLING_KEYS = {"max_edge": ("grid_sampling", AUTO_EDGE), "max_points": ("cloud_sampling", AUTO_POINTS)}
+_COLOR_LOCK_KEYS: dict[Axis | None, str] = {
+    None: "lock_color_range",
+    **{axis: f"lock_color_range_{axis.name.lower()}" for axis in Axis},
+}
 
 
 class ViewerPreferences:
@@ -49,9 +55,10 @@ class ViewerPreferences:
             with QtCore.QSignalBlocker(field):
                 field.setValue(value)
         window.sampling_selected.connect(self.remember_sampling)
+        window.color_range_locks = {scope: None for scope, key in _COLOR_LOCK_KEYS.items() if saved.get(key) is True}
+        window.color_range_lock.setChecked(window.active_color_scope in window.color_range_locks)
         self._toggles: dict[str, QtWidgets.QAbstractButton] = {
-            "lock_color_range": window.color_range_lock,
-            **{f"lock_appearance_{page.name.lower()}": lock for page, lock in window.appearance_locks.items()},
+            f"lock_appearance_{page.name.lower()}": lock for page, lock in window.appearance_locks.items()
         }
         for name, control in self._toggles.items():
             value = saved.get(name)
@@ -60,9 +67,7 @@ class ViewerPreferences:
         background = saved.get("background")
         if isinstance(background, str) and background in ("Dark", "Light"):
             window.theme.setCurrentText(background)
-        surface_background = saved.get("surface_background")
-        if isinstance(surface_background, str):
-            window.set_surface_background(surface_background)
+        window.surface_state.defaults = load_profiles(saved)
         navigation = window.scaling.navigation
         for key, setter in (("lock_y_range", window.scaling.set_y_range_lock),
                             ("lock_z_range", window.scaling.set_z_range_lock),
@@ -126,9 +131,11 @@ class ViewerPreferences:
     def _snapshot(self) -> dict[str, object]:
         window = self.window
         return {
+            **{key: scope in window.color_range_locks for scope, key in _COLOR_LOCK_KEYS.items()},
             **{key: control.isChecked() for key, control in self._toggles.items()},
             "background": window.theme.currentText(),
-            "surface_background": window.surface_view.canvas.background_color.hex_rgb,
+            **{f"surface_{mode.value}": profile.to_settings()
+               for mode, profile in window.surface_state.defaults.items()},
             "limit_panning": window.scaling.navigation.pan,
             "limit_zoom_out": window.scaling.navigation.zoom_out,
             "endpoint_ticks": window.scaling.endpoint_ticks,

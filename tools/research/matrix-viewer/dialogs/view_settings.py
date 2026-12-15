@@ -3,7 +3,7 @@
 Requirements: PySide6 and the existing viewer modules. Usage: WorkspaceWindow
 owns one persistent dialog. It hosts the original setting widgets, preserving
 their signals and per-channel storage without a second copy of settings.
-The sidebar retains data interpretation, cropping, sampling, alignment and XYZ coloring.
+The sidebar retains data interpretation, cropping, sampling, alignment and 3D lighting.
 Changes apply immediately; Close retains them. Opening a page never selects a
 plot tab or calculates derivatives. Background, slice markers and axes options
 are shared. Dimension-specific appearance locks default on; locked styles and
@@ -21,7 +21,7 @@ from PySide6 import QtCore, QtWidgets
 
 from ..core.appearance import AppearancePage
 from ..core.data_model import ViewMode
-from ..core.render_style import SurfaceColoring, SurfaceStyle
+from ..core.render_style import SurfaceColoring
 from ..views.figure_export import FigureView
 from ..forms.ui_view_settings_dialog import Ui_ViewSettingsDialog
 
@@ -73,8 +73,6 @@ class ViewSettingsDialog(QtWidgets.QDialog, Ui_ViewSettingsDialog):
             layout.addWidget(control)
             control.show()
         self.form_buttons.rejected.connect(self.reject)
-        window.surface_style.currentIndexChanged.connect(self.refresh)
-        window.mesh_lines.toggled.connect(self.refresh)
 
     def _ready(self) -> bool:
         entry = self.workspace._entry()
@@ -108,59 +106,19 @@ class ViewSettingsDialog(QtWidgets.QDialog, Ui_ViewSettingsDialog):
         if hasattr(window, "view_extrema"):
             window.view_extrema.sync_buttons()
         window.tab_actions_separator.setVisible(window.tabs.currentWidget() is not window.raw_view)
-        window.color_lock_button.setVisible(spatial_tab)
         entry = window._entry()
         ready = self._ready()
         mode = entry.selection.mode if entry is not None else None
         matrix = mode == ViewMode.MATRIX
         spatial = mode in (ViewMode.MATRIX, ViewMode.POINTS)
-        window.color_lock_button.setEnabled(ready and window.scaling.color_available())
+        mapped = window.scaling.color_available()
+        window.color_lock_button.setVisible(spatial_tab and mapped)
+        window.color_lock_button.setEnabled(ready and mapped)
         overlay = window._overlay()
-        surfaces = [item.frame.surface for item in window.entries
-                    if item.visible and item.frame is not None and item.frame.surface is not None]
-        glossy_available = any(surface.glossy_eligible for surface in surfaces)
+        window.render_controls.refresh(entry, ready)
         coloring = window.surface_view.coloring
-        glossy = glossy_available and coloring.glossy
+        glossy = coloring.glossy
         original = coloring == SurfaceColoring.ORIGINAL
-        colored_model = any(surface.has_model_colors for surface in surfaces)
-        polygons = any(surface.lines is not None and surface.faces.size > 0 for surface in surfaces)
-        lines = any(surface.lines is not None and surface.lines.size > 0 for surface in surfaces)
-        window.mesh_lines.setVisible(lines)
-        with QtCore.QSignalBlocker(window.mesh_lines):
-            window.mesh_lines.setChecked(window.surface_view.show_mesh_lines)
-        window.glossy_color_map.setVisible(not overlay and glossy_available)
-        for control, choice in ((window.glossy_material, SurfaceColoring.GLOSSY),
-                                (window.glossy_color_map, SurfaceColoring.SCALAR_GLOSSY)):
-            control.setEnabled(glossy_available)
-            with QtCore.QSignalBlocker(control):
-                control.setChecked(glossy and coloring == choice)
-        window.sync_model_color_mode(overlay=overlay, colored=colored_model)
-        window.original_colors.setVisible(colored_model)
-        with QtCore.QSignalBlocker(window.original_colors):
-            window.original_colors.setChecked(original)
-        window.model_coloring_form.setRowVisible(window.model_edges, polygons)
-        window.surface_form.setRowVisible(window.face_edges, polygons)
-        for combo in (window.model_edges, window.face_edges):
-            with QtCore.QSignalBlocker(combo):
-                combo.setCurrentText(window.surface_view.face_edges.value)
-            combo.setEnabled(ready and polygons and
-                             (overlay or window.surface_style.currentText() == SurfaceStyle.SURFACE))
-        window.model_coloring.setEnabled(ready and glossy_available)
-        coordinate_colors = ready and mode == ViewMode.POINTS and not overlay and coloring.uses_color_map
-        window.color_axis.setEnabled(coordinate_colors)
-        window.settings_color_axis.setEnabled(coordinate_colors)
-        active_surface = entry.frame.surface if entry is not None and entry.frame is not None else None
-        editable = ready and glossy and active_surface is not None and active_surface.glossy_eligible
-        window._sync_material_controls(editable and not coloring.uses_color_map)
-        wires_only = (active_surface is not None and active_surface.lines is not None and
-                      active_surface.lines.size > 0 and active_surface.faces.size == 0 and
-                      window.surface_view.show_mesh_lines and window.surface_style.currentText() == SurfaceStyle.SURFACE)
-        for button in (window.material_properties_button, window.model_properties_button):
-            button.setEnabled(editable and not wires_only)
-        for combo in (window.model_light_source, window.light_source):
-            with QtCore.QSignalBlocker(combo):
-                combo.setCurrentText(window.surface_view.canvas.material.source.value)
-            combo.setEnabled(ready and glossy and (overlay or not wires_only))
         for view, button in self.scaling_buttons.items():
             button.setEnabled(window.scaling.available(view))
         self.source.setText(f"Editing: {entry.channel_label}" if entry else "No matrix selected")
@@ -189,9 +147,8 @@ class ViewSettingsDialog(QtWidgets.QDialog, Ui_ViewSettingsDialog):
             self.tabs.setTabEnabled(page, ready and available)
         # Scalar coloring is shared by 2D and 3D. Image composites keep their
         # original colors; overlay color/opacity belong to the active entry.
-        window.display_box.setVisible(spatial and not overlay)
-        window.display_box.setEnabled(ready and entry is not None and entry.frame is not None
-                                      and not entry.frame.composite and (mode != ViewMode.POINTS or coloring.uses_color_map))
+        window.display_box.setVisible(mapped)
+        window.display_box.setEnabled(ready and mapped)
         window.overlay_appearance.setVisible(overlay)
         window.overlay_appearance.setEnabled(ready)
         window.layer_color.setEnabled(not (entry and entry.frame and entry.frame.composite)
@@ -205,7 +162,11 @@ class ViewSettingsDialog(QtWidgets.QDialog, Ui_ViewSettingsDialog):
         window.image_form.setRowVisible(window.profile_color_2d_button, matrix)
         window.background_controls.setEnabled(ready)
         if hasattr(window, "view_settings_button"):
-            window.view_settings_button.setEnabled(ready and window.tabs.currentWidget() is not window.raw_view)
+            canvas = window.tabs.currentWidget() is not window.raw_view
+            window.view_pose_button.setVisible(canvas)
+            window.view_pose_button.setEnabled(canvas and window.positions.available(
+                window.context_menus.view_for_tabs(window.tabs)))
+            window.view_settings_button.setEnabled(ready and canvas)
             window.view_settings_button.setToolTip("Styles, colors and markers for the selected visible matrix/channel. Raw data has its own table controls.")
         for profile in (window.profile_view, window.overlay_profile):
             profile.settings_button.setEnabled(ready and mode != ViewMode.POINTS)

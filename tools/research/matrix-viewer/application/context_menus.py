@@ -32,6 +32,7 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from utils.qt_styles import color_swatch_icon
 
 from .processing_controller import CommandMenu
 from ..core.data_model import ViewMode
@@ -165,6 +166,12 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
     def _view_requested(self, view: FigureView, point: QtCore.QPoint) -> None:
         self._popup(self.view_menu(view), point)
 
+    def view_for_tabs(self, tabs: QtWidgets.QTabWidget) -> FigureView:
+        """Resolve a canvas toolbar without switching tabs or preparing data."""
+        if tabs is self.window.tabs and self.window._layout_mode not in (ViewMode.SIGNAL, ViewMode.XY):
+            return FigureView.SURFACE if tabs.currentIndex() == 1 else FigureView.IMAGE
+        return FigureView.DERIVATIVE if tabs.currentIndex() == 1 else FigureView.SIGNAL
+
     def bind_toolbar(self, toolbar: QtWidgets.QToolBar, action: QtGui.QAction, tabs: QtWidgets.QTabWidget) -> None:
         """Open the active tab's canvas or table menu below its toolbar button."""
         def show() -> None:
@@ -172,10 +179,8 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
             point = toolbar.mapToGlobal(rect.bottomLeft() + QtCore.QPoint(0, 1))
             if tabs.currentWidget() is self.window.raw_view:
                 self._popup(self.raw_menu(), point)
-            elif tabs is self.window.tabs and self.window._layout_mode not in (ViewMode.SIGNAL, ViewMode.XY):
-                self._view_requested(FigureView.SURFACE if tabs.currentIndex() == 1 else FigureView.IMAGE, point)
             else:
-                self._view_requested(FigureView.DERIVATIVE if tabs.currentIndex() == 1 else FigureView.SIGNAL, point)
+                self._view_requested(self.view_for_tabs(tabs), point)
 
         action.triggered.connect(show)
 
@@ -209,8 +214,9 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
         settings = dict(window._read_settings() if entry is window._entry() else window._effective_settings(entry))
         settings.update({f"appearance_lock_{page.name.lower()}": lock.isChecked()
                          for page, lock in window.appearance_locks.items()})
-        settings.update({"shared_color_lock": window.color_range_lock.isChecked(),
-                         "shared_locked_color_range": str({axis.name: limits for axis, limits in window._locked_color_limits.items()}),
+        locks = {axis.name if axis is not None else "Matrix": limits
+                 for axis, limits in window.color_range_locks.items()}
+        settings.update({"shared_locked_color_range": str(locks),
                          "signal_y_lock": window.scaling.y_range_lock,
                          "geometry_z_lock": window.surface_view.z_range_lock,
                          "geometry_z_range": str(window.surface_view.effective_z_range),
@@ -265,13 +271,18 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
         )
 
 
-    def _combo_menu(self, menu: QtWidgets.QMenu, title: str, combo: QtWidgets.QComboBox, enabled: bool = True) -> None:
+    def _combo_menu(self, menu: QtWidgets.QMenu, title: str, combo: QtWidgets.QComboBox,
+                    enabled: bool = True) -> QtWidgets.QMenu:
         submenu = menu.addMenu(title)
         submenu.setEnabled(enabled and combo.isEnabled())
+        submenu.setToolTipsVisible(True)
         group = QtGui.QActionGroup(submenu)
         for index in range(combo.count()):
             action = self._add(submenu, combo.itemText(index), partial(combo.setCurrentIndex, index), checked=index == combo.currentIndex())
+            if tooltip := combo.itemData(index, QtCore.Qt.ItemDataRole.ToolTipRole):
+                action.setToolTip(str(tooltip))
             group.addAction(action)
+        return submenu
 
     @staticmethod
     def _number_editor(field: QtWidgets.QSpinBox | QtWidgets.QDoubleSpinBox) -> QtWidgets.QSpinBox | QtWidgets.QDoubleSpinBox:
@@ -373,6 +384,31 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
         self._number_menu(appearance, "Point size", window.image_point_size if is_image else window.point_size)
         return appearance
 
+    def _share_color_settings(self, menu: QtWidgets.QMenu) -> None:
+        lock = self.window.appearance_locks[AppearancePage.COLORS]
+        action = self._add(menu, lock.text(), lock.toggle, checked=lock.isChecked(), enabled=lock.isEnabled())
+        action.setToolTip(lock.toolTip())
+
+    def _lighting_menus(self, colors: QtWidgets.QMenu) -> None:
+        """Open the scene light editor and keep material shortcuts per layer."""
+        window = self.window
+        light = window.light_properties_button
+        self._add(colors, light.text(), light.click, enabled=light.isEnabled())
+
+
+        material = colors.addMenu("Material")
+        button = window.material_properties_button
+        material.setEnabled(button.isEnabled())
+        self._add(material, button.text(), button.click)
+        entry = window._entry()
+        override = entry.surface_profile.material_color if entry is not None else None
+        editable = not window.surface_view.coloring.uses_color_map
+        choose = self._add(material, "Material color…", window.render_controls.choose_material, enabled=editable)
+        if editable and override is not None:
+            choose.setIcon(color_swatch_icon(QtGui.QColor(override)))
+        self._add(material, "Clear material color", partial(window.render_controls.set_material_color, None),
+                  enabled=editable and override is not None)
+
     def _matrix_colors(self, menu: QtWidgets.QMenu, view: FigureView, editable: bool) -> None:
         """Group 2D/3D color controls one level below the canvas context menu."""
         window = self.window
@@ -380,45 +416,24 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
         colors = menu.addMenu("Color / color range")
         colors.setEnabled(editable)
         colors.setToolTipsVisible(True)
-        lock = window.appearance_locks[AppearancePage.COLORS]
-        self._add(colors, "Lock colors (single matrix mode)", lock.toggle,
-                  checked=lock.isChecked(), enabled=lock.isEnabled())
-        colors.menuAction().setToolTip("The active channel shares its color range across 2D and 3D. The 3D background is independent.")
+        self._share_color_settings(colors)
         overlay = window._overlay()
-        original = view == FigureView.SURFACE and window.original_colors.isChecked()
-        if view == FigureView.SURFACE and window.glossy_material.isEnabled():
-            colors.addSection("3D lighting")
-            if not window.original_colors.isHidden():
-                self._add(colors, window.original_colors.text(), window.original_colors.toggle, checked=original)
-            for control in (window.glossy_material, window.glossy_color_map):
-                if not control.isHidden():
-                    action = self._add(colors, control.text(), control.toggle, checked=control.isChecked())
-                    action.setToolTip(control.toolTip())
+        if view == FigureView.SURFACE and window.model_color_mode.isEnabled():
+            self._combo_menu(colors, "Color mode", window.model_color_mode)
+            self._lighting_menus(colors)
             if not window.face_edges.isHidden():
                 self._combo_menu(colors, "Face edges", window.face_edges)
             if not window.mesh_lines.isHidden():
                 self._add(colors, window.mesh_lines.text(), window.mesh_lines.toggle,
                           enabled=window.mesh_lines.isEnabled(), checked=window.mesh_lines.isChecked())
-            self._add(colors, "Material color…", window.material_color_button.click,
-                      enabled=window.material_color_button.isEnabled())
-            self._add(colors, "Clear material color", window.clear_material.click,
-                      enabled=window.clear_material.isEnabled())
-            self._add(colors, window.material_properties_button.text(), window.material_properties_button.click,
-                      enabled=window.material_properties_button.isEnabled())
-            self._combo_menu(colors, "Light source", window.light_source)
-            if window.surface_view.canvas.material.movable:
-                self._add(colors, "Light position…", window.surface_view.choose_light_position)
-                self._add(colors, "Reset light position", window.surface_view.reset_light)
-        colors.addSection("Scalar colors")
-        scalar = active is not None and active.frame is not None and not active.frame.composite
-        mapped = not overlay and scalar and (view == FigureView.IMAGE or window.surface_view.coloring.uses_color_map)
-        if view == FigureView.SURFACE and active is not None and active.selection.mode == ViewMode.POINTS:
-            self._combo_menu(colors, window.color_axis_label.text(), window.color_axis, mapped)
-        self._combo_menu(colors, "Color map", window.colormap, mapped)
-        self._add(colors, "Color range…", partial(window.scaling.show_for, view),
-                  enabled=mapped and window.scaling.color_available())
-        self._add(colors, "Lock color range (2D / 3D, expand only)", window.color_range_lock.toggle,
-                  enabled=mapped and window.scaling.color_available(), checked=window.color_range_lock.isChecked())
+        if window.scaling.color_available(view):
+            colors.addSection("Scalar colors")
+            if active is not None and active.selection.mode == ViewMode.POINTS:
+                self._combo_menu(colors, window.color_axis_label.text(), window.color_axis)
+            self._combo_menu(colors, "Color map", window.colormap)
+            self._add(colors, "Color range…", partial(window.scaling.show_for, view))
+            lock = window.color_range_lock
+            self._add(colors, window.color_lock_button.text(), lock.toggle, checked=lock.isChecked()).setToolTip(lock.toolTip())
         colors.addSection("Overlay")
         color = self._add(colors, "Solid color…", window._choose_layer_color,
                           enabled=overlay and window.layer_color.isEnabled())
@@ -518,6 +533,15 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
         pane = profile.derivative_pane if view == FigureView.DERIVATIVE else profile.signal_pane
         self._add(menu, "Fit this view", partial(window.scaling.fit_view, view), enabled=ready)
         self._add(menu, "Fit all views", window._fit_views, enabled=ready)
+        parameters = menu.addMenu("View parameters")
+        parameters.setEnabled(window.positions.available(view))
+        parameters.setToolTipsVisible(True)
+        self._add(parameters, "Edit view…", partial(window.positions.show, view))
+        self._add(parameters, "Copy view", partial(window.positions.copy, view))
+        self._add(parameters, "Paste view", partial(window.positions.paste, view)).setToolTip(
+            "Keep the same visible coordinates or 3D camera in displayed units.")
+        self._add(parameters, "Paste relative", partial(window.positions.paste, view, relative=True)).setToolTip(
+            "Scale the framing to the center and size of the current data.")
         if not window.comparison_only and window._layout_mode != ViewMode.POINTS:
             menu.addAction(window.keep_same_shape_view)
         active = window._entry()
@@ -554,9 +578,7 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
             shared = " (all matrices)" if window.session.multiple else ""
             self._number_menu(appearance, f"Line width{shared}", profile.line_width)
             self._number_menu(appearance, f"Point size{shared}", profile.point_size)
-            lock = window.appearance_locks[AppearancePage.COLORS]
-            self._add(appearance, "Lock colors (single matrix mode)", lock.toggle,
-                      checked=lock.isChecked(), enabled=lock.isEnabled())
+            self._share_color_settings(appearance)
             if window._profile_uses_overlay:
                 self._add(appearance, "Solid color…", window._choose_layer_color)
             else:

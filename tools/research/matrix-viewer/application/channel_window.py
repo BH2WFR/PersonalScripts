@@ -22,8 +22,10 @@ from .processing_controller import ProcessingController
 from ..views.channel_navigation import ChannelNavigation, ChannelView, SwitchViewState
 from ..views.cursor_readings import CursorPanel
 from ..dialogs.view_settings import ViewSettingsDialog
-from ..dialogs.material_dialog import MaterialDialog
+from .surface_controls import SurfaceControls
+from ..core.surface_state import SurfaceState
 from ..core.appearance import APPEARANCE_SETTINGS, PROFILE_SIZE_SETTINGS, AppearancePage, ChannelAppearance
+from .view_positions import ViewPositions
 from .view_scaling import Axis, ViewScaling
 from ..core.data_model import (Component, Document, Frame, Selection, ViewMode,
                                image_channel_selection, prepare_frame, select_image_member)
@@ -38,7 +40,7 @@ from .view_extrema import ViewExtrema
 from ..views.plot_support import pyside_graphics_view
 from ..views.qt_widgets import NoWheelComboBox
 from ..views.raw_view import DEFAULT_COLUMN_WIDTH
-from ..core.render_style import ImageStyle, SurfaceColoring
+from ..core.render_style import ImageStyle
 from ..views.surface_view import ProfileStyle
 from ..core.workspace import (AUTO_HEIGHT_FRACTION, Alignment, MatrixEntry, PlotPresentation,
                               RenderLayer, Setting, active_channel, channel_choices, collection_name, coordinate_bounds,
@@ -81,7 +83,6 @@ class ChannelWindow(ViewerWindow):
         self._rendering = False
         self._workspace_ready = False
         self._profile_uses_overlay = False
-        self._overlay_coloring = SurfaceColoring.SCALAR
         self._render_layers: tuple[RenderLayer, ...] = ()
         self._preparing: dict[int, int] = {}
         self._preparation_jobs: dict[int, tuple[tuple[int, int], ...]] = {}
@@ -91,12 +92,15 @@ class ChannelWindow(ViewerWindow):
         super().__init__(DEFAULT_MAX_EDGE if max_edge is None else max_edge, initial_mode, initial_channel_axis)
         self.overlay_profile.settings_changed.connect(self._profile_settings_changed)
         self.channel_controls = ChannelControls(self)
+        self.surface_state = SurfaceState()
+        self.render_controls = SurfaceControls(self)
         self._defaults = self._read_settings()
         self._restore_plot_ranges = False
         self._default_presentation = self._read_presentation()
         self._appearance = ChannelAppearance(self._defaults)
         for page in APPEARANCE_SETTINGS:
-            label = ("Lock colors across matrices (single matrix mode)" if page == AppearancePage.COLORS else
+            label = ("Share color settings" if page == AppearancePage.COLORS else
+                     "Share 3D style and point size" if page == AppearancePage.SURFACE else
                      "Lock value marker appearance across matrices" if page == AppearancePage.MARKERS else
                      "Lock appearance across matrices")
             lock = QtWidgets.QCheckBox(label)
@@ -104,6 +108,8 @@ class ChannelWindow(ViewerWindow):
             lock.setToolTip("Keep line color, coloring coordinate, colormap and value-marker colors across matrices/channels in single matrix mode. "
                             "Multiple matrices always use their own colors. Color range and native RGB channel colors are unchanged."
                             if page == AppearancePage.COLORS else
+                            "Share rendering style and point size within matrix surfaces or within XYZ geometry."
+                            if page == AppearancePage.SURFACE else
                             "Keep 1D rendering, line pattern, point shape and sizes across matrices in single mode. "
                             "Multiple mode always shares line width/point size; other styles belong to the selected matrix/channel."
                             if page == AppearancePage.SIGNAL else
@@ -130,14 +136,15 @@ class ChannelWindow(ViewerWindow):
         self.export_form.addRow(self.figure_export_button)
         self._workspace_ready = True
         self.scaling = ViewScaling(self)
+        self.positions = ViewPositions(self)
         self.context_menus = self._create_menus()
         self.view_settings = ViewSettingsDialog(self)
-        for button in (self.material_properties_button, self.model_properties_button):
-            ButtonIcon.EDIT.apply_to(button)
-            button.clicked.connect(self._choose_material_properties)
         tab_actions = QtWidgets.QToolBar()
         ui = Ui_WorkspaceActions()
         ui.setupUi(tab_actions)
+        self.view_pose_button = ui.view_pose_button
+        self.view_pose_button.triggered.connect(
+            lambda: self.positions.show(self.context_menus.view_for_tabs(self.tabs)))
         self.view_settings_button = ui.view_settings_button
         self.view_settings_button.triggered.connect(self.view_settings.show_current)
         self.profile_fit_button = ui.profile_fit_button
@@ -238,11 +245,6 @@ class ChannelWindow(ViewerWindow):
         if previous is not None and not self._restore_plot_ranges:
             self.scaling.capture_manual_ranges(previous)
         state = self.session.switch_presentation(entry, self._read_presentation(), self._default_presentation)
-        if entry is not None and entry.presentation is None:
-            topology = entry.document.topology
-            if topology is not None and topology.edge_colors is not None:
-                # A colored CAD curve should already be visible on the first switch to Glossy.
-                state = replace(state, mesh_lines=(state.mesh_lines[0], True))
         self._restore_plot_ranges = entry is not None and bool(entry.manual_ranges)
         profile = self.overlay_profile if overlay else self.profile_view
         self.channel_controls.apply_presentation(state, profile, y_locked=self.scaling.y_range_lock)
@@ -259,6 +261,17 @@ class ChannelWindow(ViewerWindow):
 
     def _appearance_lock_changed(self, page: AppearancePage, enabled: bool) -> None:
         """Start sharing current styles, or restore saved styles without refitting."""
+        if page == AppearancePage.SURFACE:
+            entry = self._entry()
+            if entry is not None and entry.visible and entry.selection.mode in self.surface_state.defaults:
+                if enabled:
+                    self.render_controls.share_style()
+                else:
+                    self.render_controls.restore_style(entry)
+                self._surface_dirty = True
+                self._refresh_surface()
+                self.view_settings.refresh()
+            return
         settings = self._live_settings()
         if not self._restoring:
             self._appearance.capture(settings, self._checked_appearance_pages())
@@ -341,6 +354,7 @@ class ChannelWindow(ViewerWindow):
 
     def _restore_settings(self, entry: MatrixEntry, *, restore_views: bool = True) -> None:
         self.channel_controls.apply_settings(self._effective_settings(entry), entry.selection.mode, restore_views=restore_views)
+        self.render_controls.restore_style(entry)
 
     def _current_channel_view(self) -> ChannelView:
         profile = self.overlay_profile if self._profile_uses_overlay else self.profile_view
@@ -656,6 +670,7 @@ class ChannelWindow(ViewerWindow):
             self.raw_view.set_source_name(entry.channel_label)
 
     def _clear_views(self) -> None:
+        self.surface_state.clear()
         self.cursor_panel.clear_samples()
         if self.navigation.pending is None:
             self.navigation.last_displayed = None
@@ -700,7 +715,8 @@ class ChannelWindow(ViewerWindow):
             self._sync_alignment()
         checked = self._checked_appearance_pages()
         styled = [replace(entry, settings=self._appearance.effective(entry.settings, checked)) for entry in visible]
-        return build_overlay_layers(styled, reference)
+        shared = self.surface_state.defaults.get(visible[0].selection.mode) if AppearancePage.SURFACE in checked else None
+        return build_overlay_layers(styled, reference, shared_style=shared)
 
     def _render_workspace(self, reset: bool = False) -> None:
         if not self._workspace_ready or self._restoring or self._painting_active or self._rendering:
@@ -710,15 +726,7 @@ class ChannelWindow(ViewerWindow):
             overlay = self._overlay()
             shown = next((member for member in self.entries if member.visible), None)
             self._switch_presentation(None if overlay else shown, overlay)
-            matrix = self._single_surface_entry()
-            coloring = matrix.surface_coloring if matrix is not None else self._overlay_coloring
-            if coloring == SurfaceColoring.ORIGINAL and not any(
-                    item.visible and item.frame is not None and item.frame.surface is not None
-                    and item.frame.surface.has_model_colors for item in self.entries):
-                coloring = SurfaceColoring.SCALAR
-            if self.surface_view.coloring != coloring:
-                self.surface_view.set_coloring(coloring)
-                self._surface_dirty = True
+            self.render_controls.bind(shown, overlay)
             self._profile_uses_overlay = overlay
             self.profile_view.setVisible(not overlay)
             self.overlay_profile.setVisible(overlay)
@@ -1272,63 +1280,10 @@ class ChannelWindow(ViewerWindow):
                             for snapshot, (path, selected_format) in zip(captured, choices, strict=True))
             self._submit_snapshots(outputs)
 
-    def _single_surface_entry(self) -> MatrixEntry | None:
-        """Keep each single 3D source's material choice with its matrix entry."""
-        if self._overlay():
-            return None
-        return next((entry for entry in self.entries if entry.visible and entry.selection.mode in
-                     (ViewMode.MATRIX, ViewMode.POINTS)), None)
-
-    def _material_override(self) -> str | None:
-        if self._overlay():
-            entry = self._entry()
-            return entry.presentation.material_color if entry and entry.presentation else None
-        return super()._material_override()
-
-    def _set_material_color(self, color: str | None) -> None:
-        if self._overlay():
-            entry = self._entry()
-            if entry is not None and entry.visible:
-                entry.presentation = replace(entry.presentation or self._default_presentation, material_color=color)
-                self._render_workspace()
-        else:
-            super()._set_material_color(color)
-
-    def _choose_material_properties(self) -> None:
-        entry = self._entry()
-        if entry is None or not entry.visible:
-            return
-        uid = entry.uid if self._overlay() else None
-        state = entry.presentation or self._default_presentation
-        surface = self.surface_view
-        initial = state.material_properties if uid is not None else surface.canvas.material.properties
-        parent = self.view_settings if self.view_settings.isVisible() else self
-        dialog = MaterialDialog(parent, initial)
-        dialog.changed.connect(partial(surface.preview_material, uid=uid))
-        values = initial
-        try:
-            if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
-                values = dialog.values()
-        finally:
-            dialog.deleteLater()
-            surface.finish_material_preview(values, uid)
-        if uid is not None and values != initial:
-            entry.presentation = replace(state, material_properties=values)
-            self._render_layers = tuple(replace(layer, material_properties=values) if layer.uid == uid else layer
-                                        for layer in self._render_layers)
 
     def _set_alpha_background(self, rgb: tuple[int, int, int]) -> None:
         self._store_entry()
         super()._set_alpha_background(rgb)
-
-    def _set_surface_coloring(self, coloring: SurfaceColoring) -> None:
-        matrix = self._single_surface_entry()
-        if matrix is not None:
-            matrix.surface_coloring = coloring
-        else:
-            self._overlay_coloring = coloring
-        super()._set_surface_coloring(coloring)
-        self.view_settings.refresh()
 
     def _refresh_surface(self) -> None:
         if self._overlay():

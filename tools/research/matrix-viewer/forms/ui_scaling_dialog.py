@@ -162,7 +162,7 @@ class Ui_ScalingDialog(object):
         self.apply_colors.setText(QCoreApplication.translate("ScalingDialog", u"Apply color range", None))
         self.auto_colors.setText(QCoreApplication.translate("ScalingDialog", u"Auto color range", None))
         self.form_color_note.setText(QCoreApplication.translate("ScalingDialog", u"Stored for the active channel. Use the same bounds for comparable figures. Unavailable for original image colors or solid-color overlays.", None))
-        self.color_lock.setText(QCoreApplication.translate("ScalingDialog", u"Lock color range (expand only, shared by 2D / 3D)", None))
+        self.color_lock.setText(QCoreApplication.translate("ScalingDialog", u"Lock color range (expand only)", None))
         pass
     # retranslateUi
 

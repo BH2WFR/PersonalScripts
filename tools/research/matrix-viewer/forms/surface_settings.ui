@@ -74,64 +74,38 @@
     </widget>
    </item>
    <item row="6" column="0">
-    <widget class="QCheckBox" name="glossy_material">
-     <property name="text"><string>Glossy material</string></property>
-     <property name="toolTip"><string>Light the original colors or a uniform material with the selected light source.</string></property>
+    <widget class="QLabel" name="color_mode_label">
+     <property name="text"><string>Color mode</string></property>
+     <property name="buddy"><cstring>color_mode</cstring></property>
     </widget>
    </item>
    <item row="6" column="1">
-    <layout class="QHBoxLayout" name="material_controls">
-     <item><widget class="QPushButton" name="material_color_button">
+    <widget class="NoWheelComboBox" name="color_mode"/>
+   </item>
+   <item row="7" column="0" colspan="2">
+    <layout class="QHBoxLayout" name="property_buttons">
+     <item><widget class="QPushButton" name="light_properties_button">
       <property name="enabled"><bool>false</bool></property>
-      <property name="text"><string>Material color: Auto…</string></property>
-      <property name="toolTip"><string>Choose a uniform material color for this channel. Auto uses original point, edge and face colors, with the default material for uncolored geometry.</string></property>
+      <property name="text"><string>Light properties…</string></property>
+      <property name="toolTip"><string>Adjust the light source, intensity and position for the scene.</string></property>
      </widget></item>
-     <item><widget class="QToolButton" name="clear_material">
-      <property name="text"><string>×</string></property>
-      <property name="accessibleName"><string>Clear material color</string></property>
-      <property name="toolTip"><string>Restore original colors or the default material.</string></property>
+     <item><widget class="QPushButton" name="material_properties_button">
+      <property name="enabled"><bool>false</bool></property>
+      <property name="text"><string>Material properties…</string></property>
+      <property name="toolTip"><string>Adjust the selected channel's color and reflection for this session.</string></property>
      </widget></item>
     </layout>
    </item>
-   <item row="7" column="0">
-    <widget class="QCheckBox" name="glossy_color_map">
-     <property name="text"><string>Glossy color map</string></property>
-     <property name="toolTip"><string>Light the selected coordinate or matrix value color map using the glossy material settings. The color bar shows the colors before lighting.</string></property>
-    </widget>
-   </item>
-   <item row="7" column="1">
-    <widget class="QPushButton" name="material_properties_button">
-     <property name="enabled"><bool>false</bool></property>
-     <property name="text"><string>Material properties…</string></property>
-    </widget>
-   </item>
    <item row="8" column="0">
-    <widget class="QLabel" name="light_source_label">
-     <property name="text"><string>Light source</string></property>
-     <property name="buddy"><cstring>light_source</cstring></property>
-    </widget>
-   </item>
-   <item row="8" column="1">
-    <widget class="NoWheelComboBox" name="light_source">
-     <property name="toolTip"><string>Camera point light follows the view from above the camera. Parallel headlight sends parallel rays along the viewing direction, even in perspective. For a movable point light, drag the red sphere, scroll over it or Shift+scroll to change depth, and Shift+drag to orbit.</string></property>
-    </widget>
-   </item>
-   <item row="9" column="0" colspan="2">
-    <widget class="QCheckBox" name="original_colors">
-     <property name="text"><string>Original colors (unlit)</string></property>
-     <property name="toolTip"><string>Show the embedded point, edge and face colors without lighting or a material override.</string></property>
-    </widget>
-   </item>
-   <item row="10" column="0">
     <widget class="QLabel" name="face_edges_label">
      <property name="text"><string>Face edges</string></property>
      <property name="buddy"><cstring>face_edges</cstring></property>
     </widget>
    </item>
-   <item row="10" column="1">
+   <item row="8" column="1">
     <widget class="NoWheelComboBox" name="face_edges"/>
    </item>
-   <item row="11" column="0" colspan="2">
+   <item row="9" column="0" colspan="2">
     <widget class="QCheckBox" name="mesh_lines">
      <property name="text"><string>Show imported lines</string></property>
      <property name="toolTip"><string>Show line segments from the file independently of polygon outlines.</string></property>
@@ -143,6 +117,11 @@
   </property>
  </widget>
  <customwidgets>
+  <customwidget>
+   <class>NoWheelSpinBox</class>
+   <extends>QSpinBox</extends>
+   <header>utils.qt_widgets</header>
+  </customwidget>
   <customwidget>
    <class>NoWheelComboBox</class>
    <extends>QComboBox</extends>

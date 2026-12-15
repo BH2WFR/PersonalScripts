@@ -15,7 +15,6 @@
   </action>
   <action name="color_lock_button">
    <property name="text"><string>Lock color range</string></property>
-   <property name="iconText"><string>Lock color</string></property>
    <property name="checkable"><bool>true</bool></property>
   </action>
   <action name="profile_y_lock_button">
@@ -30,6 +29,11 @@
   <action name="spatial_fit_button">
    <property name="text"><string>Fit view</string></property>
    <property name="iconText"><string>Fit</string></property>
+  </action>
+  <action name="view_pose_button">
+   <property name="text"><string>View parameters…</string></property>
+   <property name="iconText"><string>View…</string></property>
+   <property name="toolTip"><string>Edit, copy or paste view position, zoom and camera angles.</string></property>
   </action>
   <action name="view_settings_button">
    <property name="text"><string>View settings…</string></property>
@@ -48,6 +52,7 @@
   <addaction name="profile_y_lock_button"/>
   <addaction name="profile_fit_button"/>
   <addaction name="spatial_fit_button"/>
+  <addaction name="view_pose_button"/>
   <addaction name="view_settings_button"/>
   <addaction name="menu_separator"/>
   <addaction name="canvas_menu"/>

@@ -10,16 +10,40 @@ from vtkmodules.vtkCommonDataModel import vtkPolyData
 from vtkmodules.vtkRenderingCore import vtkActor, vtkCamera
 
 from ..core.data_model import SurfaceData
-from ..core.render_style import FaceEdges, LightSource, MaterialProperties
+from ..core.render_style import FaceEdges, LightLevels, LightSource, MaterialProperties
+from ..core.surface_profiles import DEFAULT_LIGHT_OFFSET
 
 DEFAULT_MATERIAL_COLOR = "#77c892"
-DEFAULT_LIGHT_DIRECTION = (0.8, 0.25, 1.2)
 MODEL_RGB = "ModelRGB"
 CELL_COLORS = "EntityColors"
 MESH_CREASE_ANGLE = 45.0
 LIGHT_MARKER_RADIUS = 0.018
-LIGHT_OUTLINE_WIDTH = 2.0
+LIGHT_OUTLINE_WIDTH = 2.2
 LIGHT_DEPTH_STEP = 0.04
+
+# Shade the handle in camera space, independently of the light it represents.
+# The tangential change of the normal gives the inverse projected radius.
+# Unlike the radial derivative, it stays smooth at the sphere's silhouette.
+_MARKER_SHADER = """
+    vec3 eye = cameraParallel != 0 ? vec3(0.0, 0.0, 1.0) : normalize(-vertexVC.xyz);
+    vec3 n = normalize(normalVCVSOutput);
+    float facing = clamp(dot(n, eye), 0.0, 1.0);
+    vec3 tangent = cross(eye, n);
+    float radius = length(tangent);
+    tangent /= max(radius, 0.00001);
+    float gradient = length(vec2(dot(dFdx(n), tangent), dot(dFdy(n), tangent)));
+    float inset = (1.0 - radius) / max(gradient, 0.00001);
+    vec3 key = normalize(eye + vec3(-0.42, 0.54, 0.0));
+    float diffuse = max(dot(n, key), 0.0);
+    float specular = pow(max(dot(n, normalize(eye + key)), 0.0), 48.0);
+    vec3 body = ambientColor * (0.30 + 0.59 * diffuse + 0.06 * facing);
+    body = mix(body, vec3(1.0), 0.88 * specular);
+    float inner = smoothstep(outlineWidth - 0.45, outlineWidth + 0.45, inset);
+    float blackWidth = 0.45 * outlineWidth;
+    float white = smoothstep(blackWidth - 0.38, blackWidth + 0.38, inset);
+    fragOutput0 = vec4(mix(vec3(white), body, inner), opacity);
+    gl_FragDepth = inset <= outlineWidth ? 0.0 : gl_FragCoord.z;
+"""
 
 
 class SurfaceLighting:
@@ -28,6 +52,7 @@ class SurfaceLighting:
     def __init__(self) -> None:
         self.enabled = False
         self.source = LightSource.POINT
+        self.levels = LightLevels()
         self.color: str | None = None
         self.properties = MaterialProperties()
         self.light = pv.Light(light_type="scene light", positional=True, cone_angle=180)
@@ -38,26 +63,21 @@ class SurfaceLighting:
                                      position=(0.0, 0.75, 1.0), focal_point=(0.0, 0.0, 0.0))
         sphere = pv.Sphere(radius=1.0, theta_resolution=64, phi_resolution=48)
         self.marker = pv.Actor(mapper=pv.DataSetMapper(dataset=sphere))
-        self.marker.prop.color = "red"
-        # Keep VTK's eye-space normals but give the handle a constant color.
+        self.set_marker_contrast(dark_background=False)
         self.marker.prop.interpolation = "phong"
         self.marker.prop.ambient = 1.0
         self.marker.prop.diffuse = 0.0
         self.marker.prop.backface_culling = True
-        # Squared facing falls to zero at the silhouette. Its screen gradient
-        # converts that distance to pixels. Only the rim bypasses occlusion.
         self.marker.GetShaderProperty().AddFragmentShaderReplacement(
-            "//VTK::Light::Impl", True,
-            "  vec3 eye = cameraParallel != 0 ? vec3(0.0, 0.0, 1.0) : normalize(-vertexVC.xyz);\n"
-            "  float facing = dot(normalVCVSOutput, eye);\n"
-            "  float rim = facing * facing;\n"
-            "  float gradient = length(vec2(dFdx(rim), dFdy(rim)));\n"
-            "  gl_FragDepth = rim <= outlineWidth * gradient ? 0.0 : gl_FragCoord.z;\n"
-            "//VTK::Light::Impl", False,
+            "//VTK::Light::Impl", True, _MARKER_SHADER, False,
         )
         self.set_marker_pixel_ratio(1.0)
         self.marker.UseBoundsOff()
         self.reset()
+
+    def set_marker_contrast(self, *, dark_background: bool) -> None:
+        """Tint only the light handle. The emitted light remains neutral."""
+        self.marker.prop.color = "white" if dark_background else "#ffb31a"
 
     def set_marker_pixel_ratio(self, ratio: float) -> None:
         """Convert the light outline width to framebuffer pixels."""
@@ -66,12 +86,12 @@ class SurfaceLighting:
 
     @property
     def movable(self) -> bool:
-        """Whether the red handle and position gestures are active."""
+        """Whether the light handle and position gestures are active."""
         return self.enabled and self.source == LightSource.POINT
 
     def reset(self) -> None:
         """Restore the initial light offset, expressed in scene diagonals."""
-        self.offset = 0.52 * np.asarray(DEFAULT_LIGHT_DIRECTION) / np.linalg.norm(DEFAULT_LIGHT_DIRECTION)
+        self.offset = np.array(DEFAULT_LIGHT_OFFSET)
 
     def orbit(self, dx: float, dy: float, camera_basis: NDArray[np.float64]) -> None:
         """Rotate about camera up/right, retaining the light's distance from the scene."""
@@ -259,6 +279,15 @@ def _mesh_with_crease_normals(mesh: pv.PolyData) -> pv.PolyData:
     return shaded
 
 
+def apply_light_levels(actor: vtkActor, levels: LightLevels) -> None:
+    """Update scene illumination without modifying per-layer reflection coefficients."""
+    uniforms = actor.GetShaderProperty().GetFragmentCustomUniforms()
+    uniforms.SetUniformf("viewerDiffuseGain", levels.diffuse)
+    uniforms.SetUniformf("viewerSpecularGain", levels.specular)
+    uniforms.SetUniformf("viewerFillGain", levels.fill)
+    uniforms.SetUniformf("viewerAmbientGain", levels.ambient)
+
+
 def apply_material_properties(actor: vtkActor, properties: MaterialProperties) -> None:
     """Update reflection without touching the mapper, normals or source colors."""
     prop = actor.GetProperty()
@@ -272,12 +301,12 @@ def apply_material_properties(actor: vtkActor, properties: MaterialProperties) -
 # Both camera lights compress bright diffuse colors with one gain for all
 # three channels, then blend in the highlight without clipping the hue.
 _CAMERA_LIGHT_OUTPUT = (
-    "  vec3 lit = diffuseColor * irradiance;\n"
+    "  vec3 lit = diffuseColor * (direct * viewerDiffuseGain + fill * viewerFillGain);\n"
     "  float peak = max(lit.r, max(lit.g, lit.b));\n"
     "  float excess = max(peak - knee, 0.0);\n"
     "  float compressed = knee + excess / (1.0 + excess / (ceiling - knee));\n"
-    "  vec3 base = max(ambientColor, lit * (compressed / max(peak, knee)));\n"
-    "  fragOutput0 = vec4(mix(base, vec3(1.0), clamp(highlight, 0.0, 1.0)), opacity);\n"
+    "  vec3 base = max(ambientColor * viewerAmbientGain, lit * (compressed / max(peak, knee)));\n"
+    "  fragOutput0 = vec4(mix(base, vec3(1.0), clamp(highlight * viewerSpecularGain, 0.0, 1.0)), opacity);\n"
 )
 
 
@@ -287,7 +316,8 @@ def _camera_light_shader(source: LightSource) -> str:
         # One direction across the viewport, even in perspective.
         return (
             "  float facing = clamp(abs(normalVCVSOutput.z), 0.0, 1.0);\n"
-            "  float irradiance = facing + 0.9 * viewerFill * sqrt(facing);\n"
+            "  float direct = facing;\n"
+            "  float fill = 0.9 * viewerFill * sqrt(facing);\n"
             "  const float knee = 0.68;\n"
             "  const float ceiling = 0.93;\n"
             "  vec3 highlight = specularColor * pow(facing, specularPower) * 0.24;\n"
@@ -300,8 +330,7 @@ def _camera_light_shader(source: LightSource) -> str:
         "  vec3 normal = faceforward(normalVCVSOutput, -eye, normalVCVSOutput);\n"
         "  vec3 lightDir = normalize(lightPositionVC0 - vertexVC.xyz);\n"
         "  float direct = max(dot(normal, lightDir), 0.0);\n"
-        "  float fill = viewerFill * (0.75 + 0.25 * dot(normal, eye));\n"
-        "  float irradiance = mix(direct, 1.4, fill);\n"
+        "  float fill = (1.4 - direct) * viewerFill * (0.75 + 0.25 * dot(normal, eye));\n"
         "  float alignment = clamp(dot(normal, normalize(lightDir + eye)), 0.0, 1.0);\n"
         "  vec3 highlight = direct > 0.0 ? specularColor * pow(alignment, specularPower) * 0.75 : vec3(0.0);\n"
         "  const float knee = 0.90;\n"
@@ -329,17 +358,20 @@ def apply_light_source(actor: vtkActor, source: LightSource) -> None:
         "  float fillWeight = viewerFill * (0.5 + 0.5 * abs(dot(normalVCVSOutput, fillEye)));\n"
         "//VTK::Light::Impl", False,
     )
-    # Fill only the unused diffuse range, retaining the single highlight.
+    # Split the old mix into the incident term and its missing-light complement.
+    # Changing either gain leaves the other term and the highlight untouched.
     shader.AddFragmentShaderReplacement(
         "ambientColor + diffuse + specular", False,
-        "mix(max(ambientColor, mix(diffuse, diffuseColor, fillWeight)), "
-        "vec3(1.0), clamp(specular, 0.0, 1.0))", False,
+        "mix(max(ambientColor * viewerAmbientGain, diffuse * viewerDiffuseGain + "
+        "(diffuseColor - diffuse) * fillWeight * viewerFillGain), "
+        "vec3(1.0), clamp(specular * viewerSpecularGain, 0.0, 1.0))", False,
     )
 
 
 def apply_glossy_material(actor: vtkActor, mesh: pv.PolyData, color: str | None,
                           *, properties: MaterialProperties = MaterialProperties(), preserve_creases: bool = True,
-                          use_color_map: bool = False, source: LightSource = LightSource.POINT) -> None:
+                          use_color_map: bool = False, source: LightSource = LightSource.POINT,
+                          levels: LightLevels = LightLevels()) -> None:
     """Light polygons or local XYZ tangent planes, optionally retaining the mapper's scalar colors."""
     mapper = actor.GetMapper()
     # Keep normals on the mapper's concrete geometry. The scalar-selection
@@ -380,4 +412,5 @@ def apply_glossy_material(actor: vtkActor, mesh: pv.PolyData, color: str | None,
         set_material_color(actor, color)
     if prop.GetLighting():
         apply_material_properties(actor, properties)
+        apply_light_levels(actor, levels)
         apply_light_source(actor, source)

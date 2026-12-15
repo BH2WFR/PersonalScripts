@@ -51,18 +51,35 @@ class SurfaceClippingTests(unittest.TestCase):
             plot.show(auto_close=False)
             picker = vtkPropPicker()
 
-            def red_row() -> np.ndarray:
+            def marker_row() -> np.ndarray:
                 plot.render()
-                return np.all(plot.screenshot()[120, :, :3] == (255, 0, 0), axis=1)
+                pixels = plot.screenshot()[120, :, :3]
+                # Both strokes are neutral. The amber body also differs from the green plane.
+                return (pixels[:, 0] >= pixels[:, 1]) & (np.abs(np.arange(len(pixels)) - 120) < 32)
 
             for parallel in (False, True):
                 plot.camera.SetParallelProjection(parallel)
                 material.set_position((0., 0., .4), bounds)
-                self.assertTrue(red_row()[120])
+                self.assertTrue(marker_row()[120])
+                amber = plot.screenshot()[120, 120, :3]
+                self.assertGreater(int(amber[0]), int(amber[1]) + 30)
+                self.assertGreater(int(amber[1]), int(amber[2]) + 80)
+                material.set_marker_contrast(dark_background=True)
+                material.set_marker_pixel_ratio(2.)
+                plot.render()
+                white = plot.screenshot()[:, :, :3]
+                np.testing.assert_array_equal(white[120, 120], np.full(3, white[120, 120, 0]))
+                self.assertGreater(white[120, 120, 0], 190)
+                self.assertGreater(int(white[116, 116, 0]), int(white[124, 124, 0]) + 40)
+                stroke = white[120, 96:120]
+                self.assertTrue(np.any(np.all(stroke < 30, axis=1)))
+                self.assertTrue(np.any(np.all(stroke > 245, axis=1)))
+                material.set_marker_pixel_ratio(1.)
+                material.set_marker_contrast(dark_background=False)
                 material.set_position((0., 0., -.4), bounds)
                 for style in ("surface", "points"):
                     blocker.prop.style = style
-                    row = red_row()
+                    row = marker_row()
                     self.assertFalse(row[120])
                     self.assertTrue(row[:120].any() and row[121:].any())
                     picker.PickProp(int(np.flatnonzero(row)[0]), 120, plot.renderer)
@@ -70,11 +87,82 @@ class SurfaceClippingTests(unittest.TestCase):
                     picker.PickProp(120, 120, plot.renderer)
                     self.assertEqual(picker.GetViewProp(), blocker)
                     blocker.SetPosition(-.5, 0., 0.)
-                    partial = red_row()
+                    partial = marker_row()
                     self.assertTrue(partial[:120].any())
                     self.assertFalse(partial[116])
                     self.assertTrue(partial[124])
                     blocker.SetPosition(0., 0., 0.)
+        finally:
+            plot.close()
+
+    def test_intensity_scales_all_sources_and_preserves_ambient(self) -> None:
+        plot = pv.Plotter(off_screen=True, lighting="none", window_size=(101, 101))
+        try:
+            plane = pv.Plane(i_resolution=1, j_resolution=1)
+            actor = plot.add_mesh(plane, show_scalar_bar=False)
+            material = lighting.SurfaceLighting()
+            material.light.position = (0., 0., 2.)
+            plot.add_light(material.light)
+            plot.camera_position = [(0., 0., 2.), (0., 0., 0.), (0., 1., 0.)]
+            lighting.apply_glossy_material(actor, plane, "#806040",
+                properties=lighting.MaterialProperties(ambient=.1, diffuse=.6, specular=.15, fill=.25))
+            plot.show(auto_close=False)
+            for source, light in ((lighting.LightSource.POINT, material.light),
+                                  (lighting.LightSource.HEADLIGHT, material.headlight),
+                                  (lighting.LightSource.CAMERA_POINT, material.camera_point)):
+                plot.remove_all_lights()
+                plot.add_light(light)
+                lighting.apply_light_source(actor, source)
+                pixels = []
+                for intensity in (0., .5, 1., 2.):
+                    lighting.apply_light_levels(actor, lighting.LightLevels(intensity, intensity, intensity))
+                    plot.render()
+                    pixels.append(plot.screenshot()[50, 50, :3].astype(int))
+                np.testing.assert_allclose(pixels[0], (13, 10, 6), atol=1)
+                self.assertTrue(np.all(np.diff(pixels, axis=0) > 0), (source, pixels))
+        finally:
+            plot.close()
+
+    def test_independent_lighting_components(self) -> None:
+        """Isolate each gain and locate the specular lobe for all three light types."""
+        plot = pv.Plotter(off_screen=True, lighting="none", window_size=(151, 151))
+        try:
+            plot.render_window.SetMultiSamples(0)
+            mesh = pv.Sphere(theta_resolution=64, phi_resolution=64)
+            actor = plot.add_mesh(mesh, show_scalar_bar=False)
+            lights = lighting.SurfaceLighting()
+            lights.light.position = (1., 0., 2.)
+            plot.add_light(lights.light)
+            plot.camera_position = [(0., 0., 2.), (0., 0., 0.), (0., 1., 0.)]
+            plot.set_background("black")
+            lighting.apply_glossy_material(actor, mesh, "#806040",
+                properties=lighting.MaterialProperties(ambient=.35, diffuse=.65, specular=.25, fill=.4))
+            plot.show(auto_close=False)
+
+            def render(diffuse: float, specular: float, fill: float, ambient: float) -> np.ndarray:
+                lighting.apply_light_levels(actor, lighting.LightLevels(diffuse, specular, fill, ambient))
+                plot.render()
+                return plot.screenshot()[:, :, :3].astype(int)
+
+            for source, light in ((lighting.LightSource.POINT, lights.light),
+                                  (lighting.LightSource.HEADLIGHT, lights.headlight),
+                                  (lighting.LightSource.CAMERA_POINT, lights.camera_point)):
+                plot.remove_all_lights()
+                plot.add_light(light)
+                lighting.apply_light_source(actor, source)
+                self.assertEqual(render(0, 0, 0, 0).max(), 0)
+                ambient = render(0, 0, 0, 1)
+                diffuse = render(1, 0, 0, 0)
+                fill = render(0, 0, 1, 0)
+                self.assertGreater(min(ambient.max(), diffuse.max(), fill.max()), 10)
+                base = render(1, 0, 1, 1)
+                np.testing.assert_allclose(base, np.maximum(ambient, diffuse + fill), atol=1)
+                highlight = render(0, 1, 0, 0)
+                normal = render(1, 1, 1, 1)
+                brighter = render(1, 2, 1, 1)
+                self.assertGreater((brighter - normal).max(), 8, source)
+                self.assertLessEqual(np.abs((brighter - normal)[highlight == 0]).max(), 1)
+                np.testing.assert_allclose(brighter, base + (255 - base) * 2 * highlight / 255, atol=2)
         finally:
             plot.close()
 

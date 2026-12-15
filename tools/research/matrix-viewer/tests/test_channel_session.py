@@ -29,8 +29,7 @@ class ChannelSessionTests(unittest.TestCase):
             slice_direction=0, slice_index=0, slice_selected=False, slice_auto_y=True,
             slice_style="Raised curve", slice_lift=1., slice_opacity=65, slice_colors=("red", "red"),
             signal_grid=True, derivative_grid=True, image_equal_xy=None, signal_equal_xy=False,
-            derivative_equal_xy=False, material_color="green", light_offset=(0., 0., 1.),
-            mesh_lines=(False, False), parallel=False, axis_scale=(1., 1., 1.), equal_xy=True, z_range=None)
+            derivative_equal_xy=False, axis_scale=(1., 1., 1.), equal_xy=True, z_range=None)
         cropped = model.Crop(x_start=1, x_end=4, y_start=2, y_end=4)
         bounds = model.Limits(2, 20)
         self.session.switch_presentation(self.first, default, default)

@@ -42,7 +42,7 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 import pyvista as pv
 from pyvistaqt import QtInteractor
-from vtkmodules.vtkRenderingCore import vtkActor, vtkCellPicker, vtkPropPicker
+from vtkmodules.vtkRenderingCore import vtkActor, vtkCellPicker
 from vtkmodules.vtkCommonMath import vtkMatrix4x4
 from vtkmodules.vtkCommonDataModel import vtkPlane
 from vtkmodules.vtkCommonCore import vtkDataArray, vtkDoubleArray, vtkStringArray
@@ -54,9 +54,11 @@ from ..core.coordinates import Axis, AxisMap
 from ..core.cloud_sampling import CloudPlan
 from ..core.grid_sampling import OVERVIEW_EDGE, REFINE_DELAY_MS, GridPlan
 from ..core.workspace import RenderLayer, profile_series
+from ..core.surface_profiles import SurfaceProfile
+from ..core.view_pose import CameraAngles, Reference, ViewPose
 from .cursor_readings import CursorSample, raster_sample
-from ..core.render_style import DEFAULT_POINT_SIZE, FaceEdges, LightSource, MaterialProperties, SurfaceColoring, SurfaceStyle
-from .surface_lighting import (SurfaceLighting, apply_face_edges, apply_glossy_material, apply_light_source,
+from ..core.render_style import DEFAULT_POINT_SIZE, FaceEdges, LightLevels, LightSource, MaterialProperties, SurfaceColoring, SurfaceStyle
+from .surface_lighting import (SurfaceLighting, apply_face_edges, apply_glossy_material, apply_light_levels, apply_light_source,
                                apply_material_properties, apply_original_colors, attach_model_colors, set_material_color)
 from .plot_support import PAN_MARGIN_PIXELS, NavigationLimits, RangeLabel, minimum_axis_pixels
 from ..forms.ui_surface_view import Ui_SurfaceView
@@ -65,7 +67,6 @@ HOVER_INTERVAL_MS = 35
 ROTATION_DEGREES_PER_PIXEL = 0.45
 ZOOM_FACTOR = 1.15
 DEFAULT_PROFILE_COLOR = "#ff1111"
-DEFAULT_SURFACE_BACKGROUND = "#c0c0c0"
 DEFAULT_PROFILE_LIFT = 0.01
 DEFAULT_SECTION_OPACITY = 0.65
 SECTION_HEIGHT_PADDING = 0.05
@@ -154,6 +155,7 @@ class SurfaceCanvas(QtInteractor):
     single_cursor_sample = QtCore.Signal(str, str, str, str)
     fit_requested = QtCore.Signal()
     gesture_finished = QtCore.Signal()
+    light_moved = QtCore.Signal()
 
     @property
     def annotation_color(self) -> str:
@@ -163,14 +165,19 @@ class SurfaceCanvas(QtInteractor):
 
     def __init__(self, parent: QtWidgets.QWidget) -> None:
         super().__init__(parent=parent, auto_update=False, multi_samples=0)
-        self.set_background(DEFAULT_SURFACE_BACKGROUND)
+        self.set_background(SurfaceProfile().background)
         self.frame: Frame | None = None
         self.layers: list[tuple[vtkActor, RenderLayer]] = []
         self.axis_scale = (1.0, 1.0, 1.0)
         self.navigation = NavigationLimits()
         self.material = SurfaceLighting()
         on_layout_metrics_change(self, self._sync_marker_width)
-        self._light_picker = vtkPropPicker()
+        # Only intersect the handle mesh. A depth-buffer pick misses the hidden
+        # interior of the outlined sphere and can select the foreground model.
+        self._light_picker = vtkCellPicker()
+        self._light_picker.SetTolerance(0.)
+        self._light_picker.PickFromListOn()
+        self._light_picker.AddPickList(self.material.marker)
         self._light_wheel_anchor: QtCore.QPointF | None = None
         self.fit_view_angle = self.camera.GetViewAngle()
         self._last = QtCore.QPointF()
@@ -383,6 +390,54 @@ class SurfaceCanvas(QtInteractor):
         dimension = 1 / aspect if self.camera.GetUseHorizontalViewAngle() else aspect
         return radius / math.sin(math.atan(tangent * min(1.0, dimension)))
 
+    def view_pose(self) -> ViewPose:
+        """Capture framing in displayed world units, excluding the light handle."""
+        bounds = self._navigation_box()
+        if bounds is None:
+            raise ValueError("A 3D view needs visible geometry.")
+        reference = Reference.from_bounds(tuple((float(lo), float(hi)) for lo, hi in bounds))
+        camera = self.camera
+        focus = camera.GetFocalPoint()
+        angles = CameraAngles.from_eye(focus, camera.GetPosition(), bool(camera.GetParallelProjection()),
+                                       up=camera.GetViewUp())
+        if angles.parallel:
+            height = 2 * camera.GetParallelScale()
+        else:
+            height = 2 * angles.distance * math.tan(math.radians(camera.GetViewAngle()) / 2)
+            if camera.GetUseHorizontalViewAngle():
+                height /= max(self.renderer.GetTiledAspectRatio(), 1e-9)
+        return ViewPose(reference, focus, (reference.size[0] / height,), angles)
+
+    def apply_view_pose(self, pose: ViewPose) -> None:
+        """Validate on a private camera before updating the existing observed camera once."""
+        angles = pose.camera
+        if angles is None:
+            raise ValueError("A 3D camera is required.")
+        eye, up = angles.vectors(pose.center)
+        camera = self.camera.copy()
+        camera.SetFocalPoint(*pose.center)
+        camera.SetPosition(*eye)
+        camera.SetViewUp(*up)
+        camera.OrthogonalizeViewUp()
+        camera.SetParallelProjection(angles.parallel)
+        half_height = pose.spans[0] / 2
+        if half_height <= 0 or not math.isfinite(1 / half_height):
+            raise ValueError("Zoom is outside the supported camera range.")
+        if angles.parallel:
+            camera.SetParallelScale(half_height)
+        else:
+            if camera.GetUseHorizontalViewAngle():
+                half_height *= self.renderer.GetTiledAspectRatio()
+            angle = math.degrees(2 * math.atan2(half_height, angles.distance))
+            camera.SetViewAngle(angle)
+            if not math.isclose(camera.GetViewAngle(), angle, rel_tol=1e-10):
+                raise ValueError("Zoom and distance produce an unsupported perspective angle.")
+        if not math.isclose(camera.GetDistance(), angles.distance, rel_tol=1e-7):
+            raise ValueError("Camera distance is outside the supported range.")
+        self.camera.DeepCopy(camera)
+        self.refresh_clipping()
+        self.render()
+
     def set_parallel_projection(self, parallel: bool) -> None:
         """Switch projection while preserving the visible size at the focal plane."""
         camera = self.camera
@@ -477,12 +532,11 @@ class SurfaceCanvas(QtInteractor):
                 (self.height() - position.y() - 1) * height / max(self.height(), 1))
 
     def _over_light(self, position: QtCore.QPointF) -> bool:
-        """Pick the solid handle or its outline, leaving its hollow center to the model."""
+        """Hit the entire sphere in either projection, even through opaque geometry."""
         if not self.material.movable:
             return False
         x, y = self._display_point(position)
-        return bool(self._light_picker.PickProp(x, y, self.renderer)
-                    and self._light_picker.GetViewProp() == self.material.marker)
+        return bool(self._light_picker.Pick(x, y, 0., self.renderer))
 
     def refresh_clipping(self) -> None:
         """Include the light handle in clipping, but exclude it from data bounds and fitting."""
@@ -493,7 +547,10 @@ class SurfaceCanvas(QtInteractor):
         finally:
             marker.UseBoundsOff()
 
-    def render_light(self) -> None:
+    def render_light(self, *, moved: bool = True) -> None:
+        """Update clipping and report interactive edits to the scene light."""
+        if moved:
+            self.light_moved.emit()
         self.refresh_clipping()
         self.render()
 
@@ -697,9 +754,9 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._surface_actor: vtkActor | None = None
         self._profile_actor: vtkActor | None = None
         self._clip_actors: list[vtkActor] = []
-        self._glossy_actors: dict[int | None, list[vtkActor]] = {}
+        self._material_actors: dict[int | None, list[vtkActor]] = {}
         self._point_normals: tuple[SurfaceData, vtkDataArray] | None = None
-        self._material_preview: dict[int | None, MaterialProperties] = {}
+        self._material_preview: dict[int | None, tuple[MaterialProperties, str | None]] = {}
         self._colored_caps: list[pv.PolyData] = []
         self.clip_color = DEFAULT_CLIP_COLOR
         self.highlight_clipped = True
@@ -840,6 +897,21 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         cached = self._sample_cache.get(uid)
         return cached[2] if cached is not None and cached[0] is frame else frame.surface
 
+    def apply_profile(self, profile: SurfaceProfile, *, colored_lines: bool) -> None:
+        """Stage a new scene's rendering state before building any actors."""
+        material = self.canvas.material
+        material.color = profile.material_color
+        material.properties = profile.material_properties
+        material.offset = np.array(profile.light_offset)
+        material.source = profile.light_source
+        material.levels = profile.light_levels
+        self.mesh_line_preferences = (profile.lines_unlit,
+                                      colored_lines if profile.lines_glossy is None else profile.lines_glossy)
+        self.set_face_edges(profile.face_edges)
+        self.set_coloring(profile.coloring)
+        self.canvas.set_parallel_projection(profile.parallel)
+        self.set_background_color(profile.background, render=False)
+
     def set_coloring(self, coloring: SurfaceColoring) -> None:
         """Select coloring for the scene; the caller refreshes the active 3D tab."""
         self.coloring = coloring
@@ -869,46 +941,59 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._mesh_lines_by_glossy[self.coloring.glossy] = visible
         self._layer_signature = ()
 
-    def set_material_color(self, color: str | None) -> None:
-        """Recolor the current single surface without rebuilding its normals."""
-        material = self.canvas.material
-        material.color = color
-        if self._layers or not material.enabled or self.coloring.uses_color_map:
-            return
-        for actor in (self._surface_actor, *self._clip_actors):
-            if actor is not None and not (self.highlight_clipped and actor in self._clip_actors):
-                set_material_color(actor, color)
-        self.canvas.render()
+    @staticmethod
+    def _material_color(color: str | None, layer: RenderLayer | None) -> str | None:
+        if color is None and layer is not None and layer.frame.point_coordinates is None:
+            return layer.color
+        return color
 
-    def preview_material(self, properties: MaterialProperties, uid: int | None) -> None:
-        """Relight only the selected actors, including any rebuilt by pending resampling."""
-        self._material_preview[uid] = properties
-        actors = self._glossy_actors.get(uid)
-        if actors:
+    def preview_material(self, properties: MaterialProperties, color: str | None, uid: int | None) -> None:
+        """Preview color and reflection on one layer, including after resampling."""
+        layer = next((item for item in self._layers if item.uid == uid), None) if uid is not None else None
+        stored_color = layer.material_color if layer else self.canvas.material.color
+        previous = self._material_preview.get(uid)
+        recolor = not self.coloring.uses_color_map and color != (previous[1] if previous else stored_color)
+        self._material_preview[uid] = properties, color
+        if actors := self._material_actors.get(uid):
             for actor in actors:
-                apply_material_properties(actor, properties)
+                if recolor:
+                    set_material_color(actor, self._material_color(color, layer))
+                if actor.GetProperty().GetLighting():
+                    apply_material_properties(actor, properties)
             self.canvas.render()
 
-    def finish_material_preview(self, properties: MaterialProperties, uid: int | None) -> None:
-        """Commit the final coefficients or roll the preview back to its initial values."""
-        if uid not in self._material_preview:
-            return
-        if self._material_preview[uid] != properties:
-            self.preview_material(properties, uid)
+    def finish_material_preview(self, properties: MaterialProperties, color: str | None, uid: int | None) -> None:
+        """Commit the material or restore the initial values after cancellation."""
+        if self._material_preview.get(uid) != (properties, color):
+            self.preview_material(properties, color, uid)
         self._material_preview.pop(uid)
         if uid is None:
             self.canvas.material.properties = properties
-        else:
-            layer = next((item for item in self._layers if item.uid == uid), None)
-            if layer is None or layer.material_properties == properties:
-                return
-            updated = replace(layer, material_properties=properties)
-            self._layers = tuple(updated if item is layer else item for item in self._layers)
-            if self._layer_signature:
-                self._layer_signature = tuple(item.signature for item in self._layers)
-            for index, (actor, item) in enumerate(self.canvas.layers):
-                if item is layer:
-                    self.canvas.layers[index] = (actor, updated)
+            self.canvas.material.color = color
+            return
+        layer = next((item for item in self._layers if item.uid == uid), None)
+        if layer is None or (layer.material_properties == properties and layer.material_color == color):
+            return
+        updated = replace(layer, material_properties=properties, material_color=color)
+        self._layers = tuple(updated if item is layer else item for item in self._layers)
+        if self._layer_signature:
+            self._layer_signature = tuple(item.signature for item in self._layers)
+        for index, (actor, item) in enumerate(self.canvas.layers):
+            if item is layer:
+                self.canvas.layers[index] = (actor, updated)
+
+    def set_light_levels(self, levels: LightLevels) -> None:
+        """Relight the entire scene in place, including all visible overlay layers."""
+        material = self.canvas.material
+        if levels == material.levels:
+            return
+        material.levels = levels
+        if material.enabled:
+            for actors in self._material_actors.values():
+                for actor in actors:
+                    if actor.GetProperty().GetLighting():
+                        apply_light_levels(actor, levels)
+            self.canvas.render()
 
     def set_light_source(self, source: LightSource) -> None:
         """Relight all visible layers in place and keep the current camera."""
@@ -923,10 +1008,11 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._add_scene_light()
         if material.movable:
             material.position(self.canvas._navigation_box())
-        for actors in self._glossy_actors.values():
+        for actors in self._material_actors.values():
             for actor in actors:
-                apply_light_source(actor, source)
-        self.canvas.render_light()
+                if actor.GetProperty().GetLighting():
+                    apply_light_source(actor, source)
+        self.canvas.render_light(moved=False)
 
     def _add_scene_light(self) -> None:
         material = self.canvas.material
@@ -939,38 +1025,9 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             renderer.add_light(material.camera_point if material.source == LightSource.CAMERA_POINT
                                else material.headlight)
 
-    def reset_light(self) -> None:
-        if not self.canvas.material.movable:
-            return
-        self.canvas.material.reset()
-        self.canvas.material.position(self.canvas._navigation_box())
-        self.canvas.render_light()
-
-    def choose_light_position(self) -> None:
-        """Enter world coordinates after height scaling and overlay alignment."""
-        bounds = self.canvas._navigation_box()
-        if bounds is None or not self.canvas.material.movable:
-            return
-        material = self.canvas.material
-        text = ", ".join(f"{v:.12g}" for v in material.light.position)
-        while True:
-            text, accepted = QtWidgets.QInputDialog.getText(self, "Light position",
-                "X, Y, Z in displayed scene coordinates (after scaling and alignment):", text=text)
-            if not accepted:
-                return
-            try:
-                fields = text.replace(",", " ").split()
-                if len(fields) != 3:
-                    raise ValueError("Enter three numbers separated by commas or spaces.")
-                material.set_position((float(fields[0]), float(fields[1]), float(fields[2])), bounds)
-            except ValueError as exc:
-                QtWidgets.QMessageBox.warning(self, "Invalid light position", str(exc))
-                continue
-            self.canvas.render_light()
-            return
 
     def _clear_scene(self, glossy_eligible: bool) -> None:
-        self._glossy_actors.clear()
+        self._material_actors.clear()
         self._point_normals = None
         self.canvas.clear()
         self.canvas.material.enabled = self.coloring.glossy and glossy_eligible
@@ -1164,10 +1221,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
                     opacity=layer.opacity, show_scalar_bar=False, reset_camera=False, render=False,
                     style="points" if points else "surface", point_size=layer.point_size)
                 if part is remaining or not layer.markers.highlight_clipped:
-                    material_color = layer.material_color
-                    if frame.point_coordinates is None and material_color is None:
-                        material_color = layer.color
-                    self._apply_model_style(actor, part, surface, material_color, layer)
+                    self._apply_model_style(actor, part, surface, layer.material_color, layer)
                 actor.SetScale(layer.x.scale, layer.y.scale, layer.z_mapping.scale)
                 actor.SetPosition(layer.x.offset, layer.y.offset, layer.z_mapping.offset)
                 self.canvas.layers.append((actor, layer))
@@ -1251,14 +1305,15 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         if self.canvas.material.enabled and surface.glossy_eligible:
             uid = layer.uid if layer else None
             stored = layer.material_properties if layer else self.canvas.material.properties
-            properties = self._material_preview.get(uid, stored)
+            properties, color = self._material_preview.get(uid, (stored, color))
+            color = self._material_color(color, layer)
             apply_glossy_material(actor, mesh, color, properties=properties, preserve_creases=model,
-                                  use_color_map=self.coloring.uses_color_map, source=self.canvas.material.source)
-            if actor.GetProperty().GetLighting():
-                self._glossy_actors.setdefault(uid, []).append(actor)
+                                  use_color_map=self.coloring.uses_color_map, source=self.canvas.material.source,
+                                  levels=self.canvas.material.levels)
+            self._material_actors.setdefault(uid, []).append(actor)
         elif self.coloring == SurfaceColoring.ORIGINAL and surface.has_model_colors:
             apply_original_colors(actor, mesh)
-        if model and mesh.GetNumberOfPolys():
+        if surface.glossy_eligible and mesh.GetNumberOfPolys():
             apply_face_edges(actor, self.face_edges)
 
     def _render_mesh(self, surface: SurfaceData, style: SurfaceStyle) -> tuple[pv.PolyData, bool]:
@@ -1861,11 +1916,12 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self.canvas.view_isometric()
         self.fit_camera()
 
-    def set_background_color(self, color: str) -> None:
+    def set_background_color(self, color: str, *, render: bool = True) -> None:
         """Recolor the canvas and annotations in place, preserving geometry and camera."""
         if color == self.canvas.background_color.hex_rgb:
             return
         self.canvas.set_background(color)
+        self.canvas.material.set_marker_contrast(dark_background=self.canvas.annotation_color == "#ffffff")
         rgb = pv.Color(self.canvas.annotation_color).float_rgb
         axes = self.canvas.renderer.cube_axes_actor
         if axes is not None:
@@ -1879,7 +1935,8 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             bar.GetTitleTextProperty().SetColor(*rgb)
             bar.GetLabelTextProperty().SetColor(*rgb)
             bar.GetAnnotationTextProperty().SetColor(*rgb)
-        self.canvas.render()
+        if render:
+            self.canvas.render()
 
     def shutdown(self) -> None:
         """Stop cursor timers and release the native VTK render window."""

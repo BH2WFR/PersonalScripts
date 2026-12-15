@@ -2,7 +2,6 @@
 
 from typing import TYPE_CHECKING
 
-import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core.coordinates import Axis
@@ -20,19 +19,19 @@ if TYPE_CHECKING:
 
 SETTINGS: tuple[str, ...] = (
     "filter_low", "filter_high", "filter_mode", "color_axis", "colormap",
-    "max_edge", "max_points", "point_size", "auto_height", "height_scale", "db_floor",
-    "image_style", "image_point_size", "surface_style",
+    "max_edge", "max_points", "auto_height", "height_scale", "db_floor",
+    "image_style", "image_point_size",
     "crop_x_start", "crop_x_end", "crop_y_start", "crop_y_end",
     "crop_point_x_min", "crop_point_x_max", "crop_point_y_min", "crop_point_y_max",
     "show_nonfinite", "highlight_clipped", "nonfinite_size",
 )
 
 
-# Z shares the original scalar fields with ordinary matrix values.
-COLOR_RANGE_FIELDS = {
+COLOR_RANGE_FIELDS: dict[Axis | None, tuple[str, str]] = {
+    None: ("color_low", "color_high"),
     Axis.X: ("color_x_low", "color_x_high"),
     Axis.Y: ("color_y_low", "color_y_high"),
-    Axis.Z: ("color_low", "color_high"),
+    Axis.Z: ("color_z_low", "color_z_high"),
 }
 
 
@@ -57,8 +56,6 @@ class ChannelControls:
     def read_presentation(self, profile: ProfileView) -> PlotPresentation:
         """Snapshot controls owned by the displayed plot, independently of the editing row."""
         surface = self.window.surface_view
-        material = surface.canvas.material
-        dx, dy, dz = material.offset
         return PlotPresentation(
             slice_direction=self.window.profile_direction.currentIndex(),
             slice_index=self.window.profile_index.value(), slice_selected=self.window._profile_selected,
@@ -70,29 +67,15 @@ class ChannelControls:
             image_equal_xy=self.window.image_view.equal_xy_override,
             signal_equal_xy=profile.signal_pane.view_box.state["aspectLocked"] is not False,
             derivative_equal_xy=profile.derivative_pane.view_box.state["aspectLocked"] is not False,
-            material_color=material.color, material_properties=material.properties,
-            light_offset=(float(dx), float(dy), float(dz)), light_source=material.source,
-            mesh_lines=surface.mesh_line_preferences, face_edges=surface.face_edges,
-            parallel=self.window.parallel.isChecked(),
             axis_scale=surface.canvas.axis_scale, equal_xy=surface.equal_xy_locked, z_range=surface.z_view_range)
 
     def apply_presentation(self, state: PlotPresentation, profile: ProfileView, *, y_locked: bool) -> None:
         """Restore plot settings with signals blocked while controls change owner."""
         window = self.window
         surface = window.surface_view
-        material = surface.canvas.material
-        material.color = state.material_color
-        material.properties = state.material_properties
-        material.offset = np.array(state.light_offset)
-        material.source = state.light_source
-        surface.mesh_line_preferences = state.mesh_lines
-        surface.set_face_edges(state.face_edges)
         surface.canvas.axis_scale = state.axis_scale
         surface.equal_xy_locked = state.equal_xy
         surface.z_view_range = state.z_range
-        with QtCore.QSignalBlocker(window.parallel):
-            window.parallel.setChecked(state.parallel)
-        surface.canvas.set_parallel_projection(state.parallel)
         window._profile_color_2d, window._profile_color_3d = map(QtGui.QColor, state.slice_colors)
         window._set_color_icon(window.profile_color_2d_button, window._profile_color_2d)
         window._set_color_icon(window.profile_color_3d_button, window._profile_color_3d)
@@ -137,7 +120,7 @@ class ChannelControls:
             elif isinstance(widget, (QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox)):
                 settings[name] = widget.value()
         ranges = window.color_ranges.copy()
-        ranges[window.active_color_axis] = window.color_low.text(), window.color_high.text()
+        ranges[window.active_color_scope] = window.color_low.text(), window.color_high.text()
         for axis, (low, high) in COLOR_RANGE_FIELDS.items():
             settings[low], settings[high] = ranges.get(axis, ("", ""))
         settings.update(self.read_profile(profile))

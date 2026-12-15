@@ -140,7 +140,7 @@
       <item row="4" column="0" rowspan="1" colspan="4">
        <widget class="QCheckBox" name="color_lock">
         <property name="text">
-         <string>Lock color range (expand only, shared by 2D / 3D)</string>
+         <string>Lock color range (expand only)</string>
         </property>
        </widget>
       </item>

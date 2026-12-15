@@ -5,13 +5,15 @@ from collections.abc import Sequence
 from .coordinates import AxisMap
 from .data_model import ViewMode
 from .render_style import (DEFAULT_DASH_SCALE, DEFAULT_LINE_WIDTH, DEFAULT_POINT_SIZE, CurveStyle,
-                           ImageStyle, JumpMode, LineStyle, MaterialProperties, PointShape, SurfaceStyle)
+                           ImageStyle, JumpMode, LineStyle, PointShape)
+from .surface_profiles import SurfaceProfile
 from .value_markers import DEFAULT_MARKER_SIZE, MarkerStyle
 from .workspace import (Alignment, MatrixEntry, RenderLayer, align_axis, coordinate_bounds,
                         family, height_bounds, overlay_auto_height)
 
 
-def build_overlay_layers(visible: Sequence[MatrixEntry], reference: MatrixEntry) -> tuple[RenderLayer, ...]:
+def build_overlay_layers(visible: Sequence[MatrixEntry], reference: MatrixEntry, *,
+                         shared_style: SurfaceProfile | None = None) -> tuple[RenderLayer, ...]:
     """Map prepared channels with effective styles to the reference's XY and height coordinates."""
     if reference.frame is None:
         return ()
@@ -25,6 +27,8 @@ def build_overlay_layers(visible: Sequence[MatrixEntry], reference: MatrixEntry)
     for entry in visible:
         frame = entry.frame
         assert frame is not None
+        profile = entry.surface_profile
+        style = shared_style or profile
         x, y = coordinate_bounds(frame)
         own_reference = entry.uid == reference.uid
         height = auto_height if entry.settings.get("auto_height", True) else float(entry.settings.get("height_scale", 1))
@@ -36,7 +40,7 @@ def build_overlay_layers(visible: Sequence[MatrixEntry], reference: MatrixEntry)
             align_axis(x, rx, Alignment.ORIGINAL if own_reference else entry.align_x),
             align_axis(y, ry, Alignment.ORIGINAL if own_reference else entry.align_y),
             height,
-            float(entry.settings.get("point_size", DEFAULT_POINT_SIZE)), str(entry.settings.get("clip_color", "#ff0000")), threshold,
+            style.point_size, str(entry.settings.get("clip_color", "#ff0000")), threshold,
             (id(entry.document.array), entry.selection, frame.x_start, frame.y_start, frame.scalar.shape, frame.value_limits), z,
             MarkerStyle(bool(entry.settings.get("show_nonfinite", False)),
                         bool(entry.settings.get("highlight_clipped", True)),
@@ -46,9 +50,7 @@ def build_overlay_layers(visible: Sequence[MatrixEntry], reference: MatrixEntry)
                         float(entry.settings.get("nonfinite_size", DEFAULT_MARKER_SIZE))),
             image_style=ImageStyle(str(entry.settings.get("image_style", ImageStyle.IMAGE))),
             image_point_size=float(entry.settings.get("image_point_size", DEFAULT_POINT_SIZE)),
-            surface_style=SurfaceStyle(str(entry.settings.get("surface_style", SurfaceStyle.SURFACE))),
-            material_color=entry.presentation.material_color if entry.presentation is not None else None,
-            material_properties=entry.presentation.material_properties if entry.presentation else MaterialProperties(),
+            surface_style=style.style, material_color=profile.material_color, material_properties=profile.material_properties,
             profile_point_size=float(entry.settings.get("profile_point_size", DEFAULT_POINT_SIZE)),
             profile_line_width=float(entry.settings.get("profile_line_width", DEFAULT_LINE_WIDTH)),
             profile_curve_style=CurveStyle(int(entry.settings.get("curve_style", CurveStyle.LINE))),

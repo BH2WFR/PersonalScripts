@@ -70,9 +70,9 @@ class Ui_ColorSettings(object):
         ColorSettings.setTitle(QCoreApplication.translate("ColorSettings", u"Scalar colors (2D / 3D)", None))
         self.color_axis_label.setText(QCoreApplication.translate("ColorSettings", u"Color by which coordinate", None))
         self.colormap_2_label.setText(QCoreApplication.translate("ColorSettings", u"Colormap", None))
-        self.color_range_lock.setText(QCoreApplication.translate("ColorSettings", u"Lock color range (2D / 3D, expand only)", None))
+        self.color_range_lock.setText(QCoreApplication.translate("ColorSettings", u"Lock color range (expand only)", None))
 #if QT_CONFIG(tooltip)
-        self.color_range_lock.setToolTip(QCoreApplication.translate("ColorSettings", u"Expand the range across matrix/channel switches, separately for each coloring coordinate. Turn off to restore each channel's own bounds. Turn on again to start new ranges.", None))
+        self.color_range_lock.setToolTip(QCoreApplication.translate("ColorSettings", u"Expand the range across files and channels. Matrix values share a range between 2D and 3D. Point and model coordinates X, Y and Z each have their own lock. Turning off a lock restores local bounds for that scale only.", None))
 #endif // QT_CONFIG(tooltip)
         self.reset_limits.setText(QCoreApplication.translate("ColorSettings", u"Reset color limits", None))
     # retranslateUi

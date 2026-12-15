@@ -21,11 +21,13 @@
    </item>
    <item>
     <widget class="QPushButton" name="surface_background_button">
-     <property name="text"><string>#C0C0C0</string></property>
+     <property name="toolTip"><string>Matrix surfaces and 3D geometry remember separate backgrounds.</string></property>
+     <property name="text"><string>#FFFFFF</string></property>
     </widget>
    </item>
    <item>
     <widget class="QToolButton" name="reset_surface_background">
+     <property name="toolTip"><string>Restore white for matrix surfaces or deep blue for point clouds and models.</string></property>
      <property name="text"><string>Reset</string></property>
     </widget>
    </item>

@@ -23,6 +23,7 @@ from utils.qt_styles import set_button_style
 from utils.qt_widgets import show_cursor_tooltip
 
 from ..core.data_model import ALPHA_GRAYSCALE, Array, RealArray, ViewMode
+from ..core.render_style import SurfaceColoring
 from ..core.workspace import MatrixEntry, Setting, active_channel
 from ..views.plot_support import range_texts
 from ..forms.ui_matrix_properties_dialog import Ui_MatrixPropertiesDialog
@@ -55,7 +56,7 @@ def capture_view_properties(window: "ChannelWindow", entry: MatrixEntry) -> View
     coloring = window.surface_view.coloring
     glossy = frame.surface is not None and frame.surface.glossy_eligible and coloring.glossy
     mapped_glossy = glossy and coloring.uses_color_map
-    original = frame.surface is not None and frame.surface.has_model_colors and window.original_colors.isChecked()
+    original = frame.surface is not None and frame.surface.has_model_colors and coloring == SurfaceColoring.ORIGINAL
     mapping = ("Original image colors" if frame.composite else
                "Original model colors (unlit)" if original else
                "Coordinate colors (glossy)" if mapped_glossy and entry.selection.mode == ViewMode.POINTS else
@@ -70,7 +71,7 @@ def capture_view_properties(window: "ChannelWindow", entry: MatrixEntry) -> View
         material = window.surface_view.canvas.material.color
         properties = window.surface_view.canvas.material.properties
         if window._overlay():
-            state = entry.presentation or window._default_presentation
+            state = entry.surface_profile
             material = state.material_color
             properties = state.material_properties
             if entry.selection.mode == ViewMode.MATRIX and material is None:
@@ -78,9 +79,13 @@ def capture_view_properties(window: "ChannelWindow", entry: MatrixEntry) -> View
         base_color = window.colormap.currentText() if mapped_glossy else material or "Auto (source colors or default material)"
         color_rows.append(("3D glossy material", base_color))
         color_rows.append(("Light source", window.surface_view.canvas.material.source.value))
+        levels = window.surface_view.canvas.material.levels
+        color_rows.extend((("Diffuse light", f"{levels.diffuse:.0%}"),
+                           ("Specular highlights", f"{levels.specular:.0%}"),
+                           ("Fill light", f"{levels.fill:.0%}"), ("Ambient light", f"{levels.ambient:.0%}")))
         color_rows.extend((("Ambient", f"{properties.ambient:.0%}"), ("Diffuse", f"{properties.diffuse:.0%}"),
                            ("Specular", f"{properties.specular:.0%}"), ("Shininess", str(properties.shininess)),
-                           ("Fill light", f"{properties.fill:.0%}")))
+                           ("Material fill response", f"{properties.fill:.0%}")))
     if window.face_edges.isEnabled():
         color_rows.append(("Face edges", window.face_edges.currentText()))
     if not entry.visible:

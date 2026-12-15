@@ -248,10 +248,25 @@ render_style is the canonical definition of 1D CurveStyle (Line/Points/Both),
 2D ImageStyle and 3D SurfaceStyle; 1D control/settings integer IDs remain stable.
 2D/3D canvas menus expose Appearance for the visible active channel: rendering
 style, point size, colormap, overlay solid color/opacity and clipping color.
-The Light/Dark background setting applies to 1D and 2D plots. The 3D canvas
-has a separate color shared across channels, initially gray (#C0C0C0).
-Its axes and scalar bar adapt to the chosen background. Menu numeric fields mirror existing
+The Light/Dark background setting applies to 1D and 2D plots. Matrix height fields
+start with an unlit height map on white. XYZ geometry starts with glossy Auto
+on deep blue (#333366). SurfaceProfile defines both sets of defaults and their
+YAML representation. SurfaceState resolves channel, overlay and shared settings.
+SurfaceControls connects both 3D panels to that state. Only explicit edits seed
+future channels. Single views of the same family share lighting. Overlay
+lights remain local to the overlay. Each family's
+background is shared across its channels and controls axis and legend contrast.
+Menu numeric fields mirror existing
 controls and also ignore wheel input. Signal/derivative menus include point size.
+View parameters edits the visible center and zoom for each plot, or the
+target, eye, orientation, projection and zoom for a 3D scene. Copy view
+places a versioned JSON snapshot on the clipboard. Paste view preserves
+displayed coordinates. Paste relative remaps the center offset and framing
+using each plot axis span or the 3D bounding diagonal. Camera zoom uses the
+vertical span at the focal plane. Match the canvas aspect ratio and geometry
+scales for comparable 3D exports. Neither paste changes the source data.
+Explicit plot ranges release conflicting aspect, Y range and slice Auto Y locks.
+
 View settings buttons beside the plot tabs/profile open one live appearance
 dialog with 1D, 2D, 3D, Colors and Markers pages. Opening settings never changes
 the visible plot tab or computes derivatives. Color-range reset leaves data
@@ -260,13 +275,29 @@ and overlay alignment. XYZ clouds and meshes offer coordinate coloring with
 optional glossy lighting, unlit original colors when available, and glossy
 material. Glossy color maps retain the unlit legend and ignore material color
 overrides. Overlays keep their per-layer color sources. Coordinate layout
-below the coloring controls allows reordering XYZ. The storage direction
-appears for XYZ tables only when both directions are possible.
-X, Y and Z remember separate color ranges. Value
-bounds always use Z. Glossy Auto uses PLY and STEP point, edge and face colors,
-falling back to the default material for uncolored geometry. A per-channel
-material override is cleared with the adjacent reset button. Each channel
-retains independent ambient, diffuse and specular coefficients and shininess.
+below the coloring controls keeps the axis selectors and X/Y swap together.
+An optional second row shows storage direction and the input color range
+when applicable. XYZ tables show storage direction only when both are possible.
+The 3D Color mode submenu mirrors the available rendering choices.
+Share color settings carries the colormap, coordinate and other colors
+across channels in single matrix mode. Lock color range expands the scale
+across files and channels. Matrix values share one scale between 2D and 3D.
+Point and model X, Y and Z each have their own bounds and lock. A view
+without a scalar color map hides range controls and retains the saved bounds.
+Point value filters always use Z. Glossy Auto uses PLY and STEP point, edge and face colors,
+falling back to the default material for uncolored geometry. Material properties
+previews color overrides and reflection together. Auto restores the source colors.
+Each open channel keeps its own material and sidebar Shininess value, even
+in overlays. Reopening a file starts with the default material.
+The sidebar Light source selector switches lights directly. Light properties
+opens from the sidebar, canvas menu or 3D settings. It
+previews the source, position and four scene-wide gains. Cancel restores
+the previous light without changing any material. Diffuse
+light, fill light and the ambient floor range from 0% to 200%. Specular
+highlights range from 0% to 400%. Reset light levels restores all four to
+100% without changing light position or material. Each layer retains its own
+reflection coefficients and shininess. Increase Specular highlights to brighten
+reflections without lifting shadows. Reduce shininess for a broader highlight.
 Glossy views can use a movable point light, a parallel headlight or a
 camera point light. The camera point light follows the view from above
 the eye and casts diverging rays even in orthographic projection.
@@ -275,11 +306,15 @@ Its fill broadens the diffuse response. Bright diffuse colors roll off
 together across RGB channels to retain their hue before specular highlights.
 Switching sources retains the movable light's position and reuses normals.
 The camera point light combines broad fill with one Blinn-Phong highlight.
-The movable light's fill lifts weak diffuse lighting up to the material's
-diffuse limit. At zero fill only the selected light and ambient floor remain.
+The movable light's fill is proportional to the missing fraction of direct
+diffuse light before the gains are applied. At zero fill only the selected
+light and ambient floor remain.
 Specular highlights blend the shaded
 color toward white to preserve highlight detail on bright surfaces.
-Occluded parts of the red light handle show only a draggable outline.
+The movable light handle is a shaded white sphere on dark backgrounds and amber
+on light backgrounds. Behind geometry the outline stays visible. The entire
+disk inside the outline accepts drag and wheel gestures through the model.
+The handle color never tints the light.
 Wheel depth changes follow the light's projection ray. The gesture stays on
 the light until the pointer moves away, even if the marker becomes occluded.
 Live material edits reuse the current geometry and normals. All model coloring

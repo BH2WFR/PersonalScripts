@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>LightLevels</class>
+ <widget class="QDialog" name="LightLevels">
+  <property name="windowTitle"><string>Light properties</string></property>
+  <layout class="QVBoxLayout" name="main_layout">
+   <item><layout class="QHBoxLayout" name="source_row">
+    <item><widget class="QLabel" name="source_label">
+     <property name="text"><string>Light source</string></property>
+     <property name="buddy"><cstring>source</cstring></property>
+    </widget></item>
+    <item><widget class="NoWheelComboBox" name="source">
+     <property name="toolTip"><string>The camera point light follows the view from above. The parallel headlight shines along the viewing direction. Drag the movable light or scroll inside its outline to change depth.</string></property>
+    </widget></item>
+   </layout></item>
+   <item><layout class="QGridLayout" name="levels_grid">
+   <item row="0" column="0">
+    <widget class="QLabel" name="diffuse_label">
+     <property name="text"><string>Diffuse light</string></property>
+     <property name="buddy"><cstring>diffuse</cstring></property>
+    </widget>
+   </item>
+   <item row="0" column="1">
+    <widget class="QSlider" name="diffuse_slider">
+     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+     <property name="accessibleName"><string>Diffuse light</string></property>
+     <property name="toolTip"><string>Scale direct diffuse light without changing the fill, highlights or shadow floor.</string></property>
+    </widget>
+   </item>
+   <item row="0" column="2"><widget class="NoWheelSpinBox" name="diffuse"/></item>
+   <item row="1" column="0">
+    <widget class="QLabel" name="specular_label">
+     <property name="text"><string>Specular highlights</string></property>
+     <property name="buddy"><cstring>specular</cstring></property>
+    </widget>
+   </item>
+   <item row="1" column="1">
+    <widget class="QSlider" name="specular_slider">
+     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+     <property name="accessibleName"><string>Specular highlights</string></property>
+     <property name="toolTip"><string>Brighten reflections without raising the base brightness. The material controls reflectivity and highlight width.</string></property>
+    </widget>
+   </item>
+   <item row="1" column="2"><widget class="NoWheelSpinBox" name="specular"/></item>
+   <item row="2" column="0">
+    <widget class="QLabel" name="fill_label">
+     <property name="text"><string>Fill light</string></property>
+     <property name="buddy"><cstring>fill</cstring></property>
+    </widget>
+   </item>
+   <item row="2" column="1">
+    <widget class="QSlider" name="fill_slider">
+     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+     <property name="accessibleName"><string>Fill light</string></property>
+     <property name="toolTip"><string>Scale the soft fill that brightens weakly lit areas without adding highlights.</string></property>
+    </widget>
+   </item>
+   <item row="2" column="2"><widget class="NoWheelSpinBox" name="fill"/></item>
+   <item row="3" column="0">
+    <widget class="QLabel" name="ambient_label">
+     <property name="text"><string>Ambient light</string></property>
+     <property name="buddy"><cstring>ambient</cstring></property>
+    </widget>
+   </item>
+   <item row="3" column="1">
+    <widget class="QSlider" name="ambient_slider">
+     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+     <property name="accessibleName"><string>Ambient light</string></property>
+     <property name="toolTip"><string>Scale the minimum brightness in shadows. Stronger diffuse lighting takes precedence.</string></property>
+    </widget>
+   </item>
+   <item row="3" column="2"><widget class="NoWheelSpinBox" name="ambient"/></item>
+   </layout></item>
+   <item><widget class="QGroupBox" name="position_box">
+    <property name="title"><string>Light position in displayed coordinates</string></property>
+    <layout class="QGridLayout" name="position_grid">
+     <item row="0" column="0"><widget class="QLabel" name="x_label">
+      <property name="text"><string>X</string></property>
+      <property name="buddy"><cstring>position_x</cstring></property>
+     </widget></item>
+     <item row="0" column="1"><widget class="QLineEdit" name="position_x"/></item>
+     <item row="1" column="0"><widget class="QLabel" name="y_label">
+      <property name="text"><string>Y</string></property>
+      <property name="buddy"><cstring>position_y</cstring></property>
+     </widget></item>
+     <item row="1" column="1"><widget class="QLineEdit" name="position_y"/></item>
+     <item row="2" column="0"><widget class="QLabel" name="z_label">
+      <property name="text"><string>Z</string></property>
+      <property name="buddy"><cstring>position_z</cstring></property>
+     </widget></item>
+     <item row="2" column="1"><widget class="QLineEdit" name="position_z"/></item>
+     <item row="3" column="0" colspan="2"><widget class="QPushButton" name="reset_position">
+      <property name="text"><string>Reset light position</string></property>
+     </widget></item>
+    </layout>
+   </widget></item>
+   <item><widget class="QDialogButtonBox" name="buttons">
+    <property name="standardButtons"><set>QDialogButtonBox::Cancel|QDialogButtonBox::Ok|QDialogButtonBox::RestoreDefaults</set></property>
+   </widget></item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>NoWheelComboBox</class>
+   <extends>QComboBox</extends>
+   <header>utils.qt_widgets</header>
+  </customwidget>
+  <customwidget>
+   <class>NoWheelSpinBox</class>
+   <extends>QSpinBox</extends>
+   <header>utils.qt_widgets</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>

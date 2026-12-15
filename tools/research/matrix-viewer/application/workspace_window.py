@@ -651,21 +651,16 @@ class WorkspaceWindow(ChannelWindow):
         shared_presentation = self._read_presentation() if displayed is not None else None
         copies: list[MatrixEntry] = []
         for member in members:
-            presentation = member.presentation
-            if presentation is None and shared_presentation is not None:
-                presentation = replace(shared_presentation, material_color=None,
-                                       material_properties=self._default_presentation.material_properties)
+            presentation = member.presentation or shared_presentation
             settings = self._effective_settings(member)
             if member.uid == self.session.presentation_uid:
                 presentation = shared_presentation
                 settings.update(self._read_profile_settings())
             elif member.visible and in_overlay:
-                local = presentation or self._default_presentation
-                presentation = replace(self._read_presentation(), material_color=local.material_color,
-                                       material_properties=local.material_properties)
+                assert shared_presentation is not None
                 series = next((s for s in self.overlay_profile._series if s.layer.uid == member.uid), None)
                 index = series.index if series is not None else None
-                presentation = replace(presentation, slice_index=index if index is not None else 0,
+                presentation = replace(shared_presentation, slice_index=index if index is not None else 0,
                                        slice_selected=index is not None)
                 settings["curve_color"] = member.color
             frame = member.frame
@@ -673,21 +668,28 @@ class WorkspaceWindow(ChannelWindow):
                 frame = None
             clone = replace(member, settings=settings, manual_ranges=member.manual_ranges.copy(),
                             presentation=presentation, frame=frame, visible=member.uid == source.uid)
-            if in_overlay and member.visible and member.frame is not None and not member.frame.composite:
-                clone.surface_coloring = self._overlay_coloring
+            mode = member.selection.mode
+            if mode in self.surface_state.defaults:
+                clone.surface_profile = self.surface_state.effective(
+                    member, shared=self.appearance_locks[AppearancePage.SURFACE].isChecked(),
+                    overlay=in_overlay and member.visible)
             copies.append(clone)
         from .comparison_window import ComparisonSnapshot
 
+        defaults = self.surface_state.defaults.copy()
+        if in_overlay and source.visible and source.selection.mode in defaults:
+            mode = source.selection.mode
+            defaults[mode] = defaults[mode].with_light(
+                self.surface_state.effective(source, shared=False, overlay=True))
         return ComparisonSnapshot(
             members=tuple(copies), navigation=initial_view, group_uid=source.matrix_uid or source.uid,
             active_uid=source.uid, theme=self.theme.currentText(), pan_limit=self.scaling.navigation.pan,
-            surface_background=self.surface_view.canvas.background_color.hex_rgb,
+            surface_defaults=defaults,
             zoom_limit=self.scaling.navigation.zoom_out, endpoint_ticks=self.scaling.endpoint_ticks,
             y_lock=self.scaling.y_range_lock, y_histories=tuple(history.bounds for history in self.scaling._y_histories),
             z_lock=self.surface_view.z_range_lock, z_history=self.surface_view._locked_z_range,
-            color_lock=self.color_range_lock.isChecked(), color_history=self._locked_color_limits.copy(),
-            split=tuple(self.vertical.sizes() if self._layout_mode == ViewMode.MATRIX else self._matrix_split),
-            overlay_coloring=self._overlay_coloring)
+            color_range_locks=self.color_range_locks.copy(),
+            split=tuple(self.vertical.sizes() if self._layout_mode == ViewMode.MATRIX else self._matrix_split))
 
     def open_comparisons(self, targets: tuple[MatrixEntry, ...]) -> None:
         """Open one viewing window per selected channel, sharing loaded source data."""

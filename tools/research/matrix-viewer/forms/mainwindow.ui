@@ -316,7 +316,7 @@
           </item>
           <item>
            <widget class="QGroupBox" name="model_coloring">
-            <property name="title"><string>3D model coloring</string></property>
+            <property name="title"><string>3D color and lighting</string></property>
             <layout class="QFormLayout" name="model_coloring_form">
              <item row="0" column="0">
               <widget class="QLabel" name="model_color_mode_label">
@@ -345,32 +345,39 @@
               </widget>
              </item>
              <item row="2" column="1">
-              <widget class="NoWheelComboBox" name="model_light_source"/>
+              <widget class="NoWheelComboBox" name="model_light_source">
+               <property name="toolTip"><string>Switch the scene light. Open Light properties to adjust intensity and position.</string></property>
+              </widget>
              </item>
              <item row="3" column="0">
-              <widget class="QLabel" name="model_material_label">
-               <property name="text"><string>Material color</string></property>
-               <property name="buddy"><cstring>model_material_button</cstring></property>
+              <widget class="QLabel" name="model_shininess_label">
+               <property name="text"><string>Shininess</string></property>
+               <property name="buddy"><cstring>model_shininess</cstring></property>
               </widget>
              </item>
              <item row="3" column="1">
-              <layout class="QHBoxLayout" name="model_material_controls">
-               <item><widget class="QPushButton" name="model_material_button">
-                <property name="text"><string>Auto…</string></property>
+              <layout class="QHBoxLayout" name="model_shininess_row">
+               <item><widget class="QSlider" name="model_shininess_slider">
+                <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                <property name="accessibleName"><string>Shininess</string></property>
+                <property name="toolTip"><string>Higher values concentrate the selected material's highlight into a smaller area.</string></property>
                </widget></item>
-               <item><widget class="QToolButton" name="model_clear_material">
-                <property name="text"><string>×</string></property>
-                <property name="accessibleName"><string>Clear material color</string></property>
-                <property name="toolTip"><string>Restore original colors or the default material.</string></property>
-               </widget></item>
+               <item><widget class="NoWheelSpinBox" name="model_shininess"/></item>
               </layout>
              </item>
              <item row="4" column="0" colspan="2">
-              <widget class="QPushButton" name="model_properties_button">
-               <property name="enabled"><bool>false</bool></property>
-               <property name="text"><string>Material properties…</string></property>
-               <property name="toolTip"><string>Adjust ambient, diffuse and specular reflection and shininess for this channel.</string></property>
-              </widget>
+              <layout class="QHBoxLayout" name="model_property_buttons">
+               <item><widget class="QPushButton" name="model_light_button">
+                <property name="enabled"><bool>false</bool></property>
+                <property name="text"><string>Light properties…</string></property>
+                <property name="toolTip"><string>Adjust the light source, intensity and position for the scene.</string></property>
+               </widget></item>
+               <item><widget class="QPushButton" name="model_properties_button">
+                <property name="enabled"><bool>false</bool></property>
+                <property name="text"><string>Material properties…</string></property>
+                <property name="toolTip"><string>Adjust the selected channel's color and reflection for this session.</string></property>
+               </widget></item>
+              </layout>
              </item>
              <item row="5" column="0">
               <widget class="QLabel" name="model_edges_label">
@@ -383,24 +390,6 @@
                <property name="toolTip"><string>Outline polygons in black or the inverse of the local color in any coloring mode.</string></property>
               </widget>
              </item>
-             <item row="6" column="0">
-              <widget class="QLabel" name="model_background_label">
-               <property name="text"><string>3D background</string></property>
-               <property name="buddy"><cstring>model_background_button</cstring></property>
-              </widget>
-             </item>
-             <item row="6" column="1">
-              <layout class="QHBoxLayout" name="model_background_controls">
-               <item><widget class="QPushButton" name="model_background_button">
-                <property name="text"><string>#C0C0C0</string></property>
-                <property name="toolTip"><string>Choose the background color for all 3D views in this window.</string></property>
-               </widget></item>
-               <item><widget class="QToolButton" name="reset_model_background">
-                <property name="text"><string>Reset</string></property>
-                <property name="toolTip"><string>Restore the default gray 3D background.</string></property>
-               </widget></item>
-              </layout>
-             </item>
             </layout>
            </widget>
           </item>
@@ -409,74 +398,57 @@
             <property name="title">
              <string>Coordinate layout</string>
             </property>
-            <layout class="QFormLayout" name="viewer_controls_coordinate_form">
-             <item row="0" column="0">
-              <widget class="QLabel" name="viewer_controls_coordinates_stored_in_label">
-               <property name="text">
-                <string>Coordinates stored in</string>
-               </property>
-               <property name="buddy">
-                <cstring>coordinate_axis</cstring>
-               </property>
-              </widget>
+            <layout class="QVBoxLayout" name="coordinate_layout">
+             <property name="spacing"><number>3</number></property>
+             <item>
+              <layout class="QHBoxLayout" name="coordinate_row" stretch="0,1,0,1,0,1,0">
+               <property name="spacing"><number>3</number></property>
+               <item>
+                <widget class="QLabel" name="coord_x_label">
+                 <property name="text"><string>X</string></property>
+                 <property name="buddy"><cstring>coord_x</cstring></property>
+                </widget>
+               </item>
+               <item><widget class="NoWheelComboBox" name="coord_x" /></item>
+               <item>
+                <widget class="QLabel" name="coord_y_label">
+                 <property name="text"><string>Y</string></property>
+                 <property name="buddy"><cstring>coord_y</cstring></property>
+                </widget>
+               </item>
+               <item><widget class="NoWheelComboBox" name="coord_y" /></item>
+               <item>
+                <widget class="QLabel" name="coord_z_label">
+                 <property name="text"><string>Z</string></property>
+                 <property name="buddy"><cstring>coord_z</cstring></property>
+                </widget>
+               </item>
+               <item><widget class="NoWheelComboBox" name="coord_z" /></item>
+               <item>
+                <widget class="QToolButton" name="viewer_controls_swap">
+                 <property name="text"><string>X ↔ Y</string></property>
+                 <property name="accessibleName"><string>Swap X / Y</string></property>
+                 <property name="toolTip"><string>Swap X and Y coordinates</string></property>
+                </widget>
+               </item>
+              </layout>
              </item>
-             <item row="0" column="1">
-              <widget class="NoWheelComboBox" name="coordinate_axis" />
-             </item>
-             <item row="1" column="0">
-              <widget class="QLabel" name="coord_x_label">
-               <property name="text">
-                <string>X</string>
-               </property>
-               <property name="buddy">
-                <cstring>coord_x</cstring>
-               </property>
-              </widget>
-             </item>
-             <item row="1" column="1">
-              <widget class="NoWheelComboBox" name="coord_x" />
-             </item>
-             <item row="2" column="0">
-              <widget class="QLabel" name="coord_y_label">
-               <property name="text">
-                <string>Y</string>
-               </property>
-               <property name="buddy">
-                <cstring>coord_y</cstring>
-               </property>
-              </widget>
-             </item>
-             <item row="2" column="1">
-              <widget class="NoWheelComboBox" name="coord_y" />
-             </item>
-             <item row="3" column="0">
-              <widget class="QLabel" name="coord_z_label">
-               <property name="text">
-                <string>Z</string>
-               </property>
-               <property name="buddy">
-                <cstring>coord_z</cstring>
-               </property>
-              </widget>
-             </item>
-             <item row="3" column="1">
-              <widget class="NoWheelComboBox" name="coord_z" />
-             </item>
-             <item row="4" column="0" colspan="2">
-              <widget class="QPushButton" name="viewer_controls_swap">
-               <property name="text">
-                <string>Swap X / Y</string>
-               </property>
-              </widget>
-             </item>
-             <item row="5" column="0">
-              <widget class="QLabel" name="point_color_range_label">
-               <property name="text"><string>Color range</string></property>
-               <property name="buddy"><cstring>point_color_range</cstring></property>
-              </widget>
-             </item>
-             <item row="5" column="1">
-              <widget class="NoWheelComboBox" name="point_color_range" />
+             <item>
+              <layout class="QHBoxLayout" name="coordinate_options_row" stretch="1,0,1">
+               <item>
+                <widget class="NoWheelComboBox" name="coordinate_axis">
+                 <property name="accessibleName"><string>Coordinates stored in</string></property>
+                 <property name="toolTip"><string>Columns store one point per row. Rows store one point per column.</string></property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QLabel" name="point_color_range_label">
+                 <property name="text"><string>RGB</string></property>
+                 <property name="buddy"><cstring>point_color_range</cstring></property>
+                </widget>
+               </item>
+               <item><widget class="NoWheelComboBox" name="point_color_range" /></item>
+              </layout>
              </item>
             </layout>
            </widget>

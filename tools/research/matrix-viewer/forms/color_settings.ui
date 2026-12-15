@@ -28,10 +28,10 @@
    <item row="2" column="0" colspan="2">
     <widget class="QCheckBox" name="color_range_lock">
      <property name="text">
-      <string>Lock color range (2D / 3D, expand only)</string>
+      <string>Lock color range (expand only)</string>
      </property>
      <property name="toolTip">
-      <string>Expand the range across matrix/channel switches, separately for each coloring coordinate. Turn off to restore each channel's own bounds. Turn on again to start new ranges.</string>
+      <string>Expand the range across files and channels. Matrix values share a range between 2D and 3D. Point and model coordinates X, Y and Z each have their own lock. Turning off a lock restores local bounds for that scale only.</string>
      </property>
     </widget>
    </item>

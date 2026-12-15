@@ -12,6 +12,8 @@ from enum import IntEnum, StrEnum
 from math import pi
 
 DEFAULT_POINT_SIZE = 2.0
+MAX_LIGHT_INTENSITY = 2.0
+MAX_HIGHLIGHT_INTENSITY = 4.0
 MIN_POINT_SIZE = 0.5
 MAX_POINT_SIZE = 64.0
 DEFAULT_LINE_WIDTH = 1.0
@@ -141,6 +143,16 @@ class LightSource(StrEnum):
     POINT = "Movable point light"
     HEADLIGHT = "Parallel headlight"
     CAMERA_POINT = "Camera point light"
+
+
+@dataclass(frozen=True, slots=True)
+class LightLevels:
+    """Scene-wide gains, separate from each layer's material response."""
+
+    diffuse: float = 1.0
+    specular: float = 1.0
+    fill: float = 1.0
+    ambient: float = 1.0
 
 
 @dataclass(frozen=True)
