@@ -487,6 +487,8 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
         if view != FigureView.SURFACE:
             original = self._add(scale, "Original size (1:1)", partial(controller.original_size, view))
             original.setToolTip("One physical screen pixel per sample interval. Uses the visible alignment reference in overlays.")
+        automatic = controller.auto_ticks(view)
+        self._add(scale, "Auto-update ticks", partial(controller.set_auto_ticks, view, not automatic), checked=automatic)
         if view in (FigureView.SIGNAL, FigureView.DERIVATIVE):
             self._add(scale, "Lock Y range (expand only)",
                       partial(controller.set_y_range_lock, not controller.y_range_lock), checked=controller.y_range_lock)

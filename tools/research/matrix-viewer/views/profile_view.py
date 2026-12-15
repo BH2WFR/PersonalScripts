@@ -51,7 +51,8 @@ from ..core.data_model import (DEFAULT_CLIP_COLOR, FloatArray, ImageMember, Limi
                          apply_value_limits, format_sample, normalize_image_alpha)
 from ..core.clipping import ClippedCurve, clip_curve
 from ..processing.derivatives import DerivativeResult, differentiate
-from .plot_support import EndpointAxis, NavigationViewBox, PlotBounds, RangeNotes, compact_axis, graphics_scene, pyside_graphics_view
+from .plot_support import (EndpointAxis, LinearAxis, NavigationViewBox, PlotBounds, RangeNotes,
+                           compact_axis, graphics_scene, pyside_graphics_view)
 from .qt_widgets import NoWheelComboBox, NoWheelDoubleSpinBox, VerticalSeparator
 from ..core.value_markers import MarkerStyle, curve_markers
 from ..core.render_style import (JumpMode, DASH_PRESETS, DEFAULT_DASH_SCALE, DEFAULT_POINT_SIZE, MIN_POINT_SIZE, MAX_POINT_SIZE, CurveStyle, LineStyle, PointShape,
@@ -65,7 +66,6 @@ WHEEL_ZOOM_FACTOR = 1.15
 DERIVATIVE_DELAY_MS = 70
 UNDEFINED_COLOR = "#e53935"
 CLIP_LINE_WIDTH = 4
-TICK_SIGNIFICANT_DIGITS = 10
 HOVER_SIGNIFICANT_DIGITS = 8
 FLOAT_NOISE_RELATIVE_TOLERANCE = 64 * float(np.finfo(np.float64).eps)
 CONSTANT_Y_PADDING_FRACTION = 0.01
@@ -257,27 +257,6 @@ class ProfileViewBox(NavigationViewBox):
         self.sigRangeChangedManually.emit([True, both])
 
 
-class ProfileValueAxis(EndpointAxis):
-    """Compact Y tick labels without rounding the plotted or exported data."""
-
-    def tickStrings(self, values: list[float], scale: float, spacing: float) -> list[str]:
-        """Format tick labels with bounded precision and scientific notation.
-
-        Args:
-            values: Tick positions in data coordinates.
-            scale: Display multiplier, including the axis SI prefix.
-            spacing: Tick interval passed through for logarithmic axes.
-
-        Returns:
-            Labels with at most ten significant digits and no trailing zeros.
-            Logarithmic labels keep PyQtGraph's exponent formatting.
-        """
-        if self.logMode:
-            return self.logTickStrings(values, scale, spacing)
-        labels = [f"{value * scale:.{TICK_SIGNIFICANT_DIGITS}g}" for value in values]
-        return ["0" if label == "-0" else label for label in labels]
-
-
 class CurvePane(QtWidgets.QWidget):
     """One curve canvas with matching zoom behavior and a movable crosshair.
 
@@ -290,7 +269,8 @@ class CurvePane(QtWidgets.QWidget):
         super().__init__(parent)
         self.extrema_generation = 0
         self.view_box = ProfileViewBox()
-        self.plot_item = PlotItem(viewBox=self.view_box, axisItems={"left": ProfileValueAxis("left")})
+        self.plot_item = PlotItem(viewBox=self.view_box, axisItems={"left": EndpointAxis("left"),
+                                                                  "bottom": LinearAxis("bottom")})
         self.plot = pg.PlotWidget(plotItem=self.plot_item)
         self.plot_item.setMenuEnabled(False)
         self.plot_item.setLabel("bottom", "Index (x)")

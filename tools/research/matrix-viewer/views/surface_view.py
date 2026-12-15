@@ -19,12 +19,9 @@ They use displayed height/alignment coordinates before scene multipliers, are
 independent of scalar color bounds, and survive geometry and slice updates.
 Rounded XYZ ticks run across their axes; precise color/Z ranges use compact Qt
 information strips above/below the scene, with the normal application font.
-Tick density follows scaled axis lengths: compressed axes use fewer labels at
-correct source coordinates; long axes keep VTK's rounded automatic steps.
-Automatic Z axes round the annotation box with a fixed four-tick budget, so
-scene scaling cannot change its source-value extent. Strongly compressed Z axes
-omit intermediate labels; enlarged axes use denser native rounded ticks.
-Manual/locked Z boxes retain their exact bounds.
+Automatic axes round the annotation box outward using the same source-unit
+steps as the image and curve plots. Compressed axes show fewer labels without
+changing the box. Manual and locked Z boxes retain their exact bounds.
 Optional endpoint-inclusive Z/color ticks survive scene rebuilds, default off.
 An independent expand-only Z range lock accumulates the geometry box across
 matrices, overlays and height changes. Turning it off restores manual/auto Z
@@ -45,11 +42,12 @@ from pyvistaqt import QtInteractor
 from vtkmodules.vtkRenderingCore import vtkActor, vtkCellPicker
 from vtkmodules.vtkCommonMath import vtkMatrix4x4
 from vtkmodules.vtkCommonDataModel import vtkPlane
-from vtkmodules.vtkCommonCore import vtkDataArray, vtkDoubleArray, vtkStringArray
+from vtkmodules.vtkCommonCore import vtkDataArray, vtkDoubleArray
 
 from utils.qt_widgets import on_layout_metrics_change
 from ..core.data_model import (DEFAULT_CLIP_COLOR, LUMINANCE_WEIGHTS, ColorArray, FilterMode, FloatArray,
                                Frame, SurfaceData, format_sample, sample_cloud, sample_grid)
+from ..core.axis_ticks import AxisRange, GridAxis, SurfaceTicks, axis_ticks, tick_precision
 from ..core.coordinates import Axis, AxisMap
 from ..core.cloud_patches import PatchProgress, PatchSettings, patch_surface
 from ..core.cloud_sampling import CloudPlan
@@ -58,6 +56,7 @@ from ..core.workspace import RenderLayer, profile_series
 from ..core.surface_profiles import SurfaceProfile
 from ..core.view_pose import CameraAngles, Reference, ViewPose
 from .cursor_readings import CursorSample, raster_sample
+from .surface_grid import SurfaceGrid
 from ..core.render_style import DEFAULT_POINT_SIZE, FaceEdges, LightLevels, LightSource, MaterialProperties, SurfaceColoring, SurfaceStyle
 from .surface_lighting import (SurfaceLighting, apply_face_edges, apply_glossy_material, apply_light_levels, apply_light_source,
                                apply_material_properties, apply_original_colors, attach_model_colors, set_material_color)
@@ -73,15 +72,11 @@ DEFAULT_SECTION_OPACITY = 0.65
 SECTION_HEIGHT_PADDING = 0.05
 SOURCE_COLOR_FIELD = "SourceColor"
 SOURCE_INDEX_FIELD = "SourceIndex"
-AXIS_LABEL_FORMAT = "%.6g"
 Z_SCIENTIFIC_MIN = 0.1
 Z_SCIENTIFIC_MAX = 10_000.0
 MIN_LABEL_EXPONENT = -308
 MIN_AXIS_SCALE = 1e-12
 MAX_AXIS_SCALE = 1e12
-FULL_AXIS_TICK_BUDGET = 8
-AUTO_Z_TICK_BUDGET = 4
-COMPRESSED_Z_AXIS_RATIO = 0.1
 type SamplingPlan = GridPlan | CloudPlan | PatchSettings
 
 
@@ -91,45 +86,6 @@ def _build_sample(frame: Frame, plan: SamplingPlan, progress: PatchProgress) -> 
     if isinstance(plan, GridPlan):
         return sample_grid(frame, plan)
     return patch_surface(frame, plan, progress)
-
-
-def _rounded_axis_ticks(lower: float, upper: float, count: int) -> tuple[float, ...]:
-    """Cover a finite range with at most four evenly spaced, rounded labels.
-
-    Annotation bounds may expand, but data and clipping bounds never change.
-    Two-label budgets use rounded endpoints; other budgets use 1/2/5 steps.
-    Empty output leaves extreme/unrepresentable ranges to VTK's automatic path.
-    """
-    span = upper - lower
-    if not math.isfinite(span) or span <= 0:
-        return ()
-    desired = span / (count - 1)
-    decade = 10.0 ** math.floor(math.log10(desired)) if desired > 0 else 0.0
-    if not decade:
-        return ()
-    for _ in range(4):
-        for factor in (1.0, 2.0, 5.0):
-            step = factor * decade
-            if (step < desired and not math.isclose(step, desired, rel_tol=1e-12)) or not math.isfinite(step) or step == 0:
-                continue
-            if not all(math.isfinite(value / step) for value in (lower, upper)):
-                return ()
-            endpoints: list[float] = []
-            for value in (lower / step, upper / step):
-                nearest = round(value)
-                endpoints.append(float(nearest) if abs(value - nearest) <= 8 * math.ulp(value) else value)
-            first, last = math.floor(endpoints[0]), math.ceil(endpoints[1])
-            if last <= first:
-                return ()
-            if count == 2:
-                values = (first * step, last * step)
-            elif last - first + 1 <= count:
-                values = tuple((first + index) * step for index in range(last - first + 1))
-            else:
-                continue
-            return values if all(math.isfinite(value) for value in values) else ()
-        decade *= 10
-    return ()
 
 
 class ProfileStyle(StrEnum):
@@ -164,6 +120,7 @@ class SurfaceCanvas(QtInteractor):
     single_cursor_sample = QtCore.Signal(str, str, str, str)
     fit_requested = QtCore.Signal()
     gesture_finished = QtCore.Signal()
+    camera_changed = QtCore.Signal()
     light_moved = QtCore.Signal()
 
     @property
@@ -178,6 +135,7 @@ class SurfaceCanvas(QtInteractor):
         self.frame: Frame | None = None
         self.layers: list[tuple[vtkActor, RenderLayer]] = []
         self.axis_scale = (1.0, 1.0, 1.0)
+        self.grid_bounds: tuple[float, ...] | None = None
         self.navigation = NavigationLimits()
         self.material = SurfaceLighting()
         on_layout_metrics_change(self, self._sync_marker_width)
@@ -399,6 +357,16 @@ class SurfaceCanvas(QtInteractor):
         dimension = 1 / aspect if self.camera.GetUseHorizontalViewAngle() else aspect
         return radius / math.sin(math.atan(tangent * min(1.0, dimension)))
 
+    def viewport_height(self) -> float:
+        """Return the vertical span at focal depth for either projection."""
+        camera = self.camera
+        if camera.GetParallelProjection():
+            return 2 * camera.GetParallelScale()
+        height = 2 * camera.GetDistance() * math.tan(math.radians(camera.GetViewAngle()) / 2)
+        if camera.GetUseHorizontalViewAngle():
+            height /= max(self.renderer.GetTiledAspectRatio(), 1e-9)
+        return height
+
     def view_pose(self) -> ViewPose:
         """Capture framing in displayed world units, excluding the light handle."""
         bounds = self._navigation_box()
@@ -409,12 +377,7 @@ class SurfaceCanvas(QtInteractor):
         focus = camera.GetFocalPoint()
         angles = CameraAngles.from_eye(focus, camera.GetPosition(), bool(camera.GetParallelProjection()),
                                        up=camera.GetViewUp())
-        if angles.parallel:
-            height = 2 * camera.GetParallelScale()
-        else:
-            height = 2 * angles.distance * math.tan(math.radians(camera.GetViewAngle()) / 2)
-            if camera.GetUseHorizontalViewAngle():
-                height /= max(self.renderer.GetTiledAspectRatio(), 1e-9)
+        height = self.viewport_height()
         return ViewPose(reference, focus, (reference.size[0] / height,), angles)
 
     def apply_view_pose(self, pose: ViewPose) -> None:
@@ -549,10 +512,15 @@ class SurfaceCanvas(QtInteractor):
 
     def refresh_clipping(self) -> None:
         """Include the light handle in clipping, but exclude it from data bounds and fitting."""
+        self.camera_changed.emit()
         marker = self.material.marker
         marker.SetUseBounds(self.material.movable)
         try:
-            self.reset_camera_clipping_range()
+            box = self._navigation_box(include_light=True)
+            if box is None:
+                self.reset_camera_clipping_range()
+            else:
+                self.renderer.ResetCameraClippingRange(tuple(box.ravel()))
         finally:
             marker.UseBoundsOff()
 
@@ -577,10 +545,9 @@ class SurfaceCanvas(QtInteractor):
 
     def _navigation_box(self, *, include_light: bool = False) -> FloatArray | None:
         """Return the scaled axes box, optionally extended to the glossy light for panning."""
-        axes = self.renderer.cube_axes_actor
-        if axes is None:
+        if self.grid_bounds is None:
             return None
-        box = np.asarray(axes.bounds, dtype=np.float64).reshape(3, 2)
+        box = np.asarray(self.grid_bounds, dtype=np.float64).reshape(3, 2)
         if not np.isfinite(box).all() or (box[:, 1] < box[:, 0]).any():
             return None
         if include_light and self.material.movable:
@@ -754,6 +721,13 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self.z_range_lock = False
         self._locked_z_range: tuple[float, float] | None = None
         self.endpoint_ticks = False
+        self._surface_grid: SurfaceGrid | None = None
+        self._grid_axes: tuple[GridAxis, ...] = ()
+        self._ticks: SurfaceTicks = ()
+        self._locked_ticks: SurfaceTicks | None = None
+        self._tick_multiplier = 1.
+        self._fit_height = 0.
+        self._grid_camera: tuple[float, float] | None = None
         self._color_limits: tuple[float, float] | None = None
         self.extrema_generation = 0
         self._extrema_key: tuple[int, ...] = ()
@@ -797,6 +771,8 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._sample_timer.timeout.connect(self._refine_sampling)
         self._samples_ready.connect(self._apply_samples, QtCore.Qt.ConnectionType.QueuedConnection)
         self._camera_observer = self.canvas.camera.AddObserver("ModifiedEvent", self._schedule_sampling)
+        self.canvas.camera_changed.connect(self._refresh_ticks)
+        self._grid_observer = self.canvas.renderer.AddObserver("StartEvent", self._refresh_ticks)
         self.canvas.gesture_finished.connect(self._schedule_sampling)
         self.canvas.coordinate_changed.connect(self.readout.setText)
         self.canvas.fit_requested.connect(self.fit_camera)
@@ -1128,6 +1104,10 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
 
     def _clear_scene(self, glossy_eligible: bool) -> None:
         self._material_actors.clear()
+        self.canvas.grid_bounds = None
+        self._surface_grid = None
+        self._grid_axes = ()
+        self._ticks = ()
         self.canvas.clear()
         self.canvas.material.enabled = self.coloring.glossy and glossy_eligible
         self._add_scene_light()
@@ -1248,11 +1228,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             if self._color_limits is not None and self.canvas.scalar_bars:
                 self.canvas.scalar_bar.SetVerticalTitleSeparation(12)
         if len(surface.points) or (frame.grid_tiles is not None and frame.visible_bounds is not None):
-            self.canvas.show_grid(xtitle=frame.x_grid.label() if frame.x_grid else "X" if cloud else "Column (x)",
-                                  ytitle=frame.y_grid.label("Y") if frame.y_grid else "Y" if cloud else "Row (y)",
-                                  ztitle="Value",
-                                  color=self.canvas.annotation_color, font_size=10,
-                                  fmt=AXIS_LABEL_FORMAT, render=False)
+            self._create_grid(frame, "X" if cloud else "Column (x)", "Y" if cloud else "Row (y)")
             self._update_axes()
             if reset:
                 self.canvas.view_isometric()
@@ -1286,10 +1262,13 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         if signature == self._layer_signature and layers and same_reference:
             if reset:
                 self.reset_view()
+            elif self._grid_camera is None:
+                self._refresh_ticks()
+                self.canvas.render()
             return
         # A lazily opened 3D tab may never have fitted a camera to any data.
         # Preserve an existing data view, but fit the first nonempty overlay.
-        reset = reset or self.canvas.renderer.cube_axes_actor is None
+        reset = reset or self._surface_grid is None
         live = {layer.uid: layer.frame for layer in layers}
         self._sample_cache = {k: v for k, v in self._sample_cache.items() if live.get(k) is v[0]}
         self._single_style = None
@@ -1337,10 +1316,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
                        next((layer.frame for layer in layers if layer.frame.grid_tiles is not None
                              and layer.frame.visible_bounds is not None), None))
         if first_frame is not None:
-            self.canvas.show_grid(xtitle=first_frame.x_grid.label() if first_frame.x_grid else "Display X",
-                                  ytitle=first_frame.y_grid.label("Y") if first_frame.y_grid else "Display Y", ztitle="Value",
-                                  color=self.canvas.annotation_color, font_size=10,
-                                  fmt=AXIS_LABEL_FORMAT, render=False)
+            self._create_grid(first_frame, "Display X", "Display Y")
             self._update_axes()
             if reset:
                 self.canvas.view_isometric()
@@ -1683,25 +1659,26 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             return layer.z_mapping
         return AxisMap(self.z_scale)
 
+    def _create_grid(self, frame: Frame, x_title: str, y_title: str) -> None:
+        self._surface_grid = SurfaceGrid(
+            self.canvas.renderer, frame.x_grid.label() if frame.x_grid else x_title,
+            frame.y_grid.label("Y") if frame.y_grid else y_title, pv.Color(self.canvas.annotation_color).float_rgb)
+
     def _update_axes(self) -> None:
         """Refresh geometry bounds and keep Z tick magnitudes explicit.
 
         Axis annotations undo height/alignment and the scientific multiplier;
         actor coordinates, camera proportions and source samples stay intact.
-        Recompute after geometry changes because PyVista resets annotation
-        ranges when bounds are updated. Disable VTK's additional automatic
-        scaling to avoid a second, potentially hidden exponent.
+        Only geometry changes can alter the extent of the grid.
         """
         self._apply_axis_scale()
-        self.canvas.renderer.update_bounds_axes()
-        axes = self.canvas.renderer.cube_axes_actor
-        if axes is None:
+        if self._surface_grid is None:
             return
+        bounds = list(self.canvas.renderer.compute_bounds())
         sx, sy, sz = self.canvas.axis_scale
         # A change of sample density must not shrink the navigation box or
         # shift the light. Include full-resolution grid extents before fitting.
         if views := self._adaptive_views():
-            bounds = list(axes.bounds)
             for _, frame, x, y, z, _ in views:
                 if frame.grid_tiles is None or frame.visible_bounds is None:
                     continue
@@ -1713,9 +1690,8 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
                 for axis, (a, b, scale) in enumerate(spans):
                     bounds[2 * axis] = min(bounds[2 * axis], min(a, b) * scale)
                     bounds[2 * axis + 1] = max(bounds[2 * axis + 1], max(a, b) * scale)
-            axes.SetBounds(*bounds)
         if self.z_range_lock:
-            candidate = self.z_view_range or (axes.bounds[4] / sz, axes.bounds[5] / sz)
+            candidate = self.z_view_range or (bounds[4] / sz, bounds[5] / sz)
             if all(math.isfinite(value) for value in candidate) and candidate[0] <= candidate[1]:
                 previous = self._locked_z_range
                 self._locked_z_range = (candidate if previous is None else
@@ -1723,12 +1699,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         limits = self.effective_z_range
         self._apply_z_clipping()
         if limits is not None:
-            bounds = axes.bounds
-            axes.bounds = (bounds[0], bounds[1], bounds[2], bounds[3],
-                           limits[0] * sz, limits[1] * sz)
-        bounds = axes.bounds
-        axes.x_axis_range = (bounds[0] / sx, bounds[1] / sx)
-        axes.y_axis_range = (bounds[2] / sy, bounds[3] / sy)
+            bounds[4:] = limits[0] * sz, limits[1] * sz
         mapping = self.value_z_mapping
         lower, upper = mapping.inverse(bounds[4] / sz), mapping.inverse(bounds[5] / sz)
         if not math.isfinite(lower) or not math.isfinite(upper) or lower > upper:
@@ -1743,99 +1714,66 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self.z_range_label.setToolTip(
             f"Z values use the alignment reference: {reference.label}" if reference is not None
             else "Source values before height and XYZ scaling.")
-        axes.SetLabelScaling(False, 0, 0, 0)
-        # Bounds updates regenerate PyVista's X/Y labels and scaled Z range.
-        # X/Y always use native rounded ticks; optional endpoint labels apply
-        # only to Z/color. This preserves fractional coordinates when needed.
-        axes.x_label_format = AXIS_LABEL_FORMAT
-        axes.y_label_format = AXIS_LABEL_FORMAT
-        axes.SetAxisLabels(0, None)
-        axes.SetAxisLabels(1, None)
-        axes.SetXLabelFormat("%.4g")
-        axes.SetYLabelFormat("%.4g")
-        axes.z_label_format = AXIS_LABEL_FORMAT
-        axes.z_axis_range = (lower / multiplier, upper / multiplier)
-        axes.z_title = f"{title} (x 10^{exponent})" if exponent else title
-        # PyVista otherwise supplies evenly spaced strings, often with awkward
-        # decimals. Let VTK choose rounded ticks; turn Z labels across the axis
-        # so adjacent labels do not run into one another along its length.
-        axes.SetUse2DMode(False)
-        for axis in range(3):
-            axes.GetLabelTextProperty(axis).SetOrientation(90)
-        if not self.endpoint_ticks:
-            axes.SetAxisLabels(2, None)
-            axes.SetZLabelFormat("%.4g")
-        self._space_axis_labels()
+        x_title, y_title, _ = self._surface_grid.titles
+        self._surface_grid.titles = (x_title, y_title, f"{title} (x 10^{exponent})" if exponent else title)
+        ranges = ((bounds[0] / sx, bounds[1] / sx), (bounds[2] / sy, bounds[3] / sy), (lower, upper))
+        self._space_axis_labels(bounds, ranges, multiplier)
         if self.canvas.material.movable:
             self.canvas.material.position(self.canvas._navigation_box())
         self._update_color_ticks()
         self._update_range_notes(lower, upper)
 
-    def _space_axis_labels(self) -> None:
-        """Thin labels on short scaled axes without changing coordinate ranges.
+    def _space_axis_labels(self, bounds: list[float], ranges: tuple[AxisRange, ...], z_multiplier: float) -> None:
+        """Rebuild the source/world mapping only when geometry or axis scaling changes."""
+        exact_z = self.endpoint_ticks or self.effective_z_range is not None
+        self._grid_axes = tuple(GridAxis.create(limits, (bounds[2 * i], bounds[2 * i + 1]), exact=i == 2 and exact_z)
+                                for i, limits in enumerate(ranges))
+        self.canvas.grid_bounds = tuple(v for grid in self._grid_axes for v in grid.world)
+        self._tick_multiplier = z_multiplier
+        self._ticks = ()
+        self._grid_camera = None
+        self._refresh_ticks()
 
-        VTK's automatic step depends only on the numeric range. On compressed
-        axes use two to four evenly spaced labels instead; the longest axes
-        retain its rounded automatic ticks. Keeping the custom count below five
-        makes VTK place these labels at exactly uniform positions across the
-        original range. Automatic Z boxes round with a scale-independent budget;
-        above one tenth of the longest axis they retain intermediate labels.
-        manual/locked Z boxes use native ticks unless endpoint ticks are enabled.
-        Integer X/Y endpoints prefer integer intermediate labels.
-        Endpoint-inclusive Z remains explicit, including when the axis is long.
-        """
-        axes = self.canvas.renderer.cube_axes_actor
-        if axes is None:
+    def current_ticks(self) -> SurfaceTicks:
+        """Capture the current grid in source units, including any unlabeled lines."""
+        self._refresh_ticks()
+        return self._ticks
+
+    def set_locked_ticks(self, ticks: SurfaceTicks | None, *, redraw: bool = True) -> None:
+        """Restore a matrix's grid without moving the camera or changing the data limits."""
+        if ticks == self._locked_ticks:
             return
-        bounds = axes.bounds
-        lengths = tuple(max(0.0, bounds[2 * axis + 1] - bounds[2 * axis]) for axis in range(3))
-        longest = max(lengths)
-        if not math.isfinite(longest) or longest <= 0:
+        self._locked_ticks = ticks
+        self._grid_camera = None
+        if redraw:
+            self._refresh_ticks()
+            if self.isVisible():
+                self.canvas.render()
+
+    def _refresh_ticks(self, *_args: object) -> None:
+        """Separate zoom-dependent intervals from always camera-dependent projection."""
+        if not self._grid_axes or self._surface_grid is None or self._sampling_closed:
             return
-        ranges = (axes.GetXAxisRange(), axes.GetYAxisRange(), axes.GetZAxisRange())
-        for axis, (length, limits) in enumerate(zip(lengths, ranges)):
-            lower, upper = limits
-            count = max(2, math.ceil(FULL_AXIS_TICK_BUDGET * length / longest))
-            if not all(math.isfinite(value) for value in (lower, upper, upper - lower)) or upper <= lower:
-                continue
-            if axis == 2 and not self.endpoint_ticks:
-                if self.effective_z_range is not None:
-                    continue
-                # Tick density must not feed back into the annotation bounds:
-                # changing Z scale should stretch the same box, not re-round it.
-                values = _rounded_axis_ticks(lower, upper, AUTO_Z_TICK_BUDGET)
-                if not values:
-                    continue
-                # Expand only the annotation box, mapping label units (including
-                # the explicit Z exponent) back to stretched world coordinates.
-                scale = length / (upper - lower)
-                z_low = bounds[4] + (values[0] - lower) * scale
-                z_high = bounds[5] + (values[-1] - upper) * scale
-                if not all(math.isfinite(value) for value in (z_low, z_high)):
-                    continue
-                axes.SetBounds(*bounds[:4], z_low, z_high)
-                axes.SetZAxisRange(values[0], values[-1])
-                if count >= 5:
-                    axes.SetAxisLabels(axis, None)
-                    continue
-                if length / longest < COMPRESSED_Z_AXIS_RATIO:
-                    values = (values[0], values[-1])
-                labels = vtkStringArray()
-                for value in values:
-                    labels.InsertNextValue(f"{value:.4g}")
-                axes.SetAxisLabels(axis, labels)
-                continue
-            if count >= 5 and not (axis == 2 and self.endpoint_ticks):
-                continue
-            count = min(count, 4)
-            if float(lower).is_integer() and float(upper).is_integer():
-                while count > 2 and (upper - lower) % (count - 1):
-                    count -= 1
-            labels = vtkStringArray()
-            for index in range(count):
-                value = lower + (upper - lower) * index / (count - 1)
-                labels.InsertNextValue(f"{value:.4g}")
-            axes.SetAxisLabels(axis, labels)
+        # High-resolution captures first render the requested frame, then
+        # substitute a temporary zoomed camera per tile. Keep the full-frame
+        # grid and normalized label positions through all of those passes.
+        if self.canvas.render_window.GetTileScale() != (1, 1):
+            return
+        height = self.canvas.viewport_height()
+        key = (height, self._fit_height)
+        if self._grid_camera != key:
+            if self._locked_ticks:
+                self._ticks = self._locked_ticks
+            else:
+                lengths = [grid.world[1] - grid.world[0] for grid in self._grid_axes]
+                longest = max(lengths)
+                zoom = self._fit_height / height if height > 0 and self._fit_height > 0 else 1.
+                if not math.isfinite(longest) or longest <= 0 or not math.isfinite(zoom):
+                    return
+                self._ticks = tuple(grid.ticks(zoom * (length / longest))
+                                    for grid, length in zip(self._grid_axes, lengths, strict=True))
+            self._grid_camera = key
+        self._surface_grid.draw(self._grid_axes, self._ticks, self._tick_multiplier, self.canvas.devicePixelRatioF())
 
     def set_endpoint_ticks(self, enabled: bool) -> None:
         """Toggle explicit Z/color endpoints without changing ranges or camera."""
@@ -1844,16 +1782,22 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self.canvas.render()
 
     def _update_color_ticks(self) -> None:
-        """Use endpoint-inclusive color ticks only when explicitly requested."""
+        """Place ticks inside the actual color range, preserving optional endpoints."""
+        if self._color_limits is None or not self.canvas.scalar_bars:
+            return
+        lower, upper = self._color_limits
+        values = axis_ticks(lower, upper, 6)
+        if self.endpoint_ticks:
+            margin = (upper - lower) / 10
+            values = (lower, *(v for v in values if lower + margin < v < upper - margin), upper)
+        labels = vtkDoubleArray()
+        for value in values:
+            labels.InsertNextValue(value)
+        precision = tick_precision(max(abs(lower), abs(upper)), (upper - lower) / 10)
         for bar in self.canvas.scalar_bars.values():
-            enabled = self.endpoint_ticks and self._color_limits is not None
-            bar.SetUseCustomLabels(enabled)
-            bar.SetLabelFormat("%.8g" if enabled else "%.3g")
-            if enabled and self._color_limits is not None:
-                labels = vtkDoubleArray()
-                for value in np.linspace(*self._color_limits, 5):
-                    labels.InsertNextValue(float(value))
-                bar.SetCustomLabels(labels)
+            bar.SetUseCustomLabels(bool(values))
+            bar.SetLabelFormat(f"%.{precision}g")
+            bar.SetCustomLabels(labels)
 
     def _update_range_notes(self, lower: float, upper: float) -> None:
         """Keep precise ranges outside the scene, independent of VTK font scaling."""
@@ -1923,10 +1867,10 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
     def fit_camera(self) -> None:
         """Fit the current camera direction to the geometry display box."""
         self._update_axes()
-        axes = self.canvas.renderer.cube_axes_actor
-        bounds = axes.bounds if axes is not None else None
+        bounds = self.canvas.grid_bounds
         self.canvas.camera.SetViewAngle(self.canvas.fit_view_angle)
         self.canvas.reset_camera(bounds=bounds, render=False)
+        self._fit_height = self.canvas.viewport_height()
         self.canvas.refresh_clipping()
         self.canvas.render()
 
@@ -2037,14 +1981,8 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self.canvas.set_background(color)
         self.canvas.material.set_marker_contrast(dark_background=self.canvas.annotation_color == "#ffffff")
         rgb = pv.Color(self.canvas.annotation_color).float_rgb
-        axes = self.canvas.renderer.cube_axes_actor
-        if axes is not None:
-            for axis in range(3):
-                axes.GetTitleTextProperty(axis).SetColor(*rgb)
-                axes.GetLabelTextProperty(axis).SetColor(*rgb)
-            for prop in (axes.GetXAxesLinesProperty(), axes.GetYAxesLinesProperty(), axes.GetZAxesLinesProperty(),
-                         axes.GetXAxesGridlinesProperty(), axes.GetYAxesGridlinesProperty(), axes.GetZAxesGridlinesProperty()):
-                prop.SetColor(*rgb)
+        if self._surface_grid is not None:
+            self._surface_grid.set_color(rgb)
         for bar in self.canvas.scalar_bars.values():
             bar.GetTitleTextProperty().SetColor(*rgb)
             bar.GetLabelTextProperty().SetColor(*rgb)
@@ -2057,6 +1995,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._sampling_closed = True
         self._sample_timer.stop()
         self.canvas.camera.RemoveObserver(self._camera_observer)
+        self.canvas.renderer.RemoveObserver(self._grid_observer)
         self._sample_pool.waitForDone()
         if self._patch_busy:
             self._patch_busy = False

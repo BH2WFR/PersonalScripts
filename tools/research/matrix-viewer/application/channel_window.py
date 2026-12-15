@@ -728,6 +728,8 @@ class ChannelWindow(ViewerWindow):
             self._switch_presentation(None if overlay else shown, overlay)
             self.render_controls.bind(shown, overlay)
             self._profile_uses_overlay = overlay
+            active = self._entry() if overlay else shown
+            self.scaling.bind_ticks(active if active is not None and active.visible else shown)
             self.profile_view.setVisible(not overlay)
             self.overlay_profile.setVisible(overlay)
             if shown is None:

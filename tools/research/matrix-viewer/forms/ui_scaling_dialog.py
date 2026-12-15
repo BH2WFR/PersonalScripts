@@ -38,6 +38,11 @@ class Ui_ScalingDialog(object):
 
         self.form_layout.addWidget(self.form_auto)
 
+        self.auto_ticks = QCheckBox(ScalingDialog)
+        self.auto_ticks.setObjectName(u"auto_ticks")
+
+        self.form_layout.addWidget(self.auto_ticks)
+
         self.endpoint_ticks = QCheckBox(ScalingDialog)
         self.endpoint_ticks.setObjectName(u"endpoint_ticks")
 
@@ -140,6 +145,10 @@ class Ui_ScalingDialog(object):
         self.form_auto.setText(QCoreApplication.translate("ScalingDialog", u"Apply auto scaling", None))
 #if QT_CONFIG(tooltip)
         self.form_auto.setToolTip(QCoreApplication.translate("ScalingDialog", u"Fit once. In 3D, restore automatic Z bounds and matrix-height balance without changing camera direction.", None))
+#endif // QT_CONFIG(tooltip)
+        self.auto_ticks.setText(QCoreApplication.translate("ScalingDialog", u"Auto-update ticks (this matrix and view)", None))
+#if QT_CONFIG(tooltip)
+        self.auto_ticks.setToolTip(QCoreApplication.translate("ScalingDialog", u"Adjust tick spacing when zooming. Turn off to keep the current grid. The 3D box stays fixed in either mode.", None))
 #endif // QT_CONFIG(tooltip)
         self.endpoint_ticks.setText(QCoreApplication.translate("ScalingDialog", u"Show range endpoints on value axes / color bars (all views)", None))
 #if QT_CONFIG(tooltip)

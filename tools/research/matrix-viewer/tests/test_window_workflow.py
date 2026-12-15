@@ -612,8 +612,8 @@ class WindowWorkflowTests(unittest.TestCase):
                 self.assertEqual(canvas.background_color.hex_rgb, "#333366")
                 window.render_controls.set_background("#002244")
                 self.assertEqual(window.surface_background_button.text(), "#002244")
-                axes = canvas.renderer.cube_axes_actor
-                self.assertEqual(axes.GetLabelTextProperty(0).GetColor(), (1., 1., 1.))
+                grid = surface._surface_grid
+                self.assertEqual(grid.actor.GetProperty().GetColor(), (1., 1., 1.))
                 self.assertEqual(canvas.scalar_bar.GetTitleTextProperty().GetColor(), (1., 1., 1.))
                 window.theme.setCurrentText("Dark")
                 self.assertEqual(canvas.background_color.hex_rgb, "#002244")
@@ -628,7 +628,9 @@ class WindowWorkflowTests(unittest.TestCase):
                 colors = next(item for item in menu.findChildren(QtWidgets.QMenu) if item.title() == "Color / color range")
                 next(action for action in colors.actions() if action.text() == "Reset 3D background").trigger()
                 self.assertEqual(canvas.background_color.hex_rgb, "#333366")
-                self.assertEqual(axes.GetTitleTextProperty(2).GetColor(), (1., 1., 1.))
+                self.assertEqual(grid.actor.GetProperty().GetColor(), (1., 1., 1.))
+                for label in grid.labels:
+                    self.assertEqual(label.GetTextProperty().GetColor(), (1., 1., 1.))
                 self.assertEqual(canvas.scalar_bar.GetLabelTextProperty().GetColor(), (1., 1., 1.))
                 window.render_controls.set_background("#81cbaa")
                 self.assertEqual(window.comparison_snapshot(window._entry()).surface_defaults[module.ViewMode.POINTS].background, "#81cbaa")
@@ -1008,6 +1010,61 @@ class WindowWorkflowTests(unittest.TestCase):
                 window.open_path(samples / "cloud_ball_hue.ply")
                 self.assertTrue(progress.isHidden())
                 self._wait_until(lambda: not window._jobs and not window._rebuild.isActive())
+            finally:
+                window.close()
+                app.processEvents()
+
+    def test_auto_ticks_belong_to_one_matrix_and_view(self) -> None:
+        with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
+            module = import_module("personal_matrix_viewer.application.workspace_window")
+            scaling = import_module("personal_matrix_viewer.application.view_scaling")
+            view = scaling.FigureView
+            app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+            assert isinstance(app, QtWidgets.QApplication)
+            configure_qt_application(app)
+        with TemporaryDirectory() as directory, patch.object(ConfigStore, "directory", return_value=Path(directory)):
+            window = module.WorkspaceWindow()
+            window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+            window.show()
+            controller = window.scaling
+
+            def ready() -> bool:
+                return window.frame is not None and not window._jobs and not window._rebuild.isActive()
+
+            try:
+                window.open_path(PACKAGE / "test-matrixes" / "matrix_surface_a.npy")
+                self._wait_until(ready)
+                first = window._entry()
+                window.tabs.setCurrentIndex(0)
+                menu = window.context_menus.view_menu(view.IMAGE)
+                scale = next(item for item in menu.findChildren(QtWidgets.QMenu) if item.title() == "Scaling")
+                automatic = next(action for action in scale.actions() if action.text() == "Auto-update ticks")
+                self.assertTrue(automatic.isChecked())
+                automatic.trigger()
+                steps = first.tick_steps[view.IMAGE.value]
+                self.assertTrue(all(step > 0 for step in steps))
+                self.assertTrue(controller.auto_ticks(view.SIGNAL))
+                self.assertTrue(controller.auto_ticks(view.SURFACE))
+                controller.set_auto_ticks(view.SIGNAL, False)
+                self.assertTrue(controller.auto_ticks(view.DERIVATIVE))
+                window.tabs.setCurrentIndex(1)
+                dialog = scaling.ScalingDialog(controller, view.SURFACE)
+                self.assertTrue(dialog.auto_ticks.isChecked())
+                dialog.auto_ticks.click()
+                dialog.close()
+                self.assertTrue(first.surface_ticks)
+                window.open_path(PACKAGE / "test-matrixes" / "cloud_terraces_a.ply", append=True)
+                self._wait_until(ready)
+                self.assertTrue(all(controller.auto_ticks(item) for item in view))
+                self.assertIsNone(window.surface_view._locked_ticks)
+                window._activate(first, exclusive=True)
+                self._wait_until(ready)
+                self.assertEqual(window.surface_view._locked_ticks, first.surface_ticks)
+                self.assertFalse(controller.auto_ticks(view.SIGNAL))
+                self.assertEqual(tuple(a.current_step() for a in controller._plot_axes(view.IMAGE)), steps)
+                controller.set_auto_ticks(view.IMAGE, True)
+                self.assertTrue(controller.auto_ticks(view.IMAGE))
+                self.assertFalse(controller.auto_ticks(view.SURFACE))
             finally:
                 window.close()
                 app.processEvents()

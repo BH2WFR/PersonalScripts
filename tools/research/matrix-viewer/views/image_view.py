@@ -24,7 +24,8 @@ from pyqtgraph.graphicsItems.ViewBox.ViewBox import ViewBox
 
 from ..core.data_model import DEFAULT_CLIP_COLOR, ColorArray, Frame, IndexArray, format_sample
 from ..core.grid_sampling import REFINE_DELAY_MS, GridPlan
-from .plot_support import AxisFooterLabel, EndpointAxis, NavigationViewBox, RangeLabel, compact_axis, graphics_scene, pyside_graphics_view
+from .plot_support import (AxisFooterLabel, EndpointAxis, LinearAxis, NavigationViewBox, RangeLabel,
+                           compact_axis, graphics_scene, pyside_graphics_view)
 from ..core.workspace import RenderLayer
 from .cursor_readings import raster_sample
 from ..core.value_markers import MarkerStyle, nonfinite_mask
@@ -99,7 +100,7 @@ class ImageView(QtWidgets.QWidget, Ui_ImageView):
         native_view.setViewportUpdateMode(QtWidgets.QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
         layout.addWidget(native_view)
         self.view_box = NavigationViewBox(self.fit_bounds, fit_padding=IMAGE_FIT_PADDING, constrain_after_zoom=True)
-        self.plot = PlotItem(viewBox=self.view_box)
+        self.plot = PlotItem(viewBox=self.view_box, axisItems={"left": LinearAxis("left"), "bottom": LinearAxis("bottom")})
         self.extrema_label = AxisFooterLabel(self.plot)
         self.extrema_label.hide()
         self.graphics.ci.addItem(self.plot)

@@ -39,7 +39,7 @@ from ..core.data_model import ViewMode
 from ..views.figure_export import FigureView
 from ..views.image_view import IMAGE_FIT_PADDING
 from ..views.surface_view import MAX_AXIS_SCALE, MIN_AXIS_SCALE
-from ..views.plot_support import EndpointAxis, NavigationViewBox
+from ..views.plot_support import EndpointAxis, LinearAxis, NavigationViewBox
 from ..views.profile_view import ExpandingYRange
 from ..forms.ui_scaling_dialog import Ui_ScalingDialog
 
@@ -79,12 +79,63 @@ class ViewScaling(QtCore.QObject):
         self.navigation = window.image_view.view_box.navigation
         window.surface_view.canvas.navigation = self.navigation
         self.endpoint_ticks = False
+        self._tick_owner: MatrixEntry | None = None
         self.y_range_lock = False
         self._y_histories = (ExpandingYRange(), ExpandingYRange())
         for profile in (window.profile_view, window.overlay_profile):
             for pane, history in zip((profile.signal_pane, profile.derivative_pane), self._y_histories):
                 pane.view_box.y_range_lock = history
                 pane.view_box.navigation = self.navigation
+
+    def _plot_axes(self, view: FigureView) -> tuple[LinearAxis, LinearAxis]:
+        window = self.window
+        profile = window.overlay_profile if window._profile_uses_overlay else window.profile_view
+        if view == FigureView.IMAGE:
+            plot = window.image_view.plot
+        else:
+            pane = profile.derivative_pane if view == FigureView.DERIVATIVE else profile.signal_pane
+            plot = pane.plot_item
+        x, y = plot.getAxis("bottom"), plot.getAxis("left")
+        assert isinstance(x, LinearAxis) and isinstance(y, LinearAxis)
+        return x, y
+
+    def bind_ticks(self, entry: "MatrixEntry | None") -> None:
+        """Apply the displayed matrix's grids to the shared canvases, including lazy tabs."""
+        self._tick_owner = entry
+        for view in (FigureView.IMAGE, FigureView.SIGNAL, FigureView.DERIVATIVE):
+            steps = entry.tick_steps.get(view.value) if entry is not None else None
+            x, y = self._plot_axes(view)
+            x.set_locked_step(steps[0] if steps else None)
+            y.set_locked_step(steps[1] if steps else None)
+        # The previous scene can still be attached while switching matrices.
+        self.window.surface_view.set_locked_ticks(entry.surface_ticks if entry is not None else None, redraw=False)
+
+    def auto_ticks(self, view: FigureView) -> bool:
+        """Enable automatic spacing until a grid is saved for this matrix and view."""
+        entry = self._tick_owner
+        return entry is None or (entry.surface_ticks is None if view == FigureView.SURFACE
+                                 else view.value not in entry.tick_steps)
+
+    def set_auto_ticks(self, view: FigureView, enabled: bool) -> None:
+        """Freeze the grid currently on screen or immediately restore automatic ticks."""
+        entry = self._tick_owner
+        if entry is None or self.auto_ticks(view) == enabled:
+            return
+        if view == FigureView.SURFACE:
+            surface = self.window.surface_view
+            entry.surface_ticks = None if enabled else surface.current_ticks()
+            surface.set_locked_ticks(entry.surface_ticks)
+        else:
+            x, y = self._plot_axes(view)
+            # Comparisons and duplicated entries may share the previous mapping.
+            steps = entry.tick_steps.copy()
+            if enabled:
+                steps.pop(view.value, None)
+            else:
+                steps[view.value] = x.current_step(), y.current_step()
+            entry.tick_steps = steps
+            x.set_locked_step(None if enabled else steps[view.value][0])
+            y.set_locked_step(None if enabled else steps[view.value][1])
 
     def fit_view(self, view: FigureView) -> None:
         """Run the canvas's Fit this view action without changing other tabs."""
@@ -462,6 +513,8 @@ class ScalingDialog(QtWidgets.QDialog, Ui_ScalingDialog):
                     "Manual Y changes turn off Auto Y on slice change.")
         auto = self.form_auto
         auto.clicked.connect(self._auto)
+        self.auto_ticks.setChecked(controller.auto_ticks(view))
+        self.auto_ticks.toggled.connect(partial(controller.set_auto_ticks, view))
         self.endpoint_ticks.setChecked(controller.endpoint_ticks)
         self.endpoint_ticks.toggled.connect(controller.set_endpoint_ticks)
         self.y_lock.setChecked(controller.y_range_lock)
@@ -605,15 +658,14 @@ class ScalingDialog(QtWidgets.QDialog, Ui_ScalingDialog):
             for axis, fields in self.fields.items():
                 fields[0].setText(f"{surface.canvas.axis_scale[axis]:.15g}")
             renderer = surface.canvas.renderer
-            axes = renderer.cube_axes_actor
-            # Mapper clipping leaves actor bounds intact. Exclude the axes box,
-            # whose Z bounds may themselves have been set manually.
-            bounds = renderer.compute_bounds(ignore_actors=[axes] if axes is not None else [])
+            # Mapper clipping leaves actor bounds intact. Grid props opt out of bounds.
+            bounds = renderer.compute_bounds()
             scale_z = surface.canvas.axis_scale[Axis.Z]
             self._show_extents(self.geometry_extents, "Scene Z before view clipping",
                                (bounds[4] / scale_z, bounds[5] / scale_z))
+            box = surface.canvas._navigation_box()
             self._show_extents(self.effective_geometry_extents, "Displayed Z range",
-                               None if axes is None else (axes.bounds[4] / scale_z, axes.bounds[5] / scale_z))
+                               None if box is None else (box[2, 0] / scale_z, box[2, 1] / scale_z))
         else:
             box = self.controller.box(self.view)
             extents = (self.controller.window.image_view.fit_bounds()

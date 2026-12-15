@@ -20,6 +20,8 @@ from pyqtgraph.graphicsItems.AxisItem import AxisItem
 from pyqtgraph.graphicsItems.ViewBox.ViewBox import ViewBox
 from pyqtgraph.graphicsItems.PlotItem.PlotItem import PlotItem
 
+from ..core.axis_ticks import axis_ticks, locked_ticks, tick_step, tick_text
+
 AXIS_TICK_TEXT_OFFSET = 2
 PAN_MARGIN_PIXELS = 10.0
 type LineSpec = tuple[QtGui.QPen, QtCore.QPointF, QtCore.QPointF]
@@ -249,7 +251,57 @@ class _AxisTickStyle(TypedDict):
     tickTextOffset: Sequence[int]
 
 
-class EndpointAxis(AxisItem):
+class LinearAxis(AxisItem):
+    """Choose clean major steps from the visible span and logical axis length."""
+
+    _locked_step: float | None = None
+
+    def _intervals(self, size: float) -> int:
+        return max(2, int(size / (85 if self.orientation in ("bottom", "top") else 52)))
+
+    def current_step(self) -> float:
+        """Capture the displayed step in plot units, independent of the SI prefix."""
+        if self._locked_step is not None:
+            return self._locked_step
+        size = self.width() if self.orientation in ("bottom", "top") else self.height()
+        scale = abs(cast(float, self.scale)) or 1.
+        return tick_step(abs(self.range[1] - self.range[0]) * scale / self._intervals(size)) / scale or 1.
+
+    def set_locked_step(self, step: float | None) -> None:
+        """Restore a grid or return to automatic tick selection without refitting."""
+        if self._locked_step != step:
+            self._locked_step = step
+            self.picture = None
+            self.update()
+
+    def tickValues(self, minVal: float, maxVal: float, size: float) -> list[tuple[float, list[float]]]:
+        """Retain QtGraph's logarithmic and manually assigned spacing."""
+        if self.logMode or self._tickSpacing is not None:
+            return super().tickValues(minVal, maxVal, size)
+        scale = cast(float, self.scale)
+        if not scale or not math.isfinite(size):
+            return []
+        if self._locked_step is not None:
+            values = locked_ticks(min(minVal, maxVal), max(minVal, maxVal), self._locked_step, int(size))
+            return [(self._locked_step, list(values))]
+        lower, upper = sorted((minVal * scale, maxVal * scale))
+        # Horizontal labels need room for their full width. Vertical labels
+        # can be packed more closely without changing the coordinate range.
+        intervals = self._intervals(size)
+        values = axis_ticks(lower, upper, intervals + 1)
+        if not values:
+            return []
+        step = values[1] - values[0] if len(values) > 1 else tick_step((upper - lower) / intervals)
+        return [(step / abs(scale), [v / scale for v in values])]
+
+    def tickStrings(self, values: list[float], scale: float, spacing: float) -> list[str]:
+        """Format after applying the displayed SI prefix."""
+        if self.logMode:
+            return self.logTickStrings(values, scale, spacing)
+        return [tick_text(value * scale, spacing * scale) for value in values]
+
+
+class EndpointAxis(LinearAxis):
     """Vertical automatic axis with optional, collision-free endpoint labels.
 
     The option defaults off. When enabled, range endpoints replace nearby tick
@@ -287,7 +339,7 @@ class EndpointAxis(AxisItem):
         scale = self.autoSIPrefixScale * cast(float, self.scale)
         endpoints: list[TextSpec] = []
         for value, top in ((values[1], True), (values[0], False)):
-            text = f"{value * scale:.10g}"
+            text = tick_text(value * scale, (values[1] - values[0]) * scale)
             size = p.fontMetrics().boundingRect(text)
             width, height = float(size.width() + 2), float(size.height())
             x = bounds.right() - offset - width if self.orientation == "left" else bounds.left() + offset

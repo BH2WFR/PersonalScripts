@@ -180,6 +180,10 @@ matrix height off. Per-matrix continuous height remains available explicitly.
 Equal data-unit scales do not calibrate pixel coordinates into physical distances.
 By default, matrix heights span roughly 30% of the longer XY side; point clouds
 keep a height multiplier of one.
+Linear plots and 3D grids share zero-anchored decimal tick steps. Automatic
+3D boxes expand to the enclosing ticks while fixed Z limits stay exact.
+Zoom adjusts coordinate ticks without moving the 3D bounding box. Turning off
+Auto-update ticks keeps the current grid per matrix and view for this session.
 Small/large 3D Z ranges show a power-of-ten multiplier in the axis title;
 tick labels update with height scaling, cropping, slice markers and overlays.
 This changes annotations only; coordinate geometry and source values are retained.

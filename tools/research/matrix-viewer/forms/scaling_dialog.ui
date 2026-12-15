@@ -29,6 +29,16 @@
     </widget>
    </item>
    <item>
+    <widget class="QCheckBox" name="auto_ticks">
+     <property name="text">
+      <string>Auto-update ticks (this matrix and view)</string>
+     </property>
+     <property name="toolTip">
+      <string>Adjust tick spacing when zooming. Turn off to keep the current grid. The 3D box stays fixed in either mode.</string>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="QCheckBox" name="endpoint_ticks">
      <property name="text">
       <string>Show range endpoints on value axes / color bars (all views)</string>

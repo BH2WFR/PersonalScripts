@@ -14,6 +14,7 @@ import numpy as np
 
 from .data_model import (BoolArray, Component, Crop, Document, FloatArray, Frame, ImageMember, Limits, RealArray,
                          OpeningMode, Selection, ViewMode, select_image_member)
+from .axis_ticks import SurfaceTicks
 from .coordinates import AxisMap
 from .value_markers import MarkerStyle
 from .render_style import (DEFAULT_DASH_SCALE, DEFAULT_LINE_WIDTH, DEFAULT_POINT_SIZE, CurveStyle,
@@ -123,6 +124,8 @@ class MatrixEntry:
     raw_column_width: int | None = None
     raw_hexadecimal: bool = False
     manual_ranges: dict[str, PlotRange] = field(default_factory=dict)
+    tick_steps: dict[str, tuple[float, float]] = field(default_factory=dict)
+    surface_ticks: SurfaceTicks | None = None
     is_workspace_copy: bool = False
 
     @property

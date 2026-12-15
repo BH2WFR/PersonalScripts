@@ -37,5 +37,5 @@ class ViewerPanel(QtWidgets.QWidget, Ui_ViewerPanel):
         if keep_camera:
             self.surface_view.canvas.camera.DeepCopy(state.camera)
             self.surface_view.canvas.set_parallel_projection(parallel)
-            self.surface_view.canvas.reset_camera_clipping_range()
+            self.surface_view.canvas.refresh_clipping()
             self.surface_view.canvas.render()
