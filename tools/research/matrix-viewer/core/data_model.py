@@ -14,7 +14,7 @@ Data-extrema scans are explicit viewer actions; frame preparation computes only
 the finite bounds required by rendering and does not collect infinity counts.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -35,6 +35,7 @@ from .grid_sampling import AUTO_EDGE, OVERVIEW_EDGE, GridPlan, GridTiles
 from .cloud_sampling import AUTO_POINTS, OVERVIEW_POINTS, CloudIndex, CloudPlan
 
 if TYPE_CHECKING:
+    from .cloud_patches import PatchSettings
     from ..processing.fourier import TransformRecord
     from ..processing.laplace import LaplaceRecord
 
@@ -360,8 +361,9 @@ class SurfaceData:
     """Sampled geometry mapped to source pixels or XYZ records.
 
     For a point cloud, rows contains original record indices, columns is zero,
-    and faces is empty. Images use RGBA display bytes. Model colors use RGB
-    bytes, optionally with a fourth byte marking unassigned CAD colors (zero).
+    and only the temporary patch preview adds faces. Images use RGBA display
+    bytes. Model colors use RGB bytes with an optional fourth byte marking
+    unassigned CAD colors (zero).
     """
 
     points: FloatArray
@@ -434,6 +436,9 @@ class Frame:
     xy_color_limits: tuple[tuple[float, float], tuple[float, float]] | None = None
     vertex_colors: ColorArray | None = None
     raw_topology: MeshTopology | None = None
+    # Keep only the latest preview for this prepared region. A newly prepared
+    # or replaced frame must never inherit another crop's connectivity.
+    patch_cache: dict["PatchSettings", SurfaceData] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def color_limits(self, axis: Axis) -> tuple[float, float]:
         """Return full-resolution automatic bounds for the selected color coordinate."""
@@ -771,12 +776,26 @@ def _cloud_surface(coordinates: RealArray, indices: IndexArray, start: int, sour
                        face_colors=face_colors, edge_colors=edge_colors)
 
 
-def sample_cloud(frame: Frame, plan: CloudPlan) -> SurfaceData:
-    """Refine displayed XYZ vertices while retaining the source row IDs for picking."""
+def sample_cloud(frame: Frame, plan: CloudPlan | None, *, max_count: int | None = None) -> SurfaceData:
+    """Return XYZ vertices with source row IDs. A null plan requests every valid row.
+
+    For full-resolution processing, max_count rejects oversized regions before
+    allocating geometry. Automatic display plans already have a point budget.
+    """
     index, coordinates = frame.cloud_index, frame.point_coordinates
-    if index is None or coordinates is None:
-        raise ValueError("Automatic cloud sampling requires an indexed XYZ point cloud.")
-    indices = index.select(plan, coordinates, frame.display_scalar)
+    if coordinates is None or frame.raw_topology is not None:
+        raise ValueError("Sampling requires an XYZ cloud without connectivity.")
+    if plan is None:
+        count = len(index.rows) if index is not None else np.count_nonzero(frame.valid)
+        if max_count is not None and count > max_count:
+            raise ValueError(f"Crop to at most {max_count:,} valid points.")
+        if frame.surface is not None and len(frame.surface.points) == count:
+            return frame.surface
+        indices = np.flatnonzero(frame.valid)
+    else:
+        if index is None:
+            raise ValueError("Automatic cloud sampling requires an indexed XYZ point cloud.")
+        indices = index.select(plan, coordinates, frame.display_scalar)
     return _cloud_surface(coordinates, indices, frame.x_start, frame.point_source_indices,
                           vertex_colors=frame.vertex_colors)
 

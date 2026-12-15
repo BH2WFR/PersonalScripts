@@ -13,6 +13,7 @@ from test_data_model import model
 catalog = import_module("personal_matrix_viewer.formats.import_catalog")
 loader = import_module("personal_matrix_viewer.formats.document_loader")
 exports = import_module("personal_matrix_viewer.formats.exporting")
+patches = import_module("personal_matrix_viewer.core.cloud_patches")
 
 
 class PlyImportTests(unittest.TestCase):
@@ -36,6 +37,53 @@ class PlyImportTests(unittest.TestCase):
                 assert surface is not None
                 self.assertTrue(surface.glossy_eligible)
                 np.testing.assert_array_equal(doc.array, [[precise, 2, 3], [4, 5, 6]])
+
+    def test_patch_export_preserves_cropped_vertex_order_and_isolated_points(self) -> None:
+        y, x = np.mgrid[:16, :16]
+        xyz = np.column_stack((x.ravel(), y.ravel(), np.zeros(x.size))).astype(np.float32)
+        xyz[54, 2] = np.nan
+        xyz[55, 2] = 7
+        xyz = np.vstack((xyz, np.array([[9, 50, 1]], dtype=np.float32)))
+        rgb = np.arange(xyz.size, dtype=np.uint8).reshape(-1, 3)
+        doc = model.Document(Path("patch.ply"), xyz, vertex_colors=rgb)
+        selection = model.default_selection(doc, model.ViewMode.POINTS)
+        crop = model.Crop(x_start=5, point_x=(3, 12))
+        settings = patches.PatchSettings()
+        opts = exports.ExportOptions(target=exports.ExportTarget.PATCHES, crop_xy=False, bound_values=False)
+        for mode in (model.FilterMode.CLAMP, model.FilterMode.HIDE):
+            frame = model.prepare_frame(doc, selection, model.Limits(None, 2, mode), 0, crop, max_points=4)
+            with self.assertRaisesRegex(ValueError, "Build surface patches"):
+                exports.prepare_export(doc, selection, frame, opts)
+            surface = patches.patch_surface(frame)
+            frame.patch_cache[settings] = surface
+            snapshot = exports.prepare_export(doc, selection, frame, opts)
+            self.assertIsNone(exports.prepare_export(doc, selection, frame, exports.ExportOptions(
+                layout=exports.ExportLayout.XYZ_COLUMNS)).topology)
+            self.assertGreater(len(surface.points), len(frame.surface.points))
+            expected = xyz[surface.rows].copy()
+            expected[:, 2] = np.minimum(expected[:, 2], 2)
+            self.assertEqual(snapshot.values.dtype, xyz.dtype)
+            for colored in (True, False):
+                precision = exports.PlyPrecision.AUTO if colored else exports.PlyPrecision.FLOAT64
+                payload = snapshot.serialize(exports.ExportFormat.PLY, include_colors=colored, ply_precision=precision)
+                header = payload.split(b"end_header\n", 1)[0]
+                self.assertNotIn(b"comment", header)
+                self.assertNotIn(b"element edge", header)
+                path = fixture_directory("unit-files/ply") / "patch-roundtrip.ply"
+                path.write_bytes(payload)
+                saved = loader.load_document(path, ply_vertices_only=False)
+                self.assertEqual(saved.array.dtype, np.float32 if colored else np.float64)
+                np.testing.assert_array_equal(saved.array, expected)
+                if colored:
+                    np.testing.assert_array_equal(saved.vertex_colors, rgb[surface.rows])
+                else:
+                    self.assertIsNone(saved.vertex_colors)
+                interpretation = model.default_selection(saved)
+                self.assertEqual(interpretation.opening_mode(saved), model.OpeningMode.MODEL)
+                result = model.prepare_frame(saved, interpretation, model.Limits(), 0).surface
+                self.assertTrue(result.faces.size and result.verts.size)
+                np.testing.assert_array_equal(result.faces, surface.faces)
+                np.testing.assert_array_equal(result.verts, surface.verts)
 
     def test_binary_scalar_vertices_and_camera_metadata(self) -> None:
         header = ("element camera 1\nproperty float focal\nelement vertex 1\nproperty short y\n"

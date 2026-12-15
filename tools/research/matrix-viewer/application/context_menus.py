@@ -258,6 +258,12 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
             self._add(menu, "Image…", lambda: window._open_image_export(), enabled=ready and issue is None)
         title = entry.opening_mode.data_title if entry else "Matrix"
         self._add(menu, f"{title}…", partial(self._export, ExportTarget.RESULT), enabled=ready)
+        if (entry is not None and entry.selection.mode == ViewMode.POINTS
+                and entry.frame is not None and entry.frame.raw_topology is None):
+            patches = entry.frame.patch_cache.get(window.surface_view.patch_options)
+            action = self._add(menu, "Surface patches + points (PLY)…", partial(self._export, ExportTarget.PATCHES),
+                               enabled=ready and patches is not None and bool(patches.faces.size))
+            action.setToolTip("Build Surface patches first. Save the triangles and all unconnected points together.")
         if window._has_export_channels():
             self._add(menu, "Current channel…", partial(self._export, ExportTarget.RESULT, channel=True), enabled=ready)
         if entry is not None and entry.selection.mode == ViewMode.MATRIX:
@@ -380,7 +386,15 @@ class ViewMenus[WindowT: "ChannelWindow"](QtCore.QObject):
         lock = window.appearance_locks[AppearancePage.IMAGE if is_image else AppearancePage.SURFACE]
         self._add(appearance, "Lock appearance across matrices", lock.toggle, checked=lock.isChecked())
         appearance.addSeparator()
-        self._combo_menu(appearance, "Rendering style", window.image_style if is_image else window.surface_style)
+        surface = window.surface_view
+        if not is_image and surface.can_patch_cloud:
+            action = self._add(appearance, "Surface patches (experimental)", window.patch_enabled.click,
+                               checked=surface.cloud_patches, enabled=window.patch_enabled.isEnabled())
+            action.setToolTip(window.patch_enabled.toolTip())
+            self._add(appearance, window.patch_settings.text(), window.patch_settings.click,
+                      enabled=window.patch_settings.isEnabled())
+        else:
+            self._combo_menu(appearance, "Rendering style", window.image_style if is_image else window.surface_style)
         self._number_menu(appearance, "Point size", window.image_point_size if is_image else window.point_size)
         return appearance
 

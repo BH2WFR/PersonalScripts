@@ -154,6 +154,20 @@ def _rgb_bytes(values: np.ndarray) -> ColorArray:
     return np.rint(np.clip(np.nan_to_num(values) * scale, 0, 255)).astype(np.uint8)
 
 
+def _read_triangles(stream: BinaryIO, count: int, order: str) -> array:
+    """Read binary triangle lists in blocks after checking the exact payload size."""
+    dtype = np.dtype([("width", "u1"), ("indices", order + "i4", (3,))])
+    result = array("q")
+    block = BLOCK_BYTES // dtype.itemsize
+    for start in range(0, count, block):
+        size = min(block, count - start)
+        records = np.fromfile(stream, dtype=dtype, count=size)
+        if len(records) != size or not np.all(records["width"] == 3):
+            raise ValueError("Invalid or truncated binary PLY triangle records.")
+        result.frombytes(np.ascontiguousarray(records["indices"], dtype=np.int64).data.cast("B"))
+    return result
+
+
 def _read_variable(stream: BinaryIO, element: _Element, encoding: str, end: int,
                    xyz: RealArray | None, *, index_property: str | None = None,
                    faces: dict[int, array] | None = None, edges: np.ndarray | None = None,
@@ -282,6 +296,13 @@ def read_colored_ply(path: Path, *, vertices_only: bool | None = None) -> tuple[
                         name in element.properties and element.properties[name][0][0] in "iu"
                         and element.properties[name][1] is None for name in ("vertex1", "vertex2"))):
                     raise ValueError(f"PLY {element.name} records need integer vertex indices.")
+            # At least three indices per valid polygon. This exact remaining
+            # size therefore implies triangles, even without a file marker.
+            if (face and encoding != "ascii" and element is elements[-1]
+                    and element.properties == {"vertex_indices": ("i4", "u1")}
+                    and end - stream.tell() == element.count * (1 + 3 * 4)):
+                face_groups[3] = _read_triangles(stream, element.count, order)
+                continue
             if any(length is not None for _, length in element.properties.values()):
                 _read_variable(stream, element, encoding, end, xyz if element is vertex else None,
                                index_property=index_property, faces=face_groups if face else None,

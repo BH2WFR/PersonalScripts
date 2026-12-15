@@ -916,9 +916,9 @@ class ChannelWindow(ViewerWindow):
             ready = any(item.frame is not None and not item.document.is_text for item in visible)
             self.figure_export_button.setEnabled(ready and not self._preparing and not self._rebuild.isActive())
         displayed = self.export_scope.currentData() == ExportScope.VISIBLE
-        for field in (self.export_xy, self.export_z):
-            self.export_form.setRowVisible(field, not displayed and (entry is None or entry.document.supports_crop))
         if displayed:
+            for field in (self.export_xy, self.export_z):
+                self.export_form.setRowVisible(field, False)
             self._sync_displayed_export_controls(plural)
             return
         super()._sync_export_controls()
@@ -1003,6 +1003,8 @@ class ChannelWindow(ViewerWindow):
         if target is not None or complex_choice is not None:
             scope = ExportScope.CHANNEL if channel and self._has_export_channels() else ExportScope.SELECTED
             self.export_scope.setCurrentIndex(self.export_scope.findData(scope))
+            if selected_target == ExportTarget.PATCHES:
+                self.export_format.setCurrentIndex(self.export_format.findData(ExportFormat.PLY))
             self.export_complex.setChecked(scope != ExportScope.CHANNEL)
             if complex_choice == ComplexExportChoice.CHANNEL and selected_target == ExportTarget.ORIGINAL:
                 # Original-source export always preserves its dtype. Export the

@@ -390,6 +390,18 @@
                <property name="toolTip"><string>Outline polygons in black or the inverse of the local color in any coloring mode.</string></property>
               </widget>
              </item>
+             <item row="6" column="0" colspan="2">
+              <layout class="QHBoxLayout" name="patch_row">
+               <item><widget class="QCheckBox" name="patch_enabled">
+                <property name="text"><string>Surface patches</string></property>
+                <property name="toolTip"><string>Experimental preview for single-sided scans. Use all valid points up to the limit, regardless of point budget. Unconnected points remain visible. Data exports stay unchanged.</string></property>
+               </widget></item>
+               <item><widget class="QPushButton" name="patch_settings">
+                <property name="text"><string>Patch settings…</string></property>
+                <property name="toolTip"><string>Adjust neighborhood, projection and gap limits for this window.</string></property>
+               </widget></item>
+              </layout>
+             </item>
             </layout>
            </widget>
           </item>

@@ -15,11 +15,11 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QApplication, QComboBox, QFormLayout, QGroupBox,
-    QHBoxLayout, QLabel, QLineEdit, QMainWindow,
-    QPushButton, QScrollArea, QSizePolicy, QSlider,
-    QSpacerItem, QSplitter, QToolButton, QVBoxLayout,
-    QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout,
+    QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QMainWindow, QPushButton, QScrollArea, QSizePolicy,
+    QSlider, QSpacerItem, QSplitter, QToolButton,
+    QVBoxLayout, QWidget)
 
 from ..views.viewer_panel import ViewerPanel
 from utils.qt_widgets import (NoWheelComboBox, NoWheelDoubleSpinBox, NoWheelSpinBox)
@@ -326,6 +326,21 @@ class Ui_ViewerWindow(object):
         self.model_edges.setObjectName(u"model_edges")
 
         self.model_coloring_form.setWidget(5, QFormLayout.FieldRole, self.model_edges)
+
+        self.patch_row = QHBoxLayout()
+        self.patch_row.setObjectName(u"patch_row")
+        self.patch_enabled = QCheckBox(self.model_coloring)
+        self.patch_enabled.setObjectName(u"patch_enabled")
+
+        self.patch_row.addWidget(self.patch_enabled)
+
+        self.patch_settings = QPushButton(self.model_coloring)
+        self.patch_settings.setObjectName(u"patch_settings")
+
+        self.patch_row.addWidget(self.patch_settings)
+
+
+        self.model_coloring_form.setLayout(6, QFormLayout.SpanningRole, self.patch_row)
 
 
         self.viewer_controls_layout.addWidget(self.model_coloring)
@@ -772,6 +787,14 @@ class Ui_ViewerWindow(object):
         self.model_edges_label.setText(QCoreApplication.translate("ViewerWindow", u"Face edges", None))
 #if QT_CONFIG(tooltip)
         self.model_edges.setToolTip(QCoreApplication.translate("ViewerWindow", u"Outline polygons in black or the inverse of the local color in any coloring mode.", None))
+#endif // QT_CONFIG(tooltip)
+        self.patch_enabled.setText(QCoreApplication.translate("ViewerWindow", u"Surface patches", None))
+#if QT_CONFIG(tooltip)
+        self.patch_enabled.setToolTip(QCoreApplication.translate("ViewerWindow", u"Experimental preview for single-sided scans. Use all valid points up to the limit, regardless of point budget. Unconnected points remain visible. Data exports stay unchanged.", None))
+#endif // QT_CONFIG(tooltip)
+        self.patch_settings.setText(QCoreApplication.translate("ViewerWindow", u"Patch settings\u2026", None))
+#if QT_CONFIG(tooltip)
+        self.patch_settings.setToolTip(QCoreApplication.translate("ViewerWindow", u"Adjust neighborhood, projection and gap limits for this window.", None))
 #endif // QT_CONFIG(tooltip)
         self.coordinate_box.setTitle(QCoreApplication.translate("ViewerWindow", u"Coordinate layout", None))
         self.coord_x_label.setText(QCoreApplication.translate("ViewerWindow", u"X", None))

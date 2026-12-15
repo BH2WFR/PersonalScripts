@@ -383,7 +383,7 @@ def apply_glossy_material(actor: vtkActor, mesh: pv.PolyData, color: str | None,
     if mesh.GetNumberOfPolys():
         if preserve_creases:
             mesh = _mesh_with_crease_normals(mesh)
-        else:
+        elif mesh.GetPointData().GetNormals() is None:
             normals = mesh.compute_normals(cell_normals=False, split_vertices=False).GetPointData().GetNormals()
     elif mesh.GetNumberOfLines():
         # Curve segments have no surface normal.

@@ -831,6 +831,187 @@ class WindowWorkflowTests(unittest.TestCase):
                 window.close()
                 app.processEvents()
 
+    def test_surface_patch_preview(self) -> None:
+        """Build mixed triangles and vertices once, preserving the camera and source RGB."""
+        with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
+            module = import_module("personal_matrix_viewer.application.workspace_window")
+            views = import_module("personal_matrix_viewer.views.figure_export")
+            app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+            assert isinstance(app, QtWidgets.QApplication)
+            configure_qt_application(app)
+        with TemporaryDirectory() as directory, patch.object(ConfigStore, "directory", return_value=Path(directory)):
+            path = Path(directory) / "scan.ply"
+            path.write_text("ply\nformat ascii 1.0\nelement vertex 101\nproperty float x\nproperty float y\n"
+                            "property float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\n"
+                            "end_header\n" + "".join(f"{x} {y} 0 30 100 80\n" for x in range(10) for y in range(10))
+                            + "12 12 6 255 0 0\n", encoding="ascii")
+            window = module.WorkspaceWindow()
+            window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+            window.show()
+            try:
+                window.open_path(path)
+                self._wait_until(lambda: window.frame is not None and not window._jobs and not window._rebuild.isActive())
+                surface = window.surface_view
+                menu = window.context_menus.view_menu(views.FigureView.SURFACE)
+                appearance = next(m for m in menu.findChildren(QtWidgets.QMenu) if m.title() == "Appearance")
+                action = next(a for a in appearance.actions() if a.text().startswith("Surface patches"))
+                self.assertFalse(action.isChecked())
+                self.assertTrue(window.patch_enabled.isVisible())
+                self.assertFalse(window.patch_enabled.isChecked())
+                camera = surface.canvas.camera.GetPosition()
+                progress = window.task_progress
+                previous_cursor = window.cursor().shape()
+                advances: list[int] = []
+                progress.bar.valueChanged.connect(advances.append)
+                self.assertTrue(progress.isHidden())
+                action.trigger()
+                self.assertTrue(window.patch_enabled.isChecked())
+                self.assertFalse(window.patch_enabled.isEnabled())
+                self.assertFalse(window.patch_settings.isEnabled())
+                self.assertTrue(progress.isVisible())
+                self.assertEqual(window.cursor().shape(), QtCore.Qt.CursorShape.BusyCursor)
+                self._wait_until(lambda: not surface._sampling_busy)
+                self.assertTrue(progress.isHidden())
+                self.assertEqual(advances, [0, 100, 200, 300, 400])
+                advances.clear()
+                self.assertEqual(window.cursor().shape(), previous_cursor)
+                self.assertTrue(window.patch_enabled.isEnabled())
+                self.assertEqual(surface.canvas.camera.GetPosition(), camera)
+                mesh = surface._surface_actor.mapper.dataset
+                self.assertEqual(mesh.GetNumberOfPolys(), 162)
+                self.assertEqual(mesh.n_verts, 1)
+                np.testing.assert_array_equal(mesh.point_data["ModelRGB"], window.document.vertex_colors)
+                self.assertFalse(window.frame.surface.faces.size)
+                cached = surface._sampled_surface(window.frame)
+                normals = mesh.GetPointData().GetNormals()
+                self.assertIsNotNone(normals)
+                window.patch_enabled.click()
+                self.assertIs(surface._sampled_surface(window.frame), window.frame.surface)
+                window.patch_enabled.click()
+                self.assertIs(surface._sampled_surface(window.frame), cached)
+                self.assertFalse(surface._sampling_busy)
+                self.assertTrue(progress.isHidden())
+                self.assertFalse(advances)
+                self.assertIs(surface._surface_actor.mapper.dataset.GetPointData().GetNormals(), normals)
+                surface.canvas.camera.Zoom(4)
+                surface._refine_sampling()
+                self.assertFalse(surface._sampling_busy)
+                window.model_color_mode.setCurrentText("Original colors (unlit)")
+                self.assertIs(surface._sampled_surface(window.frame), cached)
+                dialogs = import_module("personal_matrix_viewer.dialogs.patch_dialog")
+
+                def adjust(dialog: QtWidgets.QDialog) -> int:
+                    assert isinstance(dialog, dialogs.PatchDialog)
+                    dialog.projected.setValue(1.2)
+                    dialog.projection.setCurrentText("XY")
+                    return QtWidgets.QDialog.DialogCode.Accepted
+
+                def reset(dialog: QtWidgets.QDialog) -> int:
+                    assert isinstance(dialog, dialogs.PatchDialog)
+                    self.assertEqual(dialog.projected.value(), 1.2)
+                    dialog.buttons.button(QtWidgets.QDialogButtonBox.StandardButton.RestoreDefaults).click()
+                    self.assertEqual(dialog.settings(), dialogs.PatchSettings())
+                    return QtWidgets.QDialog.DialogCode.Rejected
+
+                with patch.object(dialogs.PatchDialog, "exec", adjust):
+                    window.patch_settings.click()
+                self._wait_until(lambda: not surface._sampling_busy)
+                self.assertEqual(surface._surface_actor.mapper.dataset.n_verts, 101)
+                with patch.object(dialogs.PatchDialog, "exec", reset):
+                    next(a for a in appearance.actions() if a.text() == window.patch_settings.text()).trigger()
+                self.assertEqual(surface.patch_options.projected, 1.2)
+                window.patch_enabled.click()
+                self.assertEqual(surface._surface_actor.mapper.dataset.n_verts, 101)
+                self.assertFalse(surface.cloud_patches)
+                surface.set_patch_options(dialogs.PatchSettings())
+                window.patch_enabled.click()
+                window.patch_enabled.click()
+                self._wait_until(lambda: not surface._sampling_busy)
+                self.assertTrue(window.patch_enabled.isChecked())
+                self.assertEqual(len(window.frame.patch_cache), 1)
+                self.assertEqual(surface._surface_actor.mapper.dataset.GetNumberOfPolys(), 162)
+                cached = surface._sampled_surface(window.frame)
+                first = window._entry()
+                window.open_path(PACKAGE / "test-matrixes" / "cloud_ball_hue.ply", append=True)
+                self._wait_until(lambda: not window._jobs and not window._rebuild.isActive())
+                self.assertFalse(window.patch_enabled.isChecked())
+                self.assertFalse(window.frame.patch_cache)
+                window._activate(first, exclusive=True)
+                window.patch_enabled.click()
+                self.assertFalse(surface._sampling_busy)
+                self.assertIs(surface._sampled_surface(window.frame), cached)
+                window.patch_enabled.click()
+                exports = import_module("personal_matrix_viewer.formats.exporting")
+                window.export_format.setCurrentText("CSV")
+                menu = window.context_menus.matrix_menu(window._entry())
+                export = next(item for item in menu.findChildren(QtWidgets.QMenu) if item.title() == "Export")
+                with patch.object(window.export_dialog, "exec"):
+                    next(a for a in export.actions() if a.text().startswith("Surface patches")).trigger()
+                self.assertEqual(window.export_target.currentData(), exports.ExportTarget.PATCHES)
+                self.assertEqual(window.export_format.currentData(), exports.ExportFormat.PLY)
+                self.assertIn("162 triangles", window.export_hint.text())
+                self.assertFalse(window.export_form.isRowVisible(window.export_xy))
+                self.assertFalse(window.export_form.isRowVisible(window.export_z))
+                self.assertTrue(window.export_save.isEnabled())
+                output = Path(directory) / "surface.ply"
+                with patch.object(window, "_choose_export_files", return_value=((output, exports.ExportFormat.PLY),)):
+                    window._save_export()
+                self._wait_until(lambda: not window._jobs and not window._export_busy)
+                self.assertTrue(output.exists())
+                window.patch_enabled.click()
+                with patch("personal_matrix_viewer.views.surface_view.patch_surface", side_effect=ValueError("bad data")):
+                    surface.set_patch_options(dialogs.PatchSettings(neighbors=11))
+                    self._wait_until(lambda: not surface._sampling_busy)
+                self.assertTrue(progress.isHidden())
+                self.assertFalse(window.patch_enabled.isChecked())
+                self.assertTrue(window.patch_enabled.isEnabled())
+                self.assertEqual(window.cursor().shape(), previous_cursor)
+                self.assertIn("bad data", surface.resolution.text())
+                with patch.object(module, "choose_ply_geometry", return_value=(module.PlyAction.GEOMETRY, False)), \
+                        patch.object(QtWidgets.QMessageBox, "warning") as warning:
+                    window.open_path(output)
+                    self._wait_until(lambda: not window._jobs and not window._rebuild.isActive())
+                    warning.assert_not_called()
+                self.assertEqual(window._entry().opening_mode.value, "3D model")
+                np.testing.assert_array_equal(window.frame.surface.faces, cached.faces)
+                np.testing.assert_array_equal(window.frame.surface.verts, cached.verts)
+            finally:
+                window.close()
+                app.processEvents()
+
+    def test_batch_file_progress(self) -> None:
+        """A failed file still advances the status bar and the next batch starts fresh."""
+        with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
+            module = import_module("personal_matrix_viewer.application.workspace_window")
+            app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+            assert isinstance(app, QtWidgets.QApplication)
+            configure_qt_application(app)
+        with TemporaryDirectory() as directory, patch.object(ConfigStore, "directory", return_value=Path(directory)):
+            window = module.WorkspaceWindow()
+            window.setAttribute(QtCore.Qt.WidgetAttribute.WA_DontShowOnScreen)
+            window.show()
+            try:
+                progress = window.task_progress
+                samples = PACKAGE / "test-matrixes"
+                changes: list[int] = []
+                progress.bar.valueChanged.connect(changes.append)
+                with patch.object(QtWidgets.QMessageBox, "warning") as warning:
+                    window.open_paths([samples / "signal_wave_a.npy", Path(directory) / "missing.npy",
+                                       samples / "matrix_surface_a.npy"])
+                    self.assertTrue(progress.isVisible())
+                    self.assertEqual(progress.bar.maximum(), 3)
+                    self._wait_until(lambda: not window._jobs and not window._rebuild.isActive())
+                    self.assertTrue(warning.called)
+                self.assertEqual(changes, [0, 1, 2])
+                self.assertEqual(len(window.entries), 2)
+                self.assertTrue(progress.isHidden())
+                window.open_path(samples / "cloud_ball_hue.ply")
+                self.assertTrue(progress.isHidden())
+                self._wait_until(lambda: not window._jobs and not window._rebuild.isActive())
+            finally:
+                window.close()
+                app.processEvents()
+
     def test_matrix_and_point_color_locks(self) -> None:
         """Value and XYZ locks expand independently and survive hidden color scales."""
         with patch.dict(os.environ, QT_API="pyside6", PYQTGRAPH_QT_LIB="PySide6", QT_QPA_PLATFORM="offscreen"):
@@ -1150,6 +1331,8 @@ class WindowWorkflowTests(unittest.TestCase):
                     self._wait_until(ready)
                     self.assertEqual(window.model_color_mode.findText("Original colors (unlit)") >= 0, colored)
                     self.assertTrue(window.model_edges.isVisible())
+                    self.assertFalse(window.patch_enabled.isVisible())
+                    self.assertFalse(window.patch_settings.isVisible())
                     self.assertTrue(window.model_edges.isEnabled())
                     self.assertEqual(window.model_color_mode.currentText(), "Glossy material")
                     window.model_color_mode.setCurrentText("Coordinate colors")

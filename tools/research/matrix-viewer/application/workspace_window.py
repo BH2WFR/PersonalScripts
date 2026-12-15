@@ -831,6 +831,7 @@ class WorkspaceWindow(ChannelWindow):
 
     def _remove_all(self) -> None:
         self.navigation.reset_transition()
+        self.task_progress.start_files(0)
         self._pending_files.clear()
         self._pending_activation = None
         self._resolved_import_paths.clear()
@@ -924,6 +925,7 @@ class WorkspaceWindow(ChannelWindow):
             Activates the last successful file only after the queue drains.
             A subsequent explicit open_path call discards the remaining queue.
         """
+        self.task_progress.start_files(len(paths))
         self._pending_files.clear()
         self._pending_activation = None
         self._resolved_import_paths.clear()
@@ -1006,6 +1008,7 @@ class WorkspaceWindow(ChannelWindow):
         """Continue loading, or activate the last successful import at batch end."""
         if self._closing:
             return
+        self.task_progress.file_finished()
         if not self._pending_files:
             self._duplicate_choice = None
             self._ply_action = None

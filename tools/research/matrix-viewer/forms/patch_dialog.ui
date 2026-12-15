@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>PatchDialog</class>
+ <widget class="QDialog" name="PatchDialog">
+  <property name="windowTitle"><string>Surface patch settings</string></property>
+  <layout class="QVBoxLayout" name="controls">
+   <item><widget class="QLabel" name="description">
+    <property name="text"><string>Experimental preview for single-sided scans. Smaller edge limits preserve more gaps. Hover over a field for details.</string></property>
+    <property name="wordWrap"><bool>true</bool></property>
+   </widget></item>
+   <item><widget class="QGroupBox" name="neighborhood">
+    <property name="title"><string>Local support</string></property>
+    <layout class="QFormLayout" name="neighborhood_form">
+     <item row="0" column="0"><widget class="QLabel" name="neighbors_label">
+      <property name="text"><string>Neighborhood size</string></property>
+      <property name="buddy"><cstring>neighbors</cstring></property>
+     </widget></item>
+     <item row="0" column="1"><widget class="NoWheelSpinBox" name="neighbors">
+      <property name="toolTip"><string>Number of samples used to fit the tangent plane, including the point itself. Larger neighborhoods suppress noise but can mix nearby surfaces.</string></property>
+     </widget></item>
+     <item row="1" column="0"><widget class="QLabel" name="min_width_label">
+      <property name="text"><string>Minimum spread</string></property>
+      <property name="buddy"><cstring>min_width</cstring></property>
+     </widget></item>
+     <item row="1" column="1"><widget class="NoWheelSpinBox" name="min_width">
+      <property name="toolTip"><string>Minimum ratio of the second to the largest local variance. Raise to reject narrow runs of points.</string></property>
+     </widget></item>
+     <item row="2" column="0"><widget class="QLabel" name="roughness_label">
+      <property name="text"><string>Maximum roughness</string></property>
+      <property name="buddy"><cstring>roughness</cstring></property>
+     </widget></item>
+     <item row="2" column="1"><widget class="NoWheelSpinBox" name="roughness">
+      <property name="toolTip"><string>Maximum ratio of normal variance to the smaller in-plane variance. Lower to reject scattered points.</string></property>
+     </widget></item>
+     <item row="3" column="0"><widget class="QLabel" name="density_label">
+      <property name="text"><string>Maximum local spacing</string></property>
+      <property name="buddy"><cstring>density</cstring></property>
+     </widget></item>
+     <item row="3" column="1"><widget class="NoWheelDoubleSpinBox" name="density">
+      <property name="toolTip"><string>Limit local spacing relative to the median of supported samples. Lower to exclude sparse patches.</string></property>
+     </widget></item>
+    </layout>
+   </widget></item>
+   <item><widget class="QGroupBox" name="connectivity">
+    <property name="title"><string>Connections</string></property>
+    <layout class="QFormLayout" name="connectivity_form">
+     <item row="0" column="0"><widget class="QLabel" name="projection_label">
+      <property name="text"><string>Projection plane</string></property>
+      <property name="buddy"><cstring>projection</cstring></property>
+     </widget></item>
+     <item row="0" column="1"><widget class="NoWheelComboBox" name="projection">
+      <property name="toolTip"><string>Choose the plane on which the sample grid is most regular. Auto uses a nearby coordinate plane or a best-fit plane.</string></property>
+     </widget></item>
+     <item row="1" column="0"><widget class="QLabel" name="projected_label">
+      <property name="text"><string>Projected edge limit</string></property>
+      <property name="buddy"><cstring>projected</cstring></property>
+     </widget></item>
+     <item row="1" column="1"><widget class="NoWheelDoubleSpinBox" name="projected">
+      <property name="toolTip"><string>Maximum projected length relative to the closer sampling interval at the endpoints. Values below 2 help preserve missing samples on regular grids.</string></property>
+     </widget></item>
+     <item row="2" column="0"><widget class="QLabel" name="spatial_label">
+      <property name="text"><string>3D edge limit</string></property>
+      <property name="buddy"><cstring>spatial</cstring></property>
+     </widget></item>
+     <item row="2" column="1"><widget class="NoWheelDoubleSpinBox" name="spatial">
+      <property name="toolTip"><string>Maximum length relative to local 3D spacing. Lower to avoid crossing gaps. Raise for steep surfaces.</string></property>
+     </widget></item>
+     <item row="3" column="0"><widget class="QLabel" name="normal_label">
+      <property name="text"><string>Maximum normal component</string></property>
+      <property name="buddy"><cstring>normal</cstring></property>
+     </widget></item>
+     <item row="3" column="1"><widget class="NoWheelSpinBox" name="normal">
+      <property name="toolTip"><string>Maximum fraction of edge length perpendicular to either local tangent plane. Lower to reject steps.</string></property>
+     </widget></item>
+    </layout>
+   </widget></item>
+   <item><widget class="QDialogButtonBox" name="buttons">
+    <property name="standardButtons"><set>QDialogButtonBox::Cancel|QDialogButtonBox::Ok|QDialogButtonBox::RestoreDefaults</set></property>
+   </widget></item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget><class>NoWheelSpinBox</class><extends>QSpinBox</extends><header>utils.qt_widgets</header></customwidget>
+  <customwidget><class>NoWheelDoubleSpinBox</class><extends>QDoubleSpinBox</extends><header>utils.qt_widgets</header></customwidget>
+  <customwidget><class>NoWheelComboBox</class><extends>QComboBox</extends><header>utils.qt_widgets</header></customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>

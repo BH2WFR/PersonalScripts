@@ -52,6 +52,7 @@ def default_stem(entry: MatrixEntry, target: ExportTarget, *, displayed: bool = 
                if preserve_channels and target != ExportTarget.SLICE else "_complex"
                if preserve_complex and entry.document.is_complex else f"_{active_channel(entry).label}")
     suffix = ("original" if target == ExportTarget.ORIGINAL else
+              "patches" if target == ExportTarget.PATCHES else
               f"{'row' if row else 'column'}-{index}" if target == ExportTarget.SLICE else "result")
     return safe_stem(f"{identity}{channel}_{suffix}{'_aligned' if displayed else ''}")
 

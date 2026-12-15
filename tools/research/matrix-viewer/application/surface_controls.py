@@ -15,6 +15,7 @@ from ..core.surface_state import SurfaceScene
 from ..core.workspace import MatrixEntry
 from ..dialogs.material_dialog import MaterialDialog, choose_material_color
 from ..dialogs.light_dialog import LightDialog
+from ..dialogs.patch_dialog import PatchDialog
 
 if TYPE_CHECKING:
     from .channel_window import ChannelWindow
@@ -51,6 +52,12 @@ class SurfaceControls:
         self._choices: list[tuple[SurfaceColoring, str]] = []
         self._mode_boxes = (window.model_color_mode, window.settings_color_mode)
         self._edge_boxes = (window.model_edges, window.face_edges)
+        window.patch_enabled.clicked.connect(self.view.set_cloud_patches)
+        self.view.cloud_patches_changed.connect(window.patch_enabled.setChecked)
+        self.view.patch_busy_changed.connect(window.patch_enabled.setDisabled)
+        self.view.patch_busy_changed.connect(window.patch_settings.setDisabled)
+        ButtonIcon.EDIT.apply_to(window.patch_settings)
+        window.patch_settings.clicked.connect(self._choose_patches)
         for combo in self._mode_boxes:
             combo.currentIndexChanged.connect(partial(self._color_changed, combo))
         for combo in self._edge_boxes:
@@ -149,6 +156,14 @@ class SurfaceControls:
             else:
                 dialog.restore()
                 self._sync_light_source(self.view.canvas.material.source.value)
+        finally:
+            dialog.deleteLater()
+
+    def _choose_patches(self) -> None:
+        dialog = PatchDialog(self.window, self.view.patch_options)
+        try:
+            if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
+                self.view.set_patch_options(dialog.settings())
         finally:
             dialog.deleteLater()
 
@@ -310,6 +325,9 @@ class SurfaceControls:
         for combo in self._edge_boxes:
             combo.setEnabled(ready and scene.faces and (scene.overlay or connected))
         active = entry.frame.surface if entry and entry.frame else None
+        window.model_coloring_form.setRowVisible(window.patch_row,
+                                                 points and not scene.overlay and active is not None
+                                                 and active.lines is None)
         wires = (active is not None and active.lines is not None and active.lines.size > 0
                  and active.faces.size == 0 and self.view.show_mesh_lines and connected)
         lit = ready and scene.eligible and coloring.glossy

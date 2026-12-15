@@ -20,6 +20,7 @@ from PIL import Image
 from scipy.io import savemat
 
 from ..core.coordinates import coordinate_table
+from ..core.cloud_patches import PatchSettings
 from ..core.array_types import ColorArray
 from ..core.mesh_geometry import MeshTopology
 from .ply_export import PlyPrecision, serialize_ply
@@ -37,6 +38,7 @@ class ExportTarget(StrEnum):
     """Source of the exported values."""
 
     RESULT = "Current matrix / signal (cropped)"
+    PATCHES = "Surface patches + unconnected points"
     SLICE = "Selected row / column"
     ORIGINAL = "Original source matrix"
 
@@ -105,6 +107,7 @@ class ExportOptions:
     index: int = 0
     preserve_complex: bool = False
     preserve_channels: bool = False
+    patch_settings: PatchSettings = PatchSettings()
 
 
 @dataclass(frozen=True)
@@ -159,6 +162,15 @@ def prepare_export(document: Document, selection: Selection, frame: Frame,
     selected = frame
     vertex_colors = None
     topology = None
+    patches = None
+    if options.target == ExportTarget.PATCHES:
+        patches = frame.patch_cache.get(options.patch_settings)
+        if (selection.mode != ViewMode.POINTS or frame.raw_topology is not None
+                or patches is None or not patches.faces.size):
+            raise ValueError("Build surface patches with at least one triangle before exporting.")
+        # Triangle indices address the valid rows of this exact prepared region.
+        options = replace(options, layout=ExportLayout.XYZ_COLUMNS, crop_xy=True, bound_values=True,
+                          preserve_channels=False, preserve_complex=False)
     if not document.supports_crop:
         options = replace(options, crop_xy=False, bound_values=False)
     all_channels = options.preserve_channels and options.target != ExportTarget.SLICE
@@ -231,7 +243,7 @@ def prepare_export(document: Document, selection: Selection, frame: Frame,
             origin_x = origin_x if options.row else origin_y
             parts.append(f"{'row' if options.row else 'column'}-{options.index}")
         else:
-            parts.append("result")
+            parts.append("patches" if patches is not None else "result")
         if options.crop_xy:
             width = selected.scalar.shape[-1]
             parts.append(f"points-{width}" if selected.point_source_indices is not None else
@@ -271,7 +283,14 @@ def prepare_export(document: Document, selection: Selection, frame: Frame,
             table = table[finite]
         if not len(table):
             raise ValueError("No finite points remain to export.")
-        if cloud and selection.coordinate_axis == 1 and options.layout == ExportLayout.XYZ_COLUMNS:
+        if patches is not None:
+            if len(table) != len(patches.points):
+                raise ValueError("The point table changed. Rebuild surface patches before exporting.")
+            # Keep the full vertex table. Vertices absent from all face lists are standalone points.
+            triangles = patches.faces.reshape(-1, 4)[:, 1:]
+            topology = MeshTopology((triangles,), np.empty((0, 2), dtype=np.int64))
+            vertex_colors = patches.colors
+        elif cloud and selection.coordinate_axis == 1 and options.layout == ExportLayout.XYZ_COLUMNS:
             # The frame holds the full source color table, even for a crop or sampled view.
             vertex_colors, topology = frame.vertex_colors, document.topology
             count = len(document.array)

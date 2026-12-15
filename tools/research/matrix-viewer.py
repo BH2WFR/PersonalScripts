@@ -284,6 +284,23 @@ across channels in single matrix mode. Lock color range expands the scale
 across files and channels. Matrix values share one scale between 2D and 3D.
 Point and model X, Y and Z each have their own bounds and lock. A view
 without a scalar color map hides range controls and retains the saved bounds.
+For a single XYZ scan, the sidebar and Appearance menu offer an experimental
+Surface patches preview, off by default. Use Patch settings to adjust neighborhood
+support, projection and edge limits for this window. Confirming changes
+rebuilds an active preview once. Restore Defaults resets all thresholds.
+The preview uses up to 1,500,000 valid points at full density, ignoring the point
+budget. Local spacing and tangent planes reject unsupported connections.
+Unconnected points remain visible. The projection assumes a single sheet,
+so steep folds or overlapping layers may leave gaps or produce false faces.
+Switching matrices turns the preview off. Each prepared matrix keeps its
+latest patch geometry in memory for quick reuse. Replacing the data frame
+or changing the patch settings requires new geometry. Data exports retain
+the original geometry unless Surface patches + unconnected points is
+selected for PLY. That target writes the preview's full vertex table and
+triangle indices with its applied crop and bounds. Reopen with Open points,
+edges and faces to retain the mesh and isolated points.
+The status bar shows patch stages and file counts
+during multi-file imports.
 Point value filters always use Z. Glossy Auto uses PLY and STEP point, edge and face colors,
 falling back to the default material for uncolored geometry. Material properties
 previews color overrides and reflection together. Auto restores the source colors.

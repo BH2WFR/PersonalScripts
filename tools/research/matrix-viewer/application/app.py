@@ -70,6 +70,7 @@ from ..dialogs.image_export_dialog import ImageExportDialog, ImageExportSettings
 from ..formats.exporting import (ExportFormat, ExportLayout, ExportOptions, ExportSnapshot, ExportTarget,
                                 image_export_error, output_paths, prepare_export)
 from ..views.qt_widgets import NoWheelSpinBox
+from ..views.task_progress import TaskProgress
 from ..core.render_style import (DEFAULT_POINT_SIZE, ImageStyle, SurfaceStyle,
                                 MIN_POINT_SIZE, MAX_POINT_SIZE)
 from ..core.grid_sampling import AUTO_EDGE
@@ -261,6 +262,9 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.image_view = self.right_panel.image_view
         self.secondary_view = self.right_panel.secondary_view
         self.surface_view = self.right_panel.surface_view
+        self.task_progress = TaskProgress(self)
+        self.surface_view.patch_busy_changed.connect(self.task_progress.set_building)
+        self.surface_view.patch_progress.connect(self.task_progress.patch_stage, QtCore.Qt.ConnectionType.QueuedConnection)
         self.raw_view = self.right_panel.raw_view
         self.profile_area = self.right_panel.profile_area
         self.profile_layout = self.right_panel.profile_layout
@@ -286,6 +290,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         self.main_split.setStretchFactor(1, 1)
         self.hint.setText(f"{SIGNAL_HINT} · {SURFACE_HINT}")
         self.export_dialog = MatrixExportDialog(self.export_box, self)
+        self.surface_view.patch_busy_changed.connect(self._patch_export_changed)
         self.statusBar().messageChanged.connect(self.export_dialog.status.setText)
         self.image_export_dialog = ImageExportDialog(self)
         self.image_export_dialog.buttons.accepted.connect(self._save_image_export)
@@ -648,6 +653,10 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         sync_export_choices(self.export_target, [(item.value, labels.get(item, item.value)) for item in targets])
         return ExportTarget(self.export_target.currentData())
 
+    def _patch_export_changed(self, busy: bool) -> None:
+        if not busy and self.export_dialog.isVisible():
+            self._sync_export_controls()
+
     def _sync_export_controls(self) -> None:
         """Offer slice and coordinate layouts only for compatible current data."""
         document, frame, selection = self.document, self.frame, self.frame_selection
@@ -659,11 +668,17 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
         all_channels = self._export_all_channels()
         geometry = selection.mode == ViewMode.POINTS
         previous_layout = self._sync_export_formats(geometry)
+        format_ = ExportFormat(self.export_format.currentData())
         targets = [ExportTarget.RESULT] if channel_only else [ExportTarget.RESULT, ExportTarget.ORIGINAL]
         if matrix:
             targets.insert(1, ExportTarget.SLICE)
+        elif geometry and frame.raw_topology is None and format_ == ExportFormat.PLY:
+            targets.insert(1, ExportTarget.PATCHES)
         target = self._sync_export_targets(targets, selection.opening_mode(document).data_name if geometry else "")
         original = target == ExportTarget.ORIGINAL
+        patch_export = target == ExportTarget.PATCHES
+        for field in (self.export_xy, self.export_z):
+            self.export_form.setRowVisible(field, document.supports_crop and not patch_export)
         all_channels = all_channels and target != ExportTarget.SLICE
         complex_input = document.is_complex
         keep_complex = complex_input and not channel_only and (original or all_channels or self.export_complex.isChecked())
@@ -686,7 +701,6 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
                 choices.extend((ExportLayout.XY_COLUMNS, ExportLayout.XY_ROWS))
             elif (len(shape) == 2 if original else matrix or selection.mode == ViewMode.POINTS):
                 choices.extend((ExportLayout.XYZ_COLUMNS, ExportLayout.XYZ_ROWS))
-        format_ = ExportFormat(self.export_format.currentData())
         ply_supported = ExportLayout.XYZ_COLUMNS in choices
         self.export_form.setRowVisible(self.export_layout, not (geometry and format_ == ExportFormat.PLY))
         self.export_form.setRowVisible(self.export_ply_precision, format_ == ExportFormat.PLY and ply_supported)
@@ -736,6 +750,19 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             supported = ply_supported
             hint += (f"\n{PLY_EXPORT_HINT}" if supported else
                      "\nPLY requires a point cloud or a real 2D matrix in XYZ layout.")
+            if patch_export:
+                patches = frame.patch_cache.get(self.surface_view.patch_options)
+                if patches is None:
+                    supported = False
+                    hint = "Enable Surface patches in the 3D view and wait for the build to finish."
+                elif not patches.faces.size:
+                    supported = False
+                    hint = "No triangles were generated. Adjust Patch settings or export the current point cloud."
+                else:
+                    isolated = patches.verts.size // 2 if patches.verts is not None else 0
+                    hint = (f"{len(patches.points):,} vertices · {patches.faces.size // 4:,} triangles · "
+                            f"{isolated:,} unconnected points.\nUses the patch preview's crop and Z bounds. "
+                            "Choose the model option when reopening the PLY to retain all faces.")
         if format_ == ExportFormat.MAT:
             hint = f"{hint}\nMAT variable: matrix. 1D arrays are saved as column vectors."
         if format_ == ExportFormat.XLSX:
@@ -977,7 +1004,7 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
                                 self.export_z.isChecked() and self.export_z.isEnabled(),
                                 self.profile_direction.currentIndex() == 0, self._export_profile_index(),
                                 not self._export_channel_only() and (self.export_complex.isChecked() or all_channels),
-                                all_channels)
+                                all_channels, patch_settings=self.surface_view.patch_options)
         if options.target == ExportTarget.SLICE and not self._profile_selected:
             return
         format_ = ExportFormat(self.export_format.currentData())
@@ -1008,7 +1035,8 @@ class ViewerWindow(QtWidgets.QMainWindow, Ui_ViewerWindow):
             default_path = directory / f"{snapshot.stem}_{suffix}.{format_.value}"
             suffix += 1
         defaults = output_paths(default_path, snapshot.values, format_)
-        subject = "image" if image else selection.opening_mode(document).data_name
+        subject = ("surface patches" if options.target == ExportTarget.PATCHES else
+                   "image" if image else selection.opening_mode(document).data_name)
         choices = self._choose_export_files(defaults, format_, f"Export {subject}")
         if choices is None:
             return

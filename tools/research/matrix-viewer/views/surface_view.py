@@ -51,6 +51,7 @@ from utils.qt_widgets import on_layout_metrics_change
 from ..core.data_model import (DEFAULT_CLIP_COLOR, LUMINANCE_WEIGHTS, ColorArray, FilterMode, FloatArray,
                                Frame, SurfaceData, format_sample, sample_cloud, sample_grid)
 from ..core.coordinates import Axis, AxisMap
+from ..core.cloud_patches import PatchProgress, PatchSettings, patch_surface
 from ..core.cloud_sampling import CloudPlan
 from ..core.grid_sampling import OVERVIEW_EDGE, REFINE_DELAY_MS, GridPlan
 from ..core.workspace import RenderLayer, profile_series
@@ -81,7 +82,15 @@ MAX_AXIS_SCALE = 1e12
 FULL_AXIS_TICK_BUDGET = 8
 AUTO_Z_TICK_BUDGET = 4
 COMPRESSED_Z_AXIS_RATIO = 0.1
-type SamplingPlan = GridPlan | CloudPlan
+type SamplingPlan = GridPlan | CloudPlan | PatchSettings
+
+
+def _build_sample(frame: Frame, plan: SamplingPlan, progress: PatchProgress) -> SurfaceData:
+    if isinstance(plan, CloudPlan):
+        return sample_cloud(frame, plan)
+    if isinstance(plan, GridPlan):
+        return sample_grid(frame, plan)
+    return patch_surface(frame, plan, progress)
 
 
 def _rounded_axis_ticks(lower: float, upper: float, count: int) -> tuple[float, ...]:
@@ -728,7 +737,10 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         parent: Optional owner.
     """
 
-    _samples_ready = QtCore.Signal(object, str)
+    _samples_ready = QtCore.Signal(object, str, object)
+    cloud_patches_changed = QtCore.Signal(bool)
+    patch_busy_changed = QtCore.Signal(bool)
+    patch_progress = QtCore.Signal(object, float)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -755,7 +767,9 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._profile_actor: vtkActor | None = None
         self._clip_actors: list[vtkActor] = []
         self._material_actors: dict[int | None, list[vtkActor]] = {}
-        self._point_normals: tuple[SurfaceData, vtkDataArray] | None = None
+        # Only the active frame needs VTK objects. Keep point and patch
+        # normals separately so switching geometry does not evict either.
+        self._normals: dict[SurfaceStyle, tuple[SurfaceData, vtkDataArray]] = {}
         self._material_preview: dict[int | None, tuple[MaterialProperties, str | None]] = {}
         self._colored_caps: list[pv.PolyData] = []
         self.clip_color = DEFAULT_CLIP_COLOR
@@ -771,6 +785,9 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         header.insertWidget(header.count() - 1, self.color_range_label)
         self.canvas = SurfaceCanvas(self)
         self._sample_cache: dict[int, tuple[Frame, SamplingPlan, SurfaceData]] = {}
+        self.cloud_patches = False
+        self._patch_busy = False
+        self.patch_options = PatchSettings()
         self._single_style: tuple[str, tuple[float, float], float, SurfaceStyle, Axis] | None = None
         self._overlay_slice: tuple[bool, float | None] = (True, None)
         self._sampling_busy = False
@@ -801,8 +818,55 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             return []
         return [(-1, frame, AxisMap(), AxisMap(), AxisMap(self.z_scale), self._single_style[2])]
 
+    @property
+    def can_patch_cloud(self) -> bool:
+        """Only a single XYZ scan without explicit connectivity can be patched."""
+        frame = self.canvas.frame
+        return (not self._layers and self._single_style is not None and frame is not None
+                and frame.point_coordinates is not None and frame.raw_topology is None)
+
+    def _reset_patches(self) -> None:
+        if self.cloud_patches:
+            self.cloud_patches = False
+            self.cloud_patches_changed.emit(False)
+
+    def set_patch_options(self, settings: PatchSettings) -> None:
+        """Rebuild only after accepting changed options for an enabled preview."""
+        if self.patch_options == settings:
+            return
+        self.patch_options = settings
+        if self.cloud_patches:
+            self._show_patches()
+
+    def set_cloud_patches(self, enabled: bool) -> None:
+        """Switch between the original point sampling and a temporary surface."""
+        if not self.can_patch_cloud or self.cloud_patches == enabled:
+            return
+        self.cloud_patches = enabled
+        self.cloud_patches_changed.emit(enabled)
+        if enabled:
+            self._show_patches()
+        elif self.canvas.frame is not None and self.canvas.frame.patch_cache:
+            self._redraw_sample()
+        else:
+            self._update_resolution()
+            self._schedule_sampling()
+
+    def _show_patches(self) -> None:
+        if self._patches_ready():
+            self._redraw_sample()
+        else:
+            self._update_resolution()
+            self._refine_sampling()
+
+    def _patches_ready(self) -> bool:
+        frame = self.canvas.frame
+        return frame is not None and self.patch_options in frame.patch_cache
+
     def _schedule_sampling(self, *_args: object) -> None:
-        if not self._sampling_closed and self.isVisible() and self._adaptive_views():
+        if self.cloud_patches and self._patches_ready():
+            return
+        if not self._sampling_closed and self.isVisible() and (self.cloud_patches or self._adaptive_views()):
             self._sample_timer.start()
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
@@ -815,6 +879,8 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._schedule_sampling()
 
     def _sampling_plans(self) -> dict[int, tuple[Frame, SamplingPlan]]:
+        if self.cloud_patches and self.canvas.frame is not None:
+            return {} if self._patches_ready() else {-1: (self.canvas.frame, self.patch_options)}
         plans: dict[int, tuple[Frame, SamplingPlan]] = {}
         views = self._adaptive_views()
         if not views:
@@ -853,26 +919,55 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         if not jobs:
             return
         self._sampling_busy = True
+        self._patch_busy = isinstance(jobs[0][2], PatchSettings)
+        if self._patch_busy:
+            self.patch_busy_changed.emit(True)
         def build() -> None:
             try:
-                result = [(uid, frame, plan, sample_cloud(frame, plan) if isinstance(plan, CloudPlan)
-                           else sample_grid(frame, plan)) for uid, frame, plan in jobs]
-            except (ValueError, MemoryError, RuntimeError) as exc:
-                self._samples_ready.emit([], str(exc) or type(exc).__name__)
+                result = [(uid, frame, plan, _build_sample(frame, plan, self.patch_progress.emit))
+                          for uid, frame, plan in jobs]
+            except Exception as exc:
+                failed_patch = jobs[0] if isinstance(jobs[0][2], PatchSettings) else None
+                self._samples_ready.emit([], str(exc) or type(exc).__name__, failed_patch)
             else:
-                self._samples_ready.emit(result, "")
+                self._samples_ready.emit(result, "", None)
         self._sample_pool.start(build)
 
-    def _apply_samples(self, samples: list[tuple[int, Frame, SamplingPlan, SurfaceData]], error: str) -> None:
-        self._sampling_busy = False
-        if self._sampling_closed or self.canvas._action is not None or not self.isVisible():
-            return
+    def _apply_samples(self, samples: list[tuple[int, Frame, SamplingPlan, SurfaceData]],
+                       error: str, failed_patch: tuple[int, Frame, SamplingPlan] | None) -> None:
+        try:
+            if not self._sampling_closed:
+                self._display_samples(samples, error, failed_patch)
+        finally:
+            self._sampling_busy = False
+            if self._patch_busy:
+                self._patch_busy = False
+                self.patch_busy_changed.emit(False)
+
+    def _display_samples(self, samples: list[tuple[int, Frame, SamplingPlan, SurfaceData]],
+                         error: str, failed_patch: tuple[int, Frame, SamplingPlan] | None) -> None:
         if error:
-            self.resolution.setText(f"Automatic sampling: {error}")
+            if (failed_patch is not None and self.cloud_patches and failed_patch[1] is self.canvas.frame
+                    and failed_patch[2] == self.patch_options):
+                self.set_cloud_patches(False)
+                self.resolution.setText(f"Surface patches: {error}")
+            elif failed_patch is None and not self.cloud_patches:
+                self.resolution.setText(f"Automatic sampling: {error}")
+                return
+            self._schedule_sampling()
+            return
+        if not self._patch_busy and not self.cloud_patches and (self.canvas._action is not None or not self.isVisible()):
             return
         wanted = self._sampling_plans()
         changed = False
         for uid, frame, plan, surface in samples:
+            if isinstance(plan, PatchSettings):
+                # The originating frame can still be open in a different row.
+                # Publish only on the GUI thread, even for a now-hidden cloud.
+                frame.patch_cache.clear()
+                frame.patch_cache[plan] = surface
+                changed = self.cloud_patches and self.canvas.frame is frame and self.patch_options == plan
+                continue
             if uid in wanted and wanted[uid][0] is frame and wanted[uid][1] == plan:
                 previous = self._sampled_surface(frame, uid)
                 if isinstance(plan, CloudPlan) and previous is not None and np.array_equal(previous.rows, surface.rows):
@@ -880,20 +975,25 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
                 else:
                     changed = True
                 self._sample_cache[uid] = (frame, plan, surface)
+        if changed:
+            self._redraw_sample()
+        self._schedule_sampling()
+
+    def _redraw_sample(self) -> None:
         readout = self.readout.text()
-        if changed and self._layers:
+        if self._layers:
             self._layer_signature = ()
             self.set_layers(self._layers, reference_uid=self._z_reference_uid)
             self.set_layer_profiles(*self._overlay_slice)
-        elif changed and self._single_style is not None and self.canvas.frame is not None:
+        elif self._single_style is not None and self.canvas.frame is not None:
             cmap, levels, size, style, color_axis = self._single_style
             self.set_frame(self.canvas.frame, cmap, levels, self.z_scale, False, size,
                            highlight_clipped=self.highlight_clipped, style=style, color_axis=color_axis)
-        if changed:
-            self.readout.setText(readout)
-        self._schedule_sampling()
+        self.readout.setText(readout)
 
     def _sampled_surface(self, frame: Frame, uid: int = -1) -> SurfaceData | None:
+        if uid == -1 and self.cloud_patches and (surface := frame.patch_cache.get(self.patch_options)) is not None:
+            return surface
         cached = self._sample_cache.get(uid)
         return cached[2] if cached is not None and cached[0] is frame else frame.surface
 
@@ -1028,7 +1128,6 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
 
     def _clear_scene(self, glossy_eligible: bool) -> None:
         self._material_actors.clear()
-        self._point_normals = None
         self.canvas.clear()
         self.canvas.material.enabled = self.coloring.glossy and glossy_eligible
         self._add_scene_light()
@@ -1051,6 +1150,9 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             highlight_clipped: Paint caps in the clipping color; False keeps
                 normal scalar/image colors without removing clamping.
         """
+        if frame is not self.canvas.frame:
+            self._reset_patches()
+            self._normals.clear()
         self._sample_cache = {k: v for k, v in self._sample_cache.items() if k == -1 and v[0] is frame}
         self._single_style = cmap, levels, point_size, style, color_axis
         surface = self._sampled_surface(frame)
@@ -1062,7 +1164,6 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._layer_signature = ()
         self._layer_profiles.clear()
         self.canvas.layers.clear()
-        previous_normals = self._point_normals
         self._clear_scene(surface.glossy_eligible and len(surface.points) > 0)
         self.z_range_label.set_limits(None)
         material = self.canvas.material
@@ -1081,7 +1182,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self.highlight_clipped = highlight_clipped
         self.readout.setText("Move over the surface to inspect a source sample")
         if len(surface.points):
-            mesh, points = self._render_mesh(surface, style)
+            mesh, points = self._render_mesh(surface, SurfaceStyle.SURFACE if self.cloud_patches else style)
             mesh.point_data["Value"] = surface.points[:, 2]
             if cloud:
                 mesh.point_data[SOURCE_INDEX_FIELD] = surface.rows
@@ -1109,14 +1210,18 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
                     show_scalar_bar=self._color_limits is not None, reset_camera=False, render=False,
                     scalar_bar_args=bar_args,
                 )
-                # Recoloring an unchanged point sample does not change its tangent
-                # planes. Clipping can split or reorder samples, so skip that case.
-                cache_normals = material.enabled and points and remaining is mesh and not caps
-                if cache_normals and previous_normals is not None and previous_normals[0] is surface:
-                    remaining.GetPointData().SetNormals(previous_normals[1])
+                # Clipping can split or reorder vertices. Reuse normals only
+                # for the exact same unmodified point or patch geometry.
+                kind = SurfaceStyle.POINTS if points else SurfaceStyle.SURFACE
+                cache_normals = material.enabled and (points or self.cloud_patches) and remaining is mesh and not caps
+                saved = self._normals.get(kind)
+                if saved is not None and saved[0] is not surface:
+                    del self._normals[kind]
+                elif cache_normals and saved is not None:
+                    remaining.GetPointData().SetNormals(saved[1])
                 self._apply_model_style(actor, remaining, surface, material.color)
                 if cache_normals and (normals := remaining.GetPointData().GetNormals()) is not None:
-                    self._point_normals = (surface, normals)
+                    self._normals[kind] = (surface, normals)
                 actor.SetScale(1, 1, z_scale)
                 self._surface_actor = actor
                 self.canvas.picker.AddPickList(actor)
@@ -1172,6 +1277,8 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             reference_uid: Visible alignment reference supplying Z value units;
                 defaults to the first visible layer when absent or hidden.
         """
+        self._reset_patches()
+        self._normals.clear()
         self._invalidate_extrema(tuple(id(layer.frame) for layer in layers))
         signature = tuple(layer.signature for layer in layers)
         same_reference = self._z_reference_uid == reference_uid
@@ -1313,7 +1420,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             self._material_actors.setdefault(uid, []).append(actor)
         elif self.coloring == SurfaceColoring.ORIGINAL and surface.has_model_colors:
             apply_original_colors(actor, mesh)
-        if surface.glossy_eligible and mesh.GetNumberOfPolys():
+        if surface.glossy_eligible and mesh.GetNumberOfPolys() and not self.cloud_patches:
             apply_face_edges(actor, self.face_edges)
 
     def _render_mesh(self, surface: SurfaceData, style: SurfaceStyle) -> tuple[pv.PolyData, bool]:
@@ -1347,7 +1454,7 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
                 mesh.verts = np.column_stack((np.ones_like(ids), ids)).ravel()
             return mesh, False
         if surface.faces.size:
-            return pv.PolyData(surface.points, surface.faces), False
+            return pv.PolyData(surface.points, faces=surface.faces, verts=surface.verts), False
         return pv.PolyData(surface.points), True
 
     @staticmethod
@@ -1894,6 +2001,13 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
             return
         surface = self._sampled_surface(frame)
         assert surface is not None
+        if self.cloud_patches:
+            if surface.verts is None or not self._patches_ready():
+                self.resolution.setText("Building surface patches from all valid points…")
+            else:
+                self.resolution.setText(f"Surface patches: {surface.faces.size // 4:,} triangles | "
+                                        f"{surface.verts.size // 2:,} unconnected points | Z multiplier: {self.z_scale:g}")
+            return
         if frame.point_coordinates is not None:
             label = "Mesh vertices" if frame.surface.lines is not None else "Point cloud"
             valid_count = len(frame.cloud_index.rows) if frame.cloud_index is not None else np.count_nonzero(frame.valid)
@@ -1944,5 +2058,8 @@ class SurfaceView(QtWidgets.QWidget, Ui_SurfaceView):
         self._sample_timer.stop()
         self.canvas.camera.RemoveObserver(self._camera_observer)
         self._sample_pool.waitForDone()
+        if self._patch_busy:
+            self._patch_busy = False
+            self.patch_busy_changed.emit(False)
         self.canvas._hover_timer.stop()
         self.canvas.close()
