@@ -1,16 +1,14 @@
-"""Validated profiles and portable JSON projects, independent of Qt and PDF I/O.
+"""In-memory profiles and validated snapshots for the isolated PDF worker.
 
 The engine's immutable settings remain canonical. Profiles store complete
 settings; page assignments reference stable IDs rather than other pages.
 """
 
+from collections import defaultdict
 from dataclasses import dataclass, field, fields, replace
 from enum import Enum
-import json
 import math
-import os
 from pathlib import Path
-import tempfile
 from typing import cast
 from uuid import uuid4
 
@@ -20,8 +18,6 @@ from . import regions
 from .settings import DEFAULT_DPI, DEFAULT_THRESHOLD, DEFAULT_WORKERS, MAX_WORKERS, _Processing, _validate_settings
 
 type Scalar = bool | int | float | str | None
-PROJECT_VERSION = 1
-MAX_PROJECT_BYTES = 16 * 1024 * 1024
 DEFAULT_ID = "default"
 SKIP_ID = "no-processing"
 BUILTIN_IDS = frozenset((DEFAULT_ID, SKIP_ID))
@@ -134,7 +130,7 @@ class Profile:
 
 @dataclass
 class OutputOptions:
-    """Task settings shared by all profiles; no output path is forced on reload."""
+    """Task settings shared by all profiles in the open PDF."""
 
     workers: int = DEFAULT_WORKERS
     export_regions: bool = False
@@ -145,11 +141,7 @@ class OutputOptions:
 
 @dataclass
 class Project:
-    """Document session with one profile assignment for every physical page.
-
-    Paths and page counts describe an expected input. Opening/authentication and
-    comparison with the actual PDF happen in the worker before adopting a project.
-    """
+    """In-memory session with one profile assignment for every physical page."""
 
     source: Path
     page_count: int
@@ -208,51 +200,47 @@ class Project:
             self.assignments[index] = identity
         return pages
 
-    def to_data(self, base: Path | None = None) -> dict[str, Json]:
-        """Return a JSON-safe snapshot; use paths relative to base when possible."""
-        def path_text(path: Path) -> str:
-            try:
-                return os.path.relpath(path, base) if base is not None else str(path)
-            except ValueError:  # Different Windows drives.
-                return str(path)
+    def pages_by_profile(self, *, one_based: bool = False) -> dict[str, list[int]]:
+        """Group pages in document order, using one-based numbers for display."""
+        groups: dict[str, list[int]] = defaultdict(list)
+        for page, identity in enumerate(self.assignments, start=1 if one_based else 0):
+            groups[identity].append(page)
+        return groups
 
+    def to_data(self) -> dict[str, Json]:
+        """Snapshot the session for a worker request without credentials."""
         return {
-            "format": "pdf-binarize-project", "version": PROJECT_VERSION,
-            "pdf": path_text(self.source), "page_count": self.page_count,
+            "pdf": str(self.source), "page_count": self.page_count,
             "profiles": [{"id": profile.id, "name": profile.name,
                           "settings": cast(dict[str, Json], profile.config.values())}
                          for profile in self.profiles.values()],
             "page_profiles": cast(list[Json], list(self.assignments)),
             "output": {"workers": self.output.workers, "export_regions": self.output.export_regions,
                        "annotate_regions": self.output.annotate_regions, "open_preview": self.output.open_preview,
-                       "region_input": path_text(self.output.region_input) if self.output.region_input else None},
+                       "region_input": str(self.output.region_input) if self.output.region_input else None},
             "view": {"page": self.current_page + 1, "show_original": self.show_original,
                      "auto_fit": self.auto_fit, "show_regions": self.show_regions},
         }
 
     @classmethod
-    def from_data(cls, data: dict[str, Json], base: Path) -> "Project":
-        """Validate a project without opening its PDF; resolve paths against base.
-
-        Raises ValueError for unsupported versions, invalid profiles, assignments,
-        view state or output settings. Does not modify files or an active session.
-        """
-        if data.get("format") != "pdf-binarize-project" or type(data.get("version")) is not int or data["version"] != PROJECT_VERSION:
-            raise ValueError("Unsupported PDF binarizer project format/version.")
+    def from_data(cls, data: dict[str, Json]) -> "Project":
+        """Validate the worker snapshot before opening the input PDF."""
         count = integer(data.get("page_count"), "Page count", 1)
-        source = (base / text_value(data.get("pdf"), "PDF path")).resolve()
+        source = Path(text_value(data.get("pdf"), "PDF path"))
         rows = data.get("profiles")
         if not isinstance(rows, list):
             raise ValueError("Profiles must be a list.")
         profiles: dict[str, Profile] = {}
+        names: set[str] = set()
         for row in rows:
             item = mapping(row, "Profile")
             identity = text_value(item.get("id"), "Profile ID")
             name = text_value(item.get("name"), "Profile name")
-            if identity in profiles or any(profile.name.casefold() == name.casefold() for profile in profiles.values()):
+            if identity in profiles or name.casefold() in names:
                 raise ValueError("Duplicate profile ID or name.")
             if identity in BUILTIN_IDS and identity != name:
                 raise ValueError("Built-in profile names must remain unchanged.")
+            names.add(name.casefold())
             profiles[identity] = Profile(identity, name, Config.from_values(mapping(item.get("settings"), "Settings")))
         if not BUILTIN_IDS <= profiles.keys():
             raise ValueError("The default and no-processing profiles are required.")
@@ -267,7 +255,7 @@ class Project:
         region_path = options.get("region_input")
         output = OutputOptions(workers, flag(options.get("export_regions", False), "Export regions"),
                                flag(options.get("annotate_regions", False), "Annotations"),
-                               (base / text_value(region_path, "Region JSON")).resolve() if region_path is not None else None,
+                               Path(text_value(region_path, "Region JSON")) if region_path is not None else None,
                                flag(options.get("open_preview", True), "Open saved preview"))
         view = mapping(data.get("view", {}), "View")
         page = integer(view.get("page", 1), "Current page", 1)
@@ -277,38 +265,3 @@ class Project:
                    flag(view.get("show_original", False), "Show original"),
                    flag(view.get("auto_fit", True), "Auto fit page"),
                    flag(view.get("show_regions", False), "Show regions"))
-
-    @classmethod
-    def load(cls, path: Path) -> "Project":
-        """Read a bounded UTF-8 JSON project; missing PDFs are resolved by the GUI."""
-        if path.stat().st_size > MAX_PROJECT_BYTES:
-            raise ValueError("Project JSON is too large.")
-        return cls.from_data(mapping(json.loads(path.read_text(encoding="utf-8")), "Project"), path.parent)
-
-    def save(self, path: Path) -> None:
-        """Atomically save an explicitly selected JSON project without embedding passwords.
-
-        Args:
-            path: Destination selected by the user. An existing project is replaced.
-
-        Raises:
-            OSError: Writing/replacing the project fails. The previous file survives
-                failures before the atomic replace.
-        """
-        if path.resolve() == self.source.resolve() or path.suffix.lower() != ".json":
-            raise ValueError("Save the project as a JSON file, separate from the PDF.")
-        data = self.to_data(path.parent)
-        self.from_data(data, path.parent)
-        temporary: Path | None = None
-        try:
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n",
-                                             dir=path.parent, prefix=".pdf-project-", suffix=".json", delete=False) as stream:
-                temporary = Path(stream.name)
-                json.dump(data, stream, ensure_ascii=False, indent=2, allow_nan=False)
-                stream.write("\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, path)
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)

@@ -35,9 +35,12 @@ Whole-document outputs use the suffixes `_binarized`, `_bookmarked`, `_compresse
 The first collision adds `_2`. Long names retain the complete suffix, number and
 extension. Choose Rename to edit a suggested alternative, or confirm Overwrite.
 Overwriting the open input has its own warning and reloads the completed PDF.
-These tools request a taskbar alert when processing finishes in the background.
-The compressor and decryptor alert once after the batch finishes.
-PDF open dialogs share their history across tools. Project, region and font
+Background jobs request the desktop's native attention indicator through
+`QApplication.alert`. Compression and decryption alert once at the end of a
+processed batch, and bookmark recognition alerts when its queue finishes.
+OCR and whole-document binarization alert on completion and again when a
+separate save completes. Automatic previews are silent.
+PDF open dialogs share their history across tools. Region and font
 dialogs keep separate histories. Missing directories fall back to the current
 document's directory or the native dialog default. Dragged PDFs update history
 after a successful open. Reads/writes lock only during file actions; contention
@@ -196,21 +199,18 @@ supported PDF constructs, crop codecs and region JSON semantics.
 
 ## Layout and navigation
 
-The left column independently owns the file toolbar, profile list and settings
-tabs. The two-column profile list displays names and assigned page ranges, with
-twice the previous height (four to twelve visible rows), then scrolls. Its action
-buttons sit above the list. Settings use group boxes and separators; hover over
+The left column starts with **Open PDF** and **Close** above the profile list
+and settings tabs. The list displays names and assigned page ranges in four to
+twelve rows before scrolling. Settings use group boxes and separators. Hover over
 parameter labels for their purpose, tuning direction and suggested starting values.
 The shared page toolbar groups compact page arrows, a page field/count and zoom
 controls. A second toolbar on its right holds **Show original** and **Red boxes**. Enter or focus loss jumps pages.
-Preview/navigation fill the remaining height; status and export share one bottom row.
-Progress appears during export; Pause/Resume and Stop remain visible, disabled when idle.
-Drag in one PDF or project JSON,
-or use the Open buttons; network-share paths and Unicode filenames are supported.
+Drag in one PDF or use **Open PDF**. Network-share paths and Unicode filenames
+are supported. The footer holds status, progress, Pause/Resume, Stop and **Save PDF…**.
 
 On Windows, Explorer cannot drop files into a program running as administrator.
-This includes a program started by an elevated VS Code/terminal. The title marks
-administrator mode and the Open PDF tooltip explains it. Use Open PDF in that
+This includes a program started by an elevated VS Code/terminal. The status and
+Open PDF tooltip explain the restriction. Use Open PDF in that
 session, or start the tool from a normal, non-elevated terminal to enable drops.
 
 Physical page numbers are one-based; the navigator also displays PDF page labels
@@ -241,13 +241,13 @@ include region coordinates, so showing/hiding their boxes needs no new PDF work.
 Showing boxes on an original also runs detection under the current profile and can
 take longer than plain original viewing. No-processing pages have no detected boxes.
 
-## Profiles and projects
+## Profiles and processing
 
 New PDFs assign every page to `default`; covers are not automatically skipped.
 The `default` and `no-processing` built-ins cannot be deleted or renamed. Selecting
 a profile assigns it to the selected page(s) and loads its controls. Turning pages selects the
 already assigned profile without changing that assignment. `no-processing`
-disables processing controls while leaving whole-project output options available.
+disables processing controls while leaving document-wide output options available.
 
 Add copy prompts for a name, initially the current physical page number, and
 duplicates the current configuration (default when copying no-processing).
@@ -266,21 +266,25 @@ only select pages: they do not start rendering or lock the next selection. Norma
 page turns select one page. Typed-range assignment complements tree selection.
 Deleting a custom profile requires choosing a replacement for all its references.
 
-Save project writes versioned UTF-8 JSON atomically, including relative PDF and
-optional region-input paths, profiles, per-page assignments, output options and
-current page/original-view/auto-fit/red-box state. Older projects use auto fit on
-and red boxes off. Passwords and preview caches are never saved.
-The optional imported region JSON remains a separate file referenced by the project.
-If a PDF is missing, locate it using the file chooser. A different page count
-offers Choose PDF again, Exit (cancel this opening) or Open another project; the
-existing workspace is retained until validation succeeds. Equal page counts do
-not assert equal document contents. Relocating a PDF marks the project unsaved.
+Profiles and page assignments last until the PDF is closed or replaced. Region
+JSON remains a separate, optional input on the Output tab.
 
-**Binarize PDF** defaults to a new `<source>_binarized.pdf` beside the input. The preview
-menu's **Save shown page with binarizer settings** runs the single-page export
-with the current profile and output options, optionally opening it externally. Output
-PDFs use numbered defaults and require explicit confirmation to replace. Saving an existing project JSON is allowed after the
-user selects Save; Save as uses the standard overwrite-confirming dialog.
+Opening a PDF, turning a page or changing a profile automatically updates the
+preview. **Show original** and the **no-processing** profile display the source
+page. Right-click the preview and choose **Save shown page with binarizer
+settings** to export just that page without changing the whole-document result.
+
+**Binarize entire PDF** processes the original with the assigned page profiles
+and creates a private working copy. A completion dialog shows the original and
+processed PDF sizes, the difference and the percentage change before saving.
+A failed or stopped run keeps the previous result. **Save PDF…** becomes
+available after a successful run. It copies that result and any requested
+review files without reprocessing the document.
+The suggested path is `<source>_binarized.pdf` beside the input. If processing
+settings change, **Save previous PDF…** asks for confirmation. Run the conversion
+again to include changes. Closing or replacing a PDF with an unsaved result
+offers Discard and Cancel.
+
 PDF/A identification and encryption are removed by the shared ordinary-PDF policy;
 native text, OCR, links, annotations, widgets, geometry and bookmarks remain in
 full-document output. Single-page previews cannot retain other-page destinations.
@@ -306,7 +310,7 @@ pages and 512 MiB, evicting the least recently viewed pages when either limit is
 reached. Each page has separate original/processed slots; a new result overwrites
 that view's previous settings version. Processed pixels and region overlays must
 match the current configuration and region-input path. Plain originals can be
-reused after profile edits. The cache is cleared when opening a PDF/project and
+reused after profile edits. The cache is cleared when opening a PDF and
 on exit; reopen after external changes to the PDF or imported region JSON. Cache
 limits cover retained pixels, excluding the current viewer's mipmaps, shared
 transfer slot and processing workspace. The worker retains one authenticated read-only
@@ -324,26 +328,20 @@ Full export uses a separate untouched input document and processes pages by prof
 with a separate engine/cache for each configuration. Shared skipped-page resources
 remain isolated. Final page order and original document-level objects are retained.
 
-Export stages a PDF beside the destination, then publishes it through exclusive
-creation. Pause and Stop are cooperative at page/publication boundaries: the current
-page's image encoders or PDF save finish first. Pause shows a pending state until
-the worker acknowledges it; once paused, processing sleeps and the busy cursor
-clears. Resume continues the same export. Stop also works while paused, removes
-incomplete output and restores parameter editing so a new export can be started.
-Settings remain locked during pause to keep the running export consistent.
-Partial publication is removed on handled
-failure/cancellation. Optional region/annotation sidecars are published afterwards;
-a sidecar error explicitly reports the already saved PDF.
+Pause and Stop take effect at page and publication boundaries. The current
+image encoders or PDF save may finish first. Stop also works while paused.
+A separate working directory holds each new conversion until it succeeds.
+The previous draft is then released. Close releases the last draft.
+Saving a new destination uses exclusive creation and removes incomplete output
+on cancellation or failure. An overwrite is staged beside the destination first.
+Review files are published after the PDF. The save dialog reports the saved
+PDF's location and any failure to copy the review files.
 
 ## Module ownership
 
-Both tools' **Close** action releases the PDF, clears cached previews/session
-state, and restores the startup window. Unsaved changes use the existing
-save/export/discard prompt. After a successful export, **OK** dismisses the summary and **Open path** shows the output in its folder. Binarize
-includes source/output sizes and percentage change. `Paths.available_path` suggests
-unused `_1`, `_2`, … names. Selecting an existing output offers **Overwrite** or
-**Return**; replacement is published only after successful staging. Sources cannot
-be overwritten. These shared save-dialog rules live in `common/file_actions.py`.
+The shared save dialog in `common/file_actions.py` suggests a free name through
+`Paths.document_output` and handles explicit overwrite confirmation. **Open path**
+reveals a completed output in its folder.
 
 | Module | Responsibility |
 | --- | --- |
@@ -353,16 +351,16 @@ be overwritten. These shared save-dialog rules live in `common/file_actions.py`.
 | `common/pdf_images.py` | Read displayed image placements, encoding and effective DPI |
 | `common/bookmark_editor.py` | Optional batch outline editing, hierarchy modes and subtree dragging; `show_level=True` adds a derived middle Level column; `set_editing_enabled(False)` locks mutations while preserving scrolling, selection and navigation |
 | `common/tooltips.py` | Window-scoped tooltips with strict width and long-token wrapping |
-| [`utils/qt_file_drops.py`](../../../utils/qt_file_drops.py) | Route PDF/project drops from child controls to the owning window |
+| [`utils/qt_file_drops.py`](../../../utils/qt_file_drops.py) | Route PDF drops from child controls to the owning window |
 | `common/jobs.py` | Single-request subprocess transport, task-private control markers, progress and failure recovery |
 | `common/task_buttons.py` | Reusable Pause/Resume and Stop controls bound to a job runner |
 | `common/task_control.py` | Worker checkpoints, cancellation exception and staged PDF publication without Qt |
 | `common/preview_buffer.py` | Bounded RGB shared-memory transport owned by the GUI |
 | `common/protocol.py` | JSON value types, with no Qt dependency |
-| `binarize/app.py` | Desktop window, project actions and lazy preview scheduling |
+| `binarize/app.py` | Desktop window, draft lifetime and lazy preview scheduling |
 | `binarize/preview_cache.py` | Bounded GUI cache, latest per-page views and settings/region matching |
 | `binarize/panel.py` | Profile field bindings, validation and commit rules |
-| `binarize/project.py` | Pure configuration/profile model and JSON persistence |
+| `binarize/project.py` | Session profiles and validated worker messages |
 | `binarize/worker.py` | PDF inspection, clean previews and profile-aware export |
 | `binarize/workflow.py` | Conversion/preview orchestration and shared review output |
 | `binarize/settings.py` | Canonical processing defaults and validation |
@@ -374,7 +372,7 @@ internals. The release includes all private modules in their source directories.
 user-facing conversion interface. Future tools can reuse common components while
 providing their own settings model, panel and worker dispatcher.
 
-Run the engine, project, Qt and integration checks with:
+Run the engine, profile, Qt and integration checks with:
 
 ```text
 conda run -n base python -m unittest discover -s test -p "test_pdf_binarize*.py"

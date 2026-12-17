@@ -16,12 +16,13 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QApplication, QGroupBox, QHBoxLayout, QHeaderView,
-    QLabel, QMainWindow, QProgressBar, QPushButton,
-    QSizePolicy, QSpacerItem, QSplitter, QToolBar,
-    QTreeWidgetItem, QVBoxLayout, QWidget)
+    QLabel, QLayout, QMainWindow, QPushButton,
+    QSizePolicy, QSpacerItem, QSplitter, QTreeWidgetItem,
+    QVBoxLayout, QWidget)
 
 from ..common.navigation import NavigationPane
 from ..common.page_toolbar import (PageToolbar, PreviewOptionsToolbar, PreviewPane)
+from ..common.task_buttons import TaskControls
 from ..common.viewer import PageViewer
 from .panel import SettingsPanel
 from .profile_tree import ProfileTree
@@ -37,15 +38,25 @@ class Ui_BinarizeWindow(object):
         self.splitter.setOrientation(Qt.Horizontal)
         self.left = QWidget(self.splitter)
         self.left.setObjectName(u"left")
-        self.left.setMinimumSize(QSize(330, 0))
         self.left_layout = QVBoxLayout(self.left)
         self.left_layout.setSpacing(4)
         self.left_layout.setObjectName(u"left_layout")
+        self.left_layout.setSizeConstraint(QLayout.SetMinimumSize)
         self.left_layout.setContentsMargins(6, 6, 6, 6)
-        self.file_toolbar = QToolBar(self.left)
-        self.file_toolbar.setObjectName(u"file_toolbar")
+        self.file_actions = QHBoxLayout()
+        self.file_actions.setObjectName(u"file_actions")
+        self.open_pdf_button = QPushButton(self.left)
+        self.open_pdf_button.setObjectName(u"open_pdf_button")
 
-        self.left_layout.addWidget(self.file_toolbar)
+        self.file_actions.addWidget(self.open_pdf_button)
+
+        self.close_pdf_button = QPushButton(self.left)
+        self.close_pdf_button.setObjectName(u"close_pdf_button")
+
+        self.file_actions.addWidget(self.close_pdf_button)
+
+
+        self.left_layout.addLayout(self.file_actions)
 
         self.profiles_box = QGroupBox(self.left)
         self.profiles_box.setObjectName(u"profiles_box")
@@ -84,8 +95,14 @@ class Ui_BinarizeWindow(object):
 
         self.settings = SettingsPanel(self.left)
         self.settings.setObjectName(u"settings")
+        self.settings.setMinimumSize(QSize(318, 0))
 
         self.left_layout.addWidget(self.settings)
+
+        self.binarize_button = QPushButton(self.left)
+        self.binarize_button.setObjectName(u"binarize_button")
+
+        self.left_layout.addWidget(self.binarize_button)
 
         self.left_layout.setStretch(2, 1)
         self.splitter.addWidget(self.left)
@@ -126,17 +143,10 @@ class Ui_BinarizeWindow(object):
 
         self.footer.addWidget(self.status)
 
-        self.progress_bar = QProgressBar(self.preview_body)
-        self.progress_bar.setObjectName(u"progress_bar")
-        self.progress_bar.setMinimumSize(QSize(120, 0))
-        self.progress_bar.setMaximumSize(QSize(120, 16777215))
+        self.task_buttons = TaskControls(self.preview_body)
+        self.task_buttons.setObjectName(u"task_buttons")
 
-        self.footer.addWidget(self.progress_bar)
-
-        self.task_slot = QHBoxLayout()
-        self.task_slot.setObjectName(u"task_slot")
-
-        self.footer.addLayout(self.task_slot)
+        self.footer.addWidget(self.task_buttons)
 
         self.export_button = QPushButton(self.preview_body)
         self.export_button.setObjectName(u"export_button")
@@ -170,14 +180,20 @@ class Ui_BinarizeWindow(object):
 
     def retranslateUi(self, BinarizeWindow):
         BinarizeWindow.setWindowTitle(QCoreApplication.translate("BinarizeWindow", u"PDF Binarizer", None))
+        self.open_pdf_button.setText(QCoreApplication.translate("BinarizeWindow", u"Open PDF", None))
+        self.close_pdf_button.setText(QCoreApplication.translate("BinarizeWindow", u"Close", None))
         self.profiles_box.setTitle(QCoreApplication.translate("BinarizeWindow", u"Profiles", None))
         self.add_profile_button.setText(QCoreApplication.translate("BinarizeWindow", u"Add copy", None))
         self.apply_profile_button.setText(QCoreApplication.translate("BinarizeWindow", u"Apply to pages\u2026", None))
         ___qtreewidgetitem = self.profile_list.headerItem()
         ___qtreewidgetitem.setText(1, QCoreApplication.translate("BinarizeWindow", u"Pages", None));
         ___qtreewidgetitem.setText(0, QCoreApplication.translate("BinarizeWindow", u"Profile", None));
+        self.binarize_button.setText(QCoreApplication.translate("BinarizeWindow", u"Binarize entire PDF", None))
+#if QT_CONFIG(tooltip)
+        self.binarize_button.setToolTip(QCoreApplication.translate("BinarizeWindow", u"Process the original PDF using the current page profiles. Save the result separately.", None))
+#endif // QT_CONFIG(tooltip)
         self.status.setText(QCoreApplication.translate("BinarizeWindow", u"Ready. No PDF loaded.", None))
-        self.export_button.setText(QCoreApplication.translate("BinarizeWindow", u"Binarize PDF", None))
+        self.export_button.setText(QCoreApplication.translate("BinarizeWindow", u"Save PDF\u2026", None))
         self.view_toolbar.setWindowTitle("")
         self.tool_toolbar.setWindowTitle(QCoreApplication.translate("BinarizeWindow", u"Preview options", None))
     # retranslateUi

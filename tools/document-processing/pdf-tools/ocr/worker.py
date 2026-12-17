@@ -5,15 +5,14 @@ from contextlib import ExitStack, closing, redirect_stdout
 import json
 from pathlib import Path
 import sys
-from tempfile import TemporaryDirectory
 from typing import cast
 
 import pymupdf
 from utils import Pdf, Input
 from ..common.pixel_transfer import preview_reply
 from ..common.protocol import Json
-from ..common.worker_io import run_output
-from ..common.task_control import Cancelled, TaskControl, publish
+from ..common.worker_io import run_output, save_draft
+from ..common.task_control import Cancelled, TaskControl
 from .backend import Recognizer
 from .engine import TextLayer, recognition_image
 from .model import Result, Settings, adjusted_result
@@ -119,21 +118,9 @@ class Worker:
                 self.recognizer = Recognizer(settings, self.control.checkpoint)
                 self.settings = settings
             return scan_images(cast(list[str], request["images"]), settings, self.recognizer, self.control)
-        path = Path(str(request["path"]))
         if operation == "save":
-            # Edits already produced a complete PDF using the shared save policy.
-            draft = Path(str(request["draft"]))
-            output = Path(str(request["output"]))
-            if output.exists() and (output.samefile(path) or output.samefile(draft)):
-                raise FileExistsError("Choose a separate output or confirm source replacement.")
-            if request.get("overwrite") is True:
-                with TemporaryDirectory(prefix=".pdf-ocr-", dir=output.parent) as folder:
-                    staged = Path(folder) / "result.pdf"
-                    publish(draft, staged, self.control.cancel, checkpoint=self.control.checkpoint)
-                    publish(staged, output, self.control.cancel, overwrite=True, checkpoint=self.control.checkpoint)
-            else:
-                publish(draft, output, self.control.cancel, checkpoint=self.control.checkpoint)
-            return {"kind": "exported", "path": request["output"]}
+            return save_draft(request, self.control)
+        path = Path(str(request["path"]))
         password = str(request.get("password", ""))
         stat = path.stat()
         identity = (str(path.resolve()), stat.st_mtime_ns, stat.st_size, password)
@@ -174,7 +161,7 @@ class Worker:
             matrix = pymupdf.Matrix(pymupdf.Identity)
             if settings.deskew and not request.get("original") and number - 1 not in ignored:
                 angle, matrix, lines = self._rotation(number - 1, existing_only=bool(policy), allow_ocr=False)
-                geometrical = {"angle": angle, "lines": lines, "matrix": list(matrix)}
+                geometrical = {"angle": angle, "lines": lines, "matrix": list(matrix[:])}
             if matrix != pymupdf.Identity:
                 with pymupdf.open() as preview:
                     preview.insert_pdf(source, from_page=number-1, to_page=number-1)
@@ -244,7 +231,7 @@ class Worker:
                         angle, matrix, _ = self._rotation(index, existing_only=bool(policy), allow_ocr=True)
                         if angle:
                             apply_page(page, matrix, settings)
-                            transforms[str(index + 1)] = list(matrix)
+                            transforms[str(index + 1)] = list(matrix[:])
                     if action != "ocr" or deskew:
                         self.progress({"kind": "progress", "stage": f"Processed page {index+1} ({done}/{len(pages)})",
                                        "done": done, "total": len(pages)})

@@ -24,13 +24,10 @@
     <enum>Qt::Horizontal</enum>
    </property>
    <widget class="QWidget" name="left" native="true">
-    <property name="minimumSize">
-     <size>
-      <width>330</width>
-      <height>0</height>
-     </size>
-    </property>
-    <layout class="QVBoxLayout" name="left_layout" stretch="0,0,1">
+    <layout class="QVBoxLayout" name="left_layout" stretch="0,0,1,0">
+     <property name="sizeConstraint">
+      <enum>QLayout::SetMinimumSize</enum>
+     </property>
      <property name="leftMargin">
       <number>6</number>
      </property>
@@ -47,7 +44,22 @@
       <number>4</number>
      </property>
      <item>
-      <widget class="QToolBar" name="file_toolbar" />
+      <layout class="QHBoxLayout" name="file_actions">
+       <item>
+        <widget class="QPushButton" name="open_pdf_button">
+         <property name="text">
+          <string>Open PDF</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="close_pdf_button">
+         <property name="text">
+          <string>Close</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
      </item>
      <item>
       <widget class="QGroupBox" name="profiles_box">
@@ -125,7 +137,24 @@
       </widget>
      </item>
      <item>
-      <widget class="SettingsPanel" name="settings" />
+      <widget class="SettingsPanel" name="settings">
+       <property name="minimumSize">
+        <size>
+         <width>318</width>
+         <height>0</height>
+        </size>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="binarize_button">
+       <property name="text">
+        <string>Binarize entire PDF</string>
+       </property>
+       <property name="toolTip">
+        <string>Process the original PDF using the current page profiles. Save the result separately.</string>
+       </property>
+      </widget>
      </item>
     </layout>
    </widget>
@@ -172,7 +201,7 @@
           </widget>
          </item>
          <item>
-          <layout class="QHBoxLayout" name="footer" stretch="1,0,0,0,0">
+          <layout class="QHBoxLayout" name="footer" stretch="1,0,0">
            <item>
             <widget class="QLabel" name="status">
              <property name="text">
@@ -187,28 +216,12 @@
             </widget>
            </item>
            <item>
-            <widget class="QProgressBar" name="progress_bar">
-             <property name="minimumSize">
-              <size>
-               <width>120</width>
-               <height>0</height>
-              </size>
-             </property>
-             <property name="maximumSize">
-              <size>
-               <width>120</width>
-               <height>16777215</height>
-              </size>
-             </property>
-            </widget>
-           </item>
-           <item>
-            <layout class="QHBoxLayout" name="task_slot" />
+            <widget class="TaskControls" name="task_buttons" />
            </item>
            <item>
             <widget class="QPushButton" name="export_button">
              <property name="text">
-              <string>Binarize PDF</string>
+              <string>Save PDF…</string>
              </property>
             </widget>
            </item>
@@ -251,6 +264,11 @@
   </widget>
  </widget>
  <customwidgets>
+  <customwidget>
+   <class>TaskControls</class>
+   <extends>QWidget</extends>
+   <header>..common.task_buttons</header>
+  </customwidget>
   <customwidget>
    <class>NavigationPane</class>
    <extends>QTabWidget</extends>

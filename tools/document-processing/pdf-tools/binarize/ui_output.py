@@ -132,9 +132,7 @@ class Ui_OutputTab(object):
         self.region_path_label.setText(QCoreApplication.translate("OutputTab", u"Region input", None))
         self.browse_regions.setText(QCoreApplication.translate("OutputTab", u"Browse regions...", None))
         self.clear_regions.setText(QCoreApplication.translate("OutputTab", u"Clear", None))
-        self.output_note.setText(QCoreApplication.translate("OutputTab", u"These settings apply to the whole project.\n"
-"Export defaults to the source PDF folder.\n"
-"Existing outputs require confirmation. Renaming preserves the source PDF.", None))
+        self.output_note.setText(QCoreApplication.translate("OutputTab", u"Binarize entire PDF applies these settings to all included pages. Save PDF writes the result and optional review files to the selected folder.", None))
         pass
     # retranslateUi
 

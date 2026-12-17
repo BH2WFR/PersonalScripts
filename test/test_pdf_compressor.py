@@ -42,11 +42,14 @@ def sample(path: Path, *, masked: bool = False) -> None:
             page.insert_text((20, 200), "Searchable OCR text", render_mode=3)
             page.draw_line((10, 180), (180, 180))
             xref = page.insert_image(pymupdf.Rect(0, 0, width, width), stream=encoded.getvalue())
+            # Keep the fixture at exactly 128/512 DPI. PyMuPDF 2.1 rounds a 36 pt placement to 35.99872 pt.
+            name = page.get_images()[0][7]
+            placement = f"q\n{width} 0 0 {width} 0 {page.rect.height - width:g} cm\n/{name} Do\nQ\n"
+            doc.update_stream(page.get_contents()[-1], placement.encode("ascii"))
             if i:
                 clone = doc.get_new_xref()
                 doc.update_object(clone, "<<>>")
                 doc.xref_copy(xref, clone)
-                name = page.get_images()[0][7]
                 resources = int(doc.xref_get_key(page.xref, "Resources")[1].split()[0])
                 doc.xref_set_key(resources, f"XObject/{name}", f"{clone} 0 R")
                 xref = clone

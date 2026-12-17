@@ -100,9 +100,7 @@
     <item>
      <widget class="QLabel" name="output_note">
       <property name="text">
-       <string>These settings apply to the whole project.
-Export defaults to the source PDF folder.
-Existing outputs require confirmation. Renaming preserves the source PDF.</string>
+       <string>Binarize entire PDF applies these settings to all included pages. Save PDF writes the result and optional review files to the selected folder.</string>
       </property>
       <property name="wordWrap">
        <bool>true</bool>

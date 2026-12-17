@@ -8,9 +8,27 @@ import sys
 import tempfile
 
 from .protocol import Json, REPLACE_SOURCE, source_identity
-from .task_control import Cancelled, TaskControl
+from .task_control import Cancelled, TaskControl, publish
 
 type Message = dict[str, Json]
+
+
+def save_draft(request: Message, control: TaskControl) -> Message:
+    """Copy a finished PDF without consuming it. Use run_output for source replacement."""
+    control.checkpoint()
+    source = Path(str(request["path"]))
+    draft = Path(str(request["draft"]))
+    output = Path(str(request["output"]))
+    if output.exists() and (output.samefile(source) or output.samefile(draft)):
+        raise FileExistsError("Choose a separate output or confirm source replacement.")
+    if request.get("overwrite") is True:
+        with tempfile.TemporaryDirectory(prefix=".pdf-tools-", dir=output.parent) as folder:
+            staged = Path(folder) / "result.pdf"
+            publish(draft, staged, control.cancel, checkpoint=control.checkpoint)
+            publish(staged, output, control.cancel, overwrite=True, checkpoint=control.checkpoint)
+    else:
+        publish(draft, output, control.cancel, checkpoint=control.checkpoint)
+    return {"kind": "exported", "path": request["output"]}
 
 
 def run_output(request: Message, run: Callable[[Message], Message],

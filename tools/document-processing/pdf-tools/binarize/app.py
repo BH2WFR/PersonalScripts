@@ -1,14 +1,14 @@
-"""PySide6 binarizer: profiles, lazy previews, shared navigation and JSON projects.
+"""Preview individual pages and stage whole-document binarization separately.
 
-The left column owns file actions and profiles/settings for its full height.
-A compact right toolbar owns page/view actions. PDF work uses one subprocess;
-completed previews are cached in the GUI for immediate page revisits.
+Profiles live only in the open session. The worker always processes the original
+PDF and produces a private draft that can be saved without encoding it again.
 """
 
 import base64
 from enum import StrEnum
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from typing import Callable, cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -17,12 +17,11 @@ from utils.qt_styles import set_button_style, set_text_style
 from utils.qt_widgets import configure_qt_application, on_layout_metrics_change
 
 from utils import *
-from ..common.page_toolbar import TOOLBAR_STYLE, set_preview_tab_order
+from ..common.page_toolbar import set_preview_tab_order
 from ..common.jobs import JobRunner
-from ..common.task_buttons import TaskButtons
 from utils.qt_file_drops import FileDropFilter
 from ..common.file_actions import choose_pdf_output, show_pdf_output
-from ..common.preferences import choose_open_file, choose_save_file, remember_directory
+from ..common.preferences import choose_open_file, remember_directory
 from ..common.tooltips import TooltipFilter
 from ..common.range_input import PageRangeDialog
 from ..common.pdf_images import ImageElement
@@ -42,30 +41,40 @@ ADMIN_DROP_HINT = ("Windows blocks Explorer drops into administrator windows. "
 PROFILE_VISIBLE_ROWS = 6
 
 
+def _size_summary(before: int, after: int) -> str:
+    """Show exact PDF sizes and a signed change relative to the input."""
+    def size(value: int) -> str:
+        formatted = Console.format_size(value, 2)
+        return f"{formatted} ({value:,} bytes)" if value >= 1024 else formatted
+
+    delta = after - before
+    sign = "+" if delta > 0 else "-" if delta < 0 else ""
+    change = f"{sign}{Console.format_size(abs(delta), 2)}"
+    if before:
+        change += f" ({sign}{abs(delta) / before:.1%})"
+    return f"Before: {size(before)}\nAfter: {size(after)}\nSize change: {change}"
+
+
 class Operation(StrEnum):
     NONE = "none"
     INSPECT = "inspect"
     PREVIEW = "preview"
-    EXPORT = "export"
+    BINARIZE = "binarize"
+    SAVE = "save"
     EXPORT_PAGE = "export-page"
 
 
 class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
-    """Own the editable project and orchestrate one outstanding PDF operation.
-
-    Args:
-        entry: Path to the GUI launcher, used to start the isolated worker.
-
-    The window never opens a PDF in its own process. User edits are committed to
-    a validated project before a snapshot is sent to the worker. Navigation is
-    delayed by 300 ms on processed cache misses. Original views and cache hits
-    skip that delay. PDF-changing controls are locked while the worker runs.
-    """
+    """Own session settings, cached previews and the last successful PDF draft."""
 
     def __init__(self, entry: Path) -> None:
         super().__init__()
         self.project: Project | None = None
-        self.project_path: Path | None = None
+        self.draft: Path | None = None
+        self._workspace: TemporaryDirectory[str] | None = None
+        self._pending_workspace: TemporaryDirectory[str] | None = None
+        self._draft_stamp = ""
+        self._settings_changed_since_run = False
         self.password = ""
         self.labels: list[str] = []
         self.dirty = False
@@ -73,13 +82,9 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self._original_warning = False
         self._cursor_busy = False
         self._close_after_job = False
-        self._closing = False
         self._operation = Operation.NONE
-        self._pending_project: Project | None = None
-        self._pending_project_path: Path | None = None
         self._pending_source: Path | None = None
         self._pending_password = ""
-        self._pending_relocated = False
         self._displayed_page: int | None = None
         self._preview_requested = False
         self._preview_revision = 0
@@ -101,14 +106,8 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self.setAcceptDrops(True)
         self._build()
         self.tooltips = TooltipFilter(self)
-        self.file_drops = FileDropFilter(self, self.open_path, lambda: not self.runner.busy, suffixes=(".pdf", ".json"))
+        self.file_drops = FileDropFilter(self, self.open_path, lambda: not self.runner.busy, suffixes=(".pdf",))
         self._refresh_enabled()
-
-    def _button(self, label: str, handler: Callable[[], object], *, compact: bool = False) -> QtWidgets.QAbstractButton:
-        button = QtWidgets.QToolButton() if compact else QtWidgets.QPushButton()
-        button.setText(label)
-        button.clicked.connect(lambda: self._invoke(handler))
-        return button
 
     def _invoke(self, handler: Callable[[], object]) -> None:
         """Suspend pending previews while dialogs run their nested event loops."""
@@ -127,25 +126,12 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         ButtonIcon.APPLY.apply_to(self.apply_profile_button)
         if preserve_size:
             self.resize(size)
-        self.file_toolbar.setStyleSheet(TOOLBAR_STYLE)
-        self.open_pdf_button = self._button("Open PDF", self._choose_pdf, compact=True)
-        self.open_project_button = self._button("Open project", self._choose_project, compact=True)
-        self.save_project_button = self._button("Save", self._save_project, compact=True)
-        self.save_as_button = self._button("Save as...", lambda: self._save_project(True), compact=True)
-        self.close_pdf_button = self._button("Close", self._close_pdf, compact=True)
-        ButtonIcon.OPEN.apply_to(self.open_pdf_button, self.open_project_button)
-        ButtonIcon.SAVE.apply_to(self.save_project_button)
-        ButtonIcon.SAVE_AS.apply_to(self.save_as_button)
+        ButtonIcon.OPEN.apply_to(self.open_pdf_button)
         ButtonIcon.CLOSE.apply_to(self.close_pdf_button)
+        ButtonIcon.SAVE_AS.apply_to(self.export_button)
+        self.open_pdf_button.clicked.connect(lambda: self._invoke(self._choose_pdf))
+        self.close_pdf_button.clicked.connect(lambda: self._invoke(self._close_pdf))
         self.open_pdf_button.setToolTip(ADMIN_DROP_HINT if self._elevated else "Open a PDF or drop one anywhere in this window")
-        self.save_project_button.setToolTip("Save project")
-        for button in (self.open_pdf_button, self.open_project_button):
-            self.file_toolbar.addWidget(button)
-        self.file_toolbar.addSeparator()
-        for button in (self.save_project_button, self.save_as_button):
-            self.file_toolbar.addWidget(button)
-        self.file_toolbar.addSeparator()
-        self.file_toolbar.addWidget(self.close_pdf_button)
         self.profile_list.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         self.profile_list.customContextMenuRequested.connect(self._profile_menu)
         on_layout_metrics_change(self.profile_list, self._resize_profile_list)
@@ -162,7 +148,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self.settings.addTab(self.output_tab, "Output")
         self.view_toolbar.bind_viewer(self.viewer)
         self.viewer.bind_source_replacement(self.runner, self._reload_source,
-                                            timer=self.preview_timer)
+                                            timer=self.preview_timer, ready=lambda: not self.dirty)
         self.view_toolbar.stepRequested.connect(self._step_page)
         self.view_toolbar.pageRequested.connect(lambda page: self.go_page(page - 1))
         self.previous_button = self.view_toolbar.previous
@@ -180,25 +166,24 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self.tool_toolbar.addWidget(self.show_regions)
         self.navigation.pageRequested.connect(self.go_page)
         self.navigation.imageSelected.connect(self.viewer.set_image_highlight)
-        self.navigation.pages.itemSelectionChanged.connect(self._selection_summary)
         self.content.setStretchFactor(0, 1)
         self.content.setSizes([720, 240])
         if self._elevated:
             self.status.setText("Administrator: Explorer drops blocked. Use Open PDF.")
-        self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
-        self.task_buttons = TaskButtons(self.runner)
+        self.task_buttons.bind_runner(self.runner, with_progress=True)
         self.pause_button = self.task_buttons.pause_button
         self.cancel_button = self.task_buttons.stop_button
         self.save_shown_page = self.viewer.addAction("Save shown page with binarizer settings",
-                                                    lambda: self._invoke(lambda: self._export(True)))
-        self.export_button.clicked.connect(lambda: self._invoke(lambda: self._export(False)))
-        self.task_slot.addWidget(self.task_buttons)
+                                                    lambda: self._invoke(lambda: self._export(one_page=True)))
+        self.binarize_button.clicked.connect(self._binarize)
+        self.export_button.clicked.connect(lambda: self._invoke(self._export))
+        set_button_style(self.binarize_button, "blue")
         set_button_style(self.export_button, "blue")
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setSizes([390, 1050])
-        set_preview_tab_order(self.file_toolbar, self.left, self.view_toolbar, self.tool_toolbar, self.content,
-                              self.task_buttons, self.export_button)
+        set_preview_tab_order(self.open_pdf_button, self.close_pdf_button, self.profiles_box, self.settings,
+                              self.binarize_button, self.view_toolbar, self.tool_toolbar,
+                              self.content, self.task_buttons, self.export_button)
 
     def _resize_profile_list(self) -> None:
         """Double the former list height, bounded to four through twelve rows."""
@@ -237,17 +222,15 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         editable = loaded and not self.runner.blocks_editing
         self.profiles_box.setEnabled(editable)
         self.settings.setEnabled(editable)
-        for button in (self.open_pdf_button, self.open_project_button):
-            button.setEnabled(idle)
-        for widget in (self.save_project_button, self.save_as_button, self.close_pdf_button):
-            widget.setEnabled(loaded and idle)
+        self.open_pdf_button.setEnabled(idle)
+        self.close_pdf_button.setEnabled(loaded and idle)
         for widget in (self.original, self.auto_fit, self.show_regions, self.navigation):
             widget.setEnabled(editable)
-        self.export_button.setEnabled(loaded and idle and self.settings.valid)
-        self.save_shown_page.setEnabled(self.export_button.isEnabled() and not self._preview_requested
+        can_process = loaded and idle and self.settings.valid
+        self.binarize_button.setEnabled(can_process)
+        self.export_button.setEnabled(idle and self.draft is not None)
+        self.save_shown_page.setEnabled(can_process and not self._preview_requested
                                         and self.project is not None and self._displayed_page == self.project.current_page)
-        exporting = self.runner.busy and self._operation in (Operation.EXPORT, Operation.EXPORT_PAGE)
-        self.progress_bar.setVisible(exporting)
         index = self.project.current_page if self.project else 0
         count = self.project.page_count if self.project else 0
         self.view_toolbar.set_navigation_enabled(editable, index + 1, count)
@@ -275,8 +258,22 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
             self.status.setText(f"Invalid settings: {self.settings.error.text()}")
         self._refresh_enabled()
 
-    def _mark_dirty(self) -> None:
-        self._set_dirty(True)
+    def _settings_edited(self) -> None:
+        """Keep a completed draft available without implying it includes later edits."""
+        if self.draft is not None and not self._settings_changed_since_run:
+            self._settings_changed_since_run = True
+            self.export_button.setText("Save previous PDF…")
+            self.export_button.setToolTip("Run Binarize entire PDF again to include the new settings.")
+
+    def _clear_draft(self) -> None:
+        if self._workspace is not None:
+            self._workspace.cleanup()
+            self._workspace = None
+        self.draft = None
+        self._settings_changed_since_run = False
+        self.export_button.setText("Save PDF…")
+        self.export_button.setToolTip("Save the last completed whole-document conversion.")
+        self._set_dirty(False)
 
     def _set_dirty(self, dirty: bool) -> None:
         self.dirty = dirty
@@ -285,26 +282,15 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
             self.setWindowTitle(f"{prefix}PDF Binarizer - {self.project.source.name}")
 
     def _confirm_discard(self) -> bool:
-        if not self.dirty:
-            return True
-        choice = QtWidgets.QMessageBox.question(self, "Unsaved project", "Save your profile and page changes?",
-            QtWidgets.QMessageBox.StandardButton.Save | QtWidgets.QMessageBox.StandardButton.Discard |
-            QtWidgets.QMessageBox.StandardButton.Cancel, QtWidgets.QMessageBox.StandardButton.Save)
-        if choice == QtWidgets.QMessageBox.StandardButton.Save:
-            return self._save_project()
-        return choice == QtWidgets.QMessageBox.StandardButton.Discard
+        buttons = QtWidgets.QMessageBox.StandardButton
+        return not self.dirty or QtWidgets.QMessageBox.question(
+            self, "Unsaved PDF", "Discard the unsaved binarized PDF?",
+            buttons.Discard | buttons.Cancel, buttons.Cancel) == buttons.Discard
 
     def _choose_pdf(self) -> None:
         if self.runner.busy:
             return
         path = choose_open_file(self, "Open PDF", "PDF files (*.pdf)")
-        if path:
-            self.open_path(Path(path))
-
-    def _choose_project(self) -> None:
-        if self.runner.busy:
-            return
-        path = choose_open_file(self, "Open project", "PDF projects (*.json)", kind="open-project")
         if path:
             self.open_path(Path(path))
 
@@ -314,28 +300,15 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self.open_path(path)
 
     def open_path(self, path: Path) -> None:
-        """Open a dropped/chosen PDF or project asynchronously, preserving old state on failure."""
-        if self.runner.busy:
+        """Open a PDF asynchronously, preserving the current session on failure."""
+        if self.runner.busy or path.suffix.lower() != ".pdf":
             return
         self.preview_timer.stop()
         if not self._confirm_discard():
             self._resume_preview()
             return
         try:
-            self._pending_relocated = False
-            pending = Project.load(path) if path.suffix.lower() == ".json" else None
-            source = pending.source if pending else path
-            if pending is not None and not source.is_file():
-                replacement = choose_open_file(
-                    self, f"Locate missing PDF: {source.name}", "PDF files (*.pdf)", fallback=path.parent)
-                if not replacement:
-                    return
-                source = Path(replacement)
-                pending.source = source
-                self._pending_relocated = True
-            self._pending_project = pending
-            self._pending_project_path = path if pending else None
-            self._pending_source = source.resolve()
+            self._pending_source = path.resolve()
             self._pending_password = ""
             self._inspect_pending()
         except (OSError, ValueError) as exc:
@@ -355,30 +328,9 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         if self._pending_source is None:
             return
         count = int(cast(int, message["page_count"]))
-        if self._pending_project and count != self._pending_project.page_count:
-            dialog = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Critical, "Page count mismatch",
-                f"This project expects {self._pending_project.page_count} pages; the PDF has {count}.", parent=self)
-            choose = dialog.addButton("Choose PDF again", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
-            another = dialog.addButton("Open another project", QtWidgets.QMessageBox.ButtonRole.ActionRole)
-            ButtonIcon.OPEN.apply_to(choose, another)
-            dialog.addButton("Exit", QtWidgets.QMessageBox.ButtonRole.RejectRole)
-            dialog.exec()
-            if dialog.clickedButton() is choose:
-                path = choose_open_file(self, "Select matching PDF", "PDF files (*.pdf)")
-                if path:
-                    self._pending_source = Path(path)
-                    self._pending_project.source = Path(path)
-                    self._pending_relocated = True
-                    self._pending_password = ""
-                    self._inspect_pending()
-            elif dialog.clickedButton() is another:
-                self._choose_project()
-            return
-        self.project = self._pending_project or Project.create(self._pending_source, count)
-        self.project_path = self._pending_project_path
+        self.project = Project.create(self._pending_source, count)
+        self._clear_draft()
         remember_directory(self, "open-pdf", self.project.source)
-        if self.project_path is not None:
-            remember_directory(self, "open-project", self.project_path)
         self.password = str(message.get("password", ""))
         self.labels = cast(list[str], message["labels"])
         bookmarks = [(int(cast(int, row[0])), str(row[1]), int(cast(int, row[2])))
@@ -392,7 +344,6 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self._original_warning = False
         self._load_profiles()
         self._load_current_page()
-        self._set_dirty(self._pending_relocated)
         self._schedule_preview()
 
     def _load_profiles(self) -> None:
@@ -409,7 +360,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         finally:
             self._loading = False
 
-    def _load_current_page(self) -> None:
+    def _load_current_page(self, *, refresh_profiles: bool = True) -> None:
         if self.project is None:
             return
         self._loading = True
@@ -438,7 +389,8 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
             self.open_saved_preview.setChecked(project.output.open_preview)
             self.region_path.setText(str(project.output.region_input or ""))
             self.navigation.select_page(index, preserve_selection=True)
-            self._profile_summary()
+            if refresh_profiles:
+                self._profile_summary()
         finally:
             self._loading = False
         self._warning_style()
@@ -447,18 +399,14 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
     def _profile_summary(self) -> None:
         if self.project is None:
             return
-        self._selection_summary()
+        groups = self.project.pages_by_profile(one_based=True)
         self.navigation.set_profiles([self.project.profiles[value].name for value in self.project.assignments])
-
-    def _selection_summary(self) -> None:
-        if self.project is None:
-            return
         for row in range(self.profile_list.topLevelItemCount()):
             item = self.profile_list.topLevelItem(row)
             if item is None:
                 continue
             identity = item.data(0, PROFILE_ROLE)
-            pages = [index + 1 for index, value in enumerate(self.project.assignments) if value == identity]
+            pages = groups.get(identity, [])
             if identity == DEFAULT_ID:
                 item.setText(1, "")
                 item.setToolTip(1, f"Default profile: {len(pages)} page(s).")
@@ -482,7 +430,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
             self.project.assignments[index] = identity
         if self.project.current_page not in selected:
             self.project.current_page = selected[0]
-        self._mark_dirty()
+        self._settings_edited()
         self._load_current_page()
         self._profile_changed_preview()
 
@@ -504,7 +452,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
                 self.project.current_page = selected[0]
             self._load_profiles()
             self._load_current_page()
-            self._mark_dirty()
+            self._settings_edited()
             self._profile_changed_preview()
         except ValueError as exc:
             self._error(str(exc))
@@ -522,7 +470,6 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
                 self.project.rename(identity, name)
                 self._load_profiles()
                 self._load_current_page()
-                self._mark_dirty()
             except ValueError as exc:
                 self._error(str(exc))
 
@@ -541,7 +488,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
             self.project.remove(identity, replacement)
             self._load_profiles()
             self._load_current_page()
-            self._mark_dirty()
+            self._settings_edited()
             self._profile_changed_preview()
 
     def _apply_profile_pages(self, identity: str | None = None) -> None:
@@ -554,7 +501,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
             return
         try:
             self.project.assign(identity, value)
-            self._mark_dirty()
+            self._settings_edited()
             self._load_current_page()
             self._profile_changed_preview()
         except ValueError as exc:
@@ -582,13 +529,13 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self.preview_buffer.close()
         self.preview_buffer = PreviewBuffer()
         self.preview_cache.clear()
-        self.project = self.project_path = None
+        self._clear_draft()
+        self.project = None
         self.password = ""
         self.labels = []
         self.dirty = False
-        self._pending_project = self._pending_project_path = self._pending_source = None
+        self._pending_source = None
         self._pending_password = ""
-        self._pending_relocated = False
         self._displayed_page = self._inflight_preview = None
         self._original_warning = False
         self._region_boxes = []
@@ -607,7 +554,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         if identity == SKIP_ID:
             return
         self.project.profiles[identity].config = config
-        self._mark_dirty()
+        self._settings_edited()
         self._profile_changed_preview()
 
     def _output_changed(self) -> None:
@@ -615,6 +562,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
             return
         options = self.project.output
         old_region = options.region_input
+        old_review = options.export_regions, options.annotate_regions
         options.workers = self.workers.value()
         options.export_regions = self.save_regions.isChecked()
         options.annotate_regions = self.save_annotations.isChecked()
@@ -623,7 +571,8 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         options.region_input = Path(text).expanduser().resolve() if text else None
         self.settings.imported_regions = options.region_input is not None
         self.settings._availability()
-        self._mark_dirty()
+        if old_region != options.region_input or old_review != (options.export_regions, options.annotate_regions):
+            self._settings_edited()
         if old_region != options.region_input:
             self._profile_changed_preview()
 
@@ -655,7 +604,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self.navigation.select_page(index, preserve_selection=preserve_selection)
         if self.project.show_original:
             self._original_warning = True
-        self._load_current_page()
+        self._load_current_page(refresh_profiles=False)
         self._schedule_preview()
 
     def _step_page(self, delta: int) -> None:
@@ -683,13 +632,11 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
             self.viewer.fit_page()
         else:
             self.viewer.mode = ViewMode.FREE
-        self._mark_dirty()
 
     def _show_regions_changed(self, checked: bool) -> None:
         if self._loading or self.project is None:
             return
         self.project.show_regions = checked
-        self._mark_dirty()
         self.viewer.set_regions(self._region_boxes if checked else [])
         if checked and not self._regions_available:
             self._schedule_preview(0)
@@ -768,74 +715,75 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         suffix = " (cached)" if cached else ""
         self.status.setText(f"{mode} page {state.page + 1} / {self.project.page_count} - {profile.name}{suffix}")
 
-    def _save_project(self, save_as: bool = False) -> bool:
-        if self.project is None:
-            return False
-        if not self.runner.busy and not self.settings.commit_pending():
-            return False
-        # Committing a focused editor may have scheduled a preview again.
-        self.preview_timer.stop()
-        path = self.project_path
-        if save_as or path is None:
-            default = path or self.project.source.with_suffix(".binarize.json")
-            selected = choose_save_file(self, "Save project", default, "JSON project (*.json)", kind="save-project")
-            if not selected:
-                return False
-            path = Path(selected)
-            if path.suffix.lower() != ".json":
-                path = path.with_suffix(".json")
+    def _binarize(self) -> None:
+        """Run from the original input and retain the previous result until success."""
+        if self.project is None or self.runner.busy or not self.settings.commit_pending():
+            return
         try:
-            self.project.save(path)
-            self.project_path = path
-            self._set_dirty(False)
-            self.status.setText(f"Project saved: {path}")
-            return True
-        except (ValueError, OSError) as exc:
-            self._error(str(exc))
-            return False
+            workspace = TemporaryDirectory(prefix="pdf-binarizer-")
+        except OSError as exc:
+            self._error(f"Cannot create a working directory: {exc}")
+            return
+        self.preview_timer.stop()
+        self._pending_workspace = workspace
+        self._operation = Operation.BINARIZE
+        self.status.setText("Binarizing PDF...")
+        self.runner.start({"operation": self._operation.value, "path": str(self.project.source),
+                           "project": self.project.to_data(), "password": self.password,
+                           "output": str(Path(workspace.name) / "result.pdf")})
 
-    def _export(self, one_page: bool) -> None:
-        if self.project is None or self.runner.busy or not self.settings.valid:
+    def _export(self, one_page: bool = False) -> None:
+        """Save a completed draft, or explicitly export the displayed page alone."""
+        if self.project is None or self.runner.busy:
             return
-        if not self.settings.commit_pending():
+        if one_page:
+            if not self.settings.commit_pending():
+                return
+        elif self.draft is None:
             return
+        elif self._settings_changed_since_run:
+            buttons = QtWidgets.QMessageBox.StandardButton
+            if QtWidgets.QMessageBox.question(self, "Save previous result?",
+                    "Settings have changed. Save the last completed PDF without these changes?",
+                    buttons.Save | buttons.Cancel, buttons.Cancel) != buttons.Save:
+                return
         self.preview_timer.stop()
         suffix = f"preview_p{self.project.current_page + 1}" if one_page else "binarized"
         try:
-            choice = choose_pdf_output(self, self.project.source, suffix, single_page=one_page)
+            choice = choose_pdf_output(self, self.project.source, suffix, single_page=one_page,
+                                       can_replace_source=lambda: not (one_page and self.dirty))
         except OSError as exc:
             self._error(str(exc))
             return
         if choice is None:
             return
         output, overwrite = choice
-        self._preview_requested = False
-        self._operation = Operation.EXPORT_PAGE if one_page else Operation.EXPORT
-        self.progress_bar.setRange(0, self.project.page_count)
-        self.progress_bar.setValue(0)
-        self.status.setText("Starting PDF export...")
-        self.runner.start({"operation": self._operation.value, "path": str(self.project.source), "project": self.project.to_data(),
-                           "password": self.password, "output": str(output),
-                           "overwrite": overwrite})
-
-    def _cancel_export(self) -> None:
-        self.runner.stop()
+        self._operation = Operation.EXPORT_PAGE if one_page else Operation.SAVE
+        request: dict[str, Json] = {"operation": self._operation.value, "path": str(self.project.source),
+                                    "output": str(output), "overwrite": overwrite}
+        if one_page:
+            request.update(project=self.project.to_data(), password=self.password)
+        else:
+            request.update(draft=str(self.draft), source_stamp=self._draft_stamp)
+        self.status.setText("Saving PDF...")
+        self.runner.start(request)
 
     def _progress(self, message: dict[str, Json]) -> None:
-        if "total" in message:
-            self.progress_bar.setRange(0, int(cast(int, message["total"])))
-        if "done" in message:
-            self.progress_bar.setValue(int(cast(int, message["done"])))
         self.status.setText(str(message.get("stage", "Processing...")))
 
     def _completed(self, message: dict[str, Json]) -> None:
         operation = self._operation
         self._operation = Operation.NONE
         kind = message.get("kind")
+        if operation == Operation.BINARIZE and kind != "binarized" and self._pending_workspace is not None:
+            self._pending_workspace.cleanup()
+            self._pending_workspace = None
         if self._close_after_job:
-            self._closing = True
-            self.close()
-            return
+            self._close_after_job = False
+            if kind == "cancelled":
+                self.close()
+                return
+            QtCore.QTimer.singleShot(0, self.close)
         if kind == "opened":
             self._adopt(message)
         elif kind == "preview" and self.project is not None:
@@ -864,23 +812,38 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
                 self._display_preview(frame)
             except (ValueError, KeyError) as exc:
                 self._error(str(exc))
+        elif kind == "binarized":
+            self._clear_draft()
+            self._workspace, self._pending_workspace = self._pending_workspace, None
+            self.draft = Path(str(message["path"]))
+            self._draft_stamp = str(message["source_stamp"])
+            self._set_dirty(True)
+            before = int(cast(int, message["before_bytes"]))
+            after = int(cast(int, message["after_bytes"]))
+            self.status.setText(f"Binarization complete. Ready to save ({Console.format_size(after)}).")
+            self._refresh_enabled()
+            QtWidgets.QApplication.alert(self)
+            QtWidgets.QMessageBox.information(
+                self, "Binarization complete",
+                f"{_size_summary(before, after)}\n\nSelect Save PDF… to choose a destination.")
         elif kind == "exported":
+            if operation == Operation.SAVE:
+                self._set_dirty(False)
             path = str(message["path"])
             self.status.setText(f"PDF saved: {path}")
-            self.progress_bar.setValue(self.progress_bar.maximum())
-            before, after = int(cast(int, message.get("before_bytes", 0))), int(cast(int, message.get("after_bytes", 0)))
-            sizes = f"Before: {before:,} bytes ({before / 1048576:.2f} MiB)\nAfter: {after:,} bytes ({after / 1048576:.2f} MiB)"
-            if before:
-                sizes += f"\nSize change: {(after / before - 1) * 100:+.1f}%"
+            summary = f"Saved:\n{path}"
             if message.get("one_page"):
-                sizes += "\nBefore size refers to the complete source PDF; after size is this page only."
-            open_path = show_pdf_output(self, "PDF processing complete", f"Saved:\n{path}\n\n{sizes}", Path(path))
+                summary += "\n\n" + _size_summary(cast(int, message["before_bytes"]), cast(int, message["after_bytes"]))
+                summary += "\nBefore size refers to the complete source PDF; after size is this page only."
+            if message.get("review_error"):
+                summary += f"\n\nCould not save region review files: {message['review_error']}"
+            open_path = show_pdf_output(self, "PDF saved", summary, Path(path))
             if message.get("one_page") and self.open_saved_preview.isChecked() and not open_path:
                 QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(path))
             if message.get("source_replaced"):
                 self._reload_source(Path(path))
         elif kind == "cancelled":
-            self.status.setText("Conversion cancelled.")
+            self.status.setText("Conversion cancelled." if operation == Operation.BINARIZE else "Save cancelled.")
         elif kind == "error":
             if (operation == Operation.PREVIEW and self.project is not None
                     and self._inflight_preview != PreviewState.from_project(self.project)):
@@ -910,26 +873,24 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
             self._schedule_preview(remaining)
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:
-        """Save/discard edits and wait for cooperative cancellation before closing."""
-        if self._closing:
-            self.runner.shutdown()
-            self.preview_buffer.close()
-            self.preview_cache.clear()
-            event.accept()
-            return
+        """Stop active work before discarding any unsaved whole-document result."""
         self.preview_timer.stop()
+        if self.runner.busy:
+            event.ignore()
+            choice = QtWidgets.QMessageBox.question(self, "Task running", "Close after the current task stops?",
+                QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No)
+            if choice == QtWidgets.QMessageBox.StandardButton.Yes:
+                if self.runner.busy:
+                    self._close_after_job = True
+                    self.runner.stop()
+                else:
+                    QtCore.QTimer.singleShot(0, self.close)
+            return
         if not self._confirm_discard():
             self._resume_preview()
             event.ignore()
             return
-        if self.runner.busy:
-            choice = QtWidgets.QMessageBox.question(self, "Task running", "Close after the current task stops?",
-                QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No)
-            if choice == QtWidgets.QMessageBox.StandardButton.Yes:
-                self._close_after_job = True
-                self._cancel_export()
-            event.ignore()
-            return
+        self._clear_draft()
         self.runner.shutdown()
         self.preview_buffer.close()
         self.preview_cache.clear()

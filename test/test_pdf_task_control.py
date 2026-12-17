@@ -251,9 +251,18 @@ class TaskControlTests(unittest.TestCase):
                 if isinstance(window, FontReplaceWindow):
                     window.rules = [ReplacementRule(color_only=True, color="#123456")]
                     window._enabled()
-                elif isinstance(window, OcrWindow):
-                    window.ocr_button.click()
-                    wait_for(lambda: self.idle(window) and window.draft is not None)
+                elif isinstance(window, (BinarizeWindow, OcrWindow)):
+                    alert.assert_not_called()
+                    self.assertFalse(window.export_button.isEnabled())
+                    button = window.binarize_button if isinstance(window, BinarizeWindow) else window.ocr_button
+                    with patch.object(QtWidgets.QMessageBox, "information") as info:
+                        button.click()
+                        wait_for(lambda: self.idle(window) and window.draft is not None)
+                    if isinstance(window, BinarizeWindow):
+                        info.assert_called_once()
+                    alert.assert_called_once_with(window)
+                    alert.reset_mock()
+                    self.assertTrue(window.export_button.isEnabled())
                 remember_directory(window, "save-pdf", first)
                 output = replacement.with_stem(f"{replacement.stem}{suffix}")
                 alert.assert_not_called()
@@ -316,6 +325,10 @@ class TaskControlTests(unittest.TestCase):
                     window._set_ignored([1, 2], True)
                     window.ocr_button.click()
                     wait_for(lambda: self.idle(window) and window.draft is not None)
+                elif isinstance(window, BinarizeWindow):
+                    with patch.object(QtWidgets.QMessageBox, "information"):
+                        window.binarize_button.click()
+                        wait_for(lambda: self.idle(window) and window.draft is not None)
                 replies = []
                 window.runner.completed.connect(replies.append)
                 with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(source), "")), \
@@ -332,6 +345,28 @@ class TaskControlTests(unittest.TestCase):
                 self.assertIn("opened", [reply["kind"] for reply in replies])
                 with Pdf.open_document(source, interactive=False) as (doc, _):
                     self.assertEqual(doc.page_count, 6 if isinstance(window, SplitWindow) else 3)
+
+    def test_binarization_dialog_reports_decrease_increase_and_unchanged_size(self) -> None:
+        window = BinarizeWindow(TOOLS / "pdf-binarizer.py")
+        self.addCleanup(self.close_window, window)
+        for size, change in ((1024, "-1.00 KB (-50.0%)"), (3072, "+1.00 KB (+50.0%)"), (2048, "0 B (0.0%)")):
+            with self.subTest(size=size):
+                seen: list[str] = []
+
+                def dismiss() -> None:
+                    dialog = QtWidgets.QApplication.activeModalWidget()
+                    if isinstance(dialog, QtWidgets.QMessageBox):
+                        seen.append(dialog.text())
+                        dialog.accept()
+
+                QtCore.QTimer.singleShot(0, dismiss)
+                window._completed({"kind": "binarized", "path": str(self.folder / "draft.pdf"),
+                                   "source_stamp": "sample", "before_bytes": 2048, "after_bytes": size})
+                self.assertEqual(len(seen), 1)
+                self.assertIn("Before: 2.00 KB (2,048 bytes)", seen[0])
+                self.assertIn(f"({size:,} bytes)", seen[0])
+                self.assertIn(f"Size change: {change}", seen[0])
+                self.assertIn("Save PDF", seen[0])
 
     def test_preview_context_menu_outputs_in_all_five_tools(self) -> None:
         """Drive real viewport menus and check the content of each output format."""

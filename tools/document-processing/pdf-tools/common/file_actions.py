@@ -58,9 +58,11 @@ def _select_output_path(parent: QtWidgets.QWidget, suggested: Path, title: str, 
 
 
 def choose_pdf_output(parent: QtWidgets.QWidget, source: Path, operation: str, *,
+                      can_replace_source: Callable[[], bool] = lambda: True,
                       single_page: bool = False) -> tuple[Path, Overwrite] | None:
     """Choose a PDF destination beside the source with explicit overwrite permission."""
-    return choose_output(parent, source, operation, ".pdf", "Export PDF", single_page=single_page)
+    return choose_output(parent, source, operation, ".pdf", "Export PDF",
+                         can_replace_source=can_replace_source, single_page=single_page)
 
 
 def choose_output(parent: QtWidgets.QWidget, source: Path, operation: str, extension: str,

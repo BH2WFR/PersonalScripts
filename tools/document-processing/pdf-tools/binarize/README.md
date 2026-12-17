@@ -12,7 +12,7 @@ opencv-python and tqdm. They are declared in the root `requirements.txt`.
 | Module | Responsibility |
 | --- | --- |
 | `app.py`, `panel.py` | Desktop window and grouped profile controls |
-| `project.py`, `worker.py` | JSON projects and isolated profile-aware processing |
+| `project.py`, `worker.py` | Session profiles, validated worker messages and isolated processing |
 | `settings.py` | Immutable settings, defaults and validation |
 | `workflow.py` | Authentication, page skips, safe output and sidecar files |
 | `objects.py` | Content parsing, resource isolation, transforms, image jobs and vector colors |
@@ -27,8 +27,10 @@ vector paint are rewritten. Text byte strings, fonts, OCR rendering modes, page
 geometry, clipping, paint order, links, annotations, widgets, metadata and exact
 bookmark destinations are retained. PDF/A identification and encryption are
 removed by the repository's ordinary PDF save policy. Replacing the open input
-requires a separate confirmation and a successful staged export. Optional review
-sidecars use free numbered destinations when a previous export already exists.
+requires a separate confirmation and a successful staged export. Whole-document
+processing writes a private PDF and optional review files. Save copies them to
+the chosen destination without re-encoding pages. The original stays available
+for later conversions. Review files use free numbered names on collision.
 
 Images inside nested Form XObjects and inline images are supported. Their axis
 lengths on the page determine sampling at **Sampling target (DPI)**. By default
@@ -108,8 +110,8 @@ Color4/Color8 paths encode text-like colored strokes in 16/256 indexed colors,
 with separate contrast (default 1.5, 1 disables it), no dithering, and lossless
 Flate. Detection is geometric/color-based, not OCR: small monochrome icons can
 qualify too. Text embedded in a larger illustration follows that illustration;
-explicit imported regions retain their own resolved settings. Old projects load
-with Follow, and new settings persist independently in each profile.
+explicit imported regions retain their own resolved settings. Each profile has
+independent settings for the current PDF.
 
 **Whiten text crop background** is an independent, initially disabled option
 for detected colored text, including Follow mode. Pixels become pure white when

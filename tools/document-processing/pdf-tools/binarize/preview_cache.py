@@ -2,7 +2,7 @@
 
 Qt pixmaps stay in the GUI process. Original pixels are independent of processing
 settings; detected boxes and processed pixels require matching configuration.
-The owning window clears the cache when adopting another PDF/project.
+The owning window clears the cache when adopting another PDF.
 """
 
 from dataclasses import dataclass

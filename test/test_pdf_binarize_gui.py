@@ -1,4 +1,4 @@
-"""Exercise projects, real object exports and offscreen Qt preview orchestration.
+"""Exercise session profiles, real PDF drafts and offscreen Qt preview orchestration.
 
 Run with conda base: python -m unittest discover -s test -p test_pdf_binarize_gui.py.
 Uses project tmp/ and generated PDFs; never opens the user's network book.
@@ -22,7 +22,7 @@ from PIL import Image, ImageDraw
 
 from test_pdf_binarize import ROOT, make_source, page_image, workflow
 from utils.qt_styles import text_stylesheet
-from personal_pdf_tools.binarize.app import ADMIN_DROP_HINT, BinarizeWindow, Operation
+from personal_pdf_tools.binarize.app import ADMIN_DROP_HINT, BinarizeWindow
 from personal_pdf_tools.binarize.panel import SettingsPanel
 from personal_pdf_tools.binarize.preview_cache import PreviewCache, PreviewFrame, PreviewState
 from personal_pdf_tools.binarize.project import Config, DEFAULT_ID, Project, SKIP_ID
@@ -30,6 +30,7 @@ from personal_pdf_tools.binarize.worker import Cancelled, Worker, export_project
 from personal_pdf_tools.common.jobs import JobRunner
 from personal_pdf_tools.common.pdf_images import inspect_images
 from personal_pdf_tools.common.preview_buffer import PreviewBuffer
+from personal_pdf_tools.common.protocol import REPLACE_SOURCE
 from personal_pdf_tools.common.range_input import PageRangeDialog
 from personal_pdf_tools.common.viewer import ViewMode
 
@@ -46,8 +47,8 @@ def wait_for(predicate: Callable[[], bool], timeout: float = 15) -> None:
         QtTest.QTest.qWait(10)
 
 
-class ProjectTests(unittest.TestCase):
-    """Verify portable files and shared-profile behavior against actual PDFs."""
+class ProfileTests(unittest.TestCase):
+    """Verify worker snapshots and shared-profile behavior against actual PDFs."""
 
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory(prefix="pdf-gui-model-", dir=ROOT / "tmp")
@@ -96,8 +97,7 @@ class ProjectTests(unittest.TestCase):
         project.remove(identity, DEFAULT_ID)
         self.assertEqual(project.assignments, [DEFAULT_ID] * 3)
 
-    def test_json_roundtrip_missing_source_and_bad_assignments(self) -> None:
-        path = self.folder / "book.binarize.json"
+    def test_worker_snapshot_roundtrip_and_bad_assignments(self) -> None:
         self.project.assign(SKIP_ID, "1,2")
         self.project.show_original = True
         self.project.auto_fit = False
@@ -110,21 +110,17 @@ class ProjectTests(unittest.TestCase):
                        "regions.whiten": True, "regions.white_point": 220})
         self.project.profiles[identity].config = Config.from_values(values)
         self.project.assign(identity, "3")
-        self.project.save(path)
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual(raw["pdf"], "source.pdf")
+        raw = json.loads(json.dumps(self.project.to_data()))
+        self.assertEqual(raw["pdf"], str(self.source))
         self.assertNotIn("password", raw)
-        self.assertEqual(Project.load(path).to_data(), self.project.to_data())
-        self.assertEqual(Project.load(path).assignments[:2], [SKIP_ID, SKIP_ID])
-        self.source.rename(self.folder / "relocated.pdf")
-        self.assertFalse(Project.load(path).source.exists())
+        self.assertEqual(Project.from_data(raw), self.project)
         raw["page_profiles"][2] = "missing"
         with self.assertRaises(ValueError):
-            Project.from_data(raw, self.folder)
+            Project.from_data(raw)
         raw = self.project.to_data()
         raw["profiles"][0]["settings"]["dpi"] = True
         with self.assertRaises(ValueError):
-            Project.from_data(raw, self.folder)
+            Project.from_data(raw)
 
     def test_shared_image_different_profiles_skip_and_native_features(self) -> None:
         source = self.folder / "shared.pdf"
@@ -263,6 +259,31 @@ class ProjectTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             export_project(self.project, self.source, overwrite=True)
 
+    def test_stopped_save_and_changed_source_preserve_draft_and_destination(self) -> None:
+        worker = Worker()
+        self.addCleanup(worker.close)
+        draft = self.folder / "draft.pdf"
+        ready = worker.run({"operation": "binarize", "project": self.project.to_data(),
+                            "output": str(draft)}, lambda _: None)
+        finished = draft.read_bytes()
+        old = self.folder / "old.pdf"
+        old.write_bytes(b"existing output")
+        request = {"operation": "save", "path": str(self.source), "draft": str(draft),
+                   "source_stamp": ready["source_stamp"]}
+        marker = self.folder / "stop"
+        marker.touch()
+        with self.assertRaises(Cancelled):
+            worker.run({**request, "output": str(old), "overwrite": True, "cancel": str(marker)}, lambda _: None)
+        self.assertEqual(old.read_bytes(), b"existing output")
+        changed = self.source.read_bytes() + b"\n% changed externally\n"
+        self.source.write_bytes(changed)
+        with self.assertRaisesRegex(ValueError, "changed since binarization"):
+            worker.run({**request, "output": str(self.source), "overwrite": REPLACE_SOURCE}, lambda _: None)
+        self.assertEqual(self.source.read_bytes(), changed)
+        self.assertEqual(draft.read_bytes(), finished)
+        worker.run({**request, "output": str(old), "overwrite": True}, lambda _: None)
+        self.assertEqual(old.read_bytes(), finished)
+
 
 class GuiTests(unittest.TestCase):
     """Exercise real Qt events and one actual subprocess opening/rendering path."""
@@ -274,9 +295,8 @@ class GuiTests(unittest.TestCase):
 
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory(prefix="pdf-gui-ui-", dir=ROOT / "tmp")
-        notice = patch("personal_pdf_tools.binarize.app.show_pdf_output", return_value=False)
-        self.notice = notice.start()
-        self.addCleanup(notice.stop)
+        self.notice = self.enterContext(patch("personal_pdf_tools.binarize.app.show_pdf_output", return_value=False))
+        self.summary = self.enterContext(patch.object(QtWidgets.QMessageBox, "information"))
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
         self.enterContext(patch("utils.config.ConfigStore.directory", return_value=self.folder / "user-config"))
@@ -380,11 +400,19 @@ class GuiTests(unittest.TestCase):
         window.open_path(self.source)
         wait_for(lambda: not window.runner.busy and window._displayed_page is not None)
         self.assertEqual(window.windowTitle(), f"PDF Binarizer - {self.source.name}")
-        window._mark_dirty()
+        window.binarize_button.click()
+        wait_for(lambda: not window.runner.busy)
+        draft = window.draft
+        self.assertTrue(draft.is_file())
         self.assertEqual(window.windowTitle(), f"* PDF Binarizer - {self.source.name}")
-        window._set_dirty(False)
-        self.assertEqual(window.windowTitle(), f"PDF Binarizer - {self.source.name}")
-        window._close_pdf()
+        buttons = QtWidgets.QMessageBox.StandardButton
+        with patch.object(QtWidgets.QMessageBox, "question", return_value=buttons.Cancel):
+            window.close_pdf_button.click()
+            self.assertTrue(draft.is_file())
+        with patch.object(QtWidgets.QMessageBox, "question", return_value=buttons.Discard):
+            window.close_pdf_button.click()
+        self.assertFalse(draft.parent.exists())
+        self.assertIsNone(window.draft)
         self.application.processEvents()
         self.assertTrue(window.isVisible())
         self.assertIsNone(window.project)
@@ -496,13 +524,46 @@ class GuiTests(unittest.TestCase):
         wait_for(lambda: "Original page 3" in self.window.status.text() and not self.window.runner.busy)
         self.assertTrue(self.window.original.isChecked())
         output = self.folder / "gui-export.pdf"
-        with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(output), "")):
-            self.window._export(False)
-        self.assertFalse(self.window.next_button.isEnabled())
-        wait_for(lambda: not self.window.runner.busy)
-        self.assertTrue(output.is_file())
-        self.assertIn("Before:", self.notice.call_args.args[2])
-        self.assertIn("After:", self.notice.call_args.args[2])
+        original = self.source.read_bytes()
+        with patch.object(QtWidgets.QFileDialog, "getSaveFileName") as save, \
+                patch.object(QtWidgets.QApplication, "alert") as alert:
+            self.assertFalse(self.window.export_button.isEnabled())
+            self.window.original.setChecked(False)
+            self.assertIn("Processed page 3", self.window.status.text())
+            self.window.go_page(1)
+            wait_for(lambda: self.window._displayed_page == 1 and not self.window.runner.busy)
+            self.assertIn("Processed page 2", self.window.status.text())
+            self.assertTrue(self.window.save_shown_page.isEnabled())
+            self.assertFalse(self.window.export_button.isEnabled())
+            self.assertIsNone(self.window.draft)
+            self.assertFalse(self.window.dirty)
+            alert.assert_not_called()
+            self.summary.assert_not_called()
+            self.window.binarize_button.click()
+            self.assertFalse(self.window.next_button.isEnabled())
+            wait_for(lambda: not self.window.runner.busy)
+            alert.assert_called_once_with(self.window)
+            save.assert_not_called()
+        self.summary.assert_called_once()
+        parent, title, summary = self.summary.call_args.args
+        self.assertIs(parent, self.window)
+        self.assertEqual(title, "Binarization complete")
+        self.assertIn("Before:", summary)
+        self.assertIn("After:", summary)
+        self.assertIn("Size change:", summary)
+        self.assertIn(f"{(self.window.draft.stat().st_size - len(original)) / len(original):+.1%}", summary)
+        self.notice.assert_not_called()
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertTrue(self.window.dirty)
+        self.assertTrue(self.window.export_button.isEnabled())
+        for destination in (output, self.folder / "second.pdf"):
+            with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(destination), "")):
+                self.window.export_button.click()
+            wait_for(lambda: not self.window.runner.busy)
+            self.assertEqual(destination.read_bytes(), self.window.draft.read_bytes())
+            self.assertFalse(self.window.dirty)
+        self.summary.assert_called_once()
+        self.assertNotIn("Size change:", self.notice.call_args.args[2])
         with pymupdf.open(output) as result:
             self.assertEqual([page.get_images()[0][4] for page in result], [1, 1, 1])
 
@@ -511,9 +572,8 @@ class GuiTests(unittest.TestCase):
         window.preview_timer.stop()
         window._preview_requested = False
         for stop in (False, True):
-            output = self.folder / f"pause-{stop}.pdf"
-            with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(output), "")):
-                window._export(False)
+            previous = window.draft
+            window.binarize_button.click()
             # Request pause before pumping events / allowing the worker to start.
             window.pause_button.click()
             pause, cancel = window.runner.pause_marker, window.runner.cancel_marker
@@ -524,10 +584,10 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(window.pause_button.text(), "Resume")
             self.assertTrue(window.cancel_button.isEnabled())
             self.assertFalse(window.settings.isEnabled())
-            value = window.progress_bar.value()
+            value = window.task_buttons.progress_bar.value()
             QtTest.QTest.qWait(180)
-            self.assertEqual(window.progress_bar.value(), value)
-            self.assertFalse(output.exists())
+            self.assertEqual(window.task_buttons.progress_bar.value(), value)
+            self.assertEqual(window.draft, previous)
             if stop:
                 window.cancel_button.click()
             else:
@@ -541,76 +601,99 @@ class GuiTests(unittest.TestCase):
             self.assertTrue(window.export_button.isEnabled())
             self.assertTrue(window.pause_button.isVisible())
             self.assertFalse(window.pause_button.isEnabled())
-            self.assertEqual(output.exists(), not stop)
+            self.assertTrue(window.draft.is_file())
+            self.summary.assert_called_once()
             if stop:
+                self.assertEqual(window.draft, previous)
                 self.assertIn("cancelled", window.status.text())
                 window.settings.editors["threshold"].setValue(160)
                 window.settings.editors["threshold"].editingFinished.emit()
                 self.assertEqual(window.project.profiles[DEFAULT_ID].config.threshold, 160)
                 window.preview_timer.stop()
                 window._preview_requested = False
-        # Same persistent worker and project remain usable after Stop.
-        output = self.folder / "after-stop.pdf"
-        with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(output), "")):
-            window._export(False)
+        # Reprocess the untouched source and discard only the old temporary result.
+        window.binarize_button.click()
         wait_for(lambda: not window.runner.busy)
-        self.assertTrue(output.is_file())
+        self.assertFalse(previous.exists())
+        self.assertTrue(window.draft.is_file())
 
-    def test_cancelled_save_dialog_preserves_pending_preview_without_rendering_inside(self) -> None:
-        self.window.project.assign(DEFAULT_ID, "1")
-        self.window._load_current_page()
+    def test_cancelled_save_dialog_preserves_pending_preview_and_draft(self) -> None:
+        window = self.window
+        window.binarize_button.click()
+        wait_for(lambda: not window.runner.busy)
+        draft = window.draft
 
         def cancel_dialog(*args: object, **kwargs: object) -> tuple[str, str]:
-            self.assertFalse(self.window.preview_timer.isActive())
+            self.assertFalse(window.preview_timer.isActive())
             QtTest.QTest.qWait(30)
-            self.assertFalse(self.window.runner.busy)
+            self.assertFalse(window.runner.busy)
             return "", ""
 
-        for action in (lambda: self.window._save_project(True), lambda: self.window._export(False)):
-            self.window._schedule_preview(0)
-            with patch.object(QtWidgets.QFileDialog, "getSaveFileName", side_effect=cancel_dialog):
-                self.window._invoke(action)
-            self.assertTrue(self.window.preview_timer.isActive())
-            self.assertTrue(self.window._preview_requested)
-            self.window.preview_timer.stop()
-
-    def test_project_relocation_restores_profiles_and_marks_new_path_unsaved(self) -> None:
-        project = Project.create(self.folder / "missing.pdf", 3)
-        identity = project.add_profile("Special", DEFAULT_ID)
-        project.profiles[identity].config = Config(72, 210)
-        project.assign(identity, "3")
-        project.current_page = 2
-        project.show_original = True
-        path = self.folder / "relocated.json"
-        project.save(path)
-        with patch.object(QtWidgets.QFileDialog, "getOpenFileName", return_value=(str(self.source), "")):
-            self.window.open_path(path)
-        wait_for(lambda: self.window.project_path == path and self.window._displayed_page == 2 and not self.window.runner.busy)
-        self.assertEqual(self.window.project.source, self.source)
-        self.assertEqual(self.window.project.assignments[2], identity)
-        self.assertEqual(self.window.settings.config.threshold, 210)
-        self.assertTrue(self.window.original.isChecked())
-        self.assertTrue(self.window.dirty)
-
-    def test_page_count_mismatch_does_not_adopt_project(self) -> None:
-        project = Project.create(self.source, 4)
-        path = self.folder / "wrong-count.json"
-        project.save(path)
-        before = self.window.project
-        with patch.object(QtWidgets.QMessageBox, "exec", return_value=0) as dialog:
-            self.window.open_path(path)
-            wait_for(lambda: not self.window.runner.busy)
+        window._schedule_preview(0)
+        with patch.object(QtWidgets.QFileDialog, "getSaveFileName", side_effect=cancel_dialog) as dialog:
+            window.export_button.click()
         dialog.assert_called_once()
-        self.assertIs(self.window.project, before)
+        self.assertTrue(window.preview_timer.isActive())
+        self.assertTrue(window._preview_requested)
+        self.assertTrue(window.dirty)
+        self.assertTrue(draft.is_file())
+        window.preview_timer.stop()
 
-    def test_corrupt_project_does_not_replace_active_session(self) -> None:
-        invalid = self.folder / "invalid.json"
-        invalid.write_text('{"version": 999}', encoding="utf-8")
+    def test_project_json_is_not_a_document(self) -> None:
+        path = self.folder / "old.binarize.json"
+        path.write_text("{}", encoding="utf-8")
         before = self.window.project
-        with patch.object(QtWidgets.QMessageBox, "critical") as error:
-            self.window.open_path(invalid)
-        error.assert_called_once()
+        with patch.object(self.window.runner, "start") as start:
+            self.assertFalse(self.window.file_drops.deliver([str(path)]))
+            self.window.open_path(path)
+            start.assert_not_called()
         self.assertIs(self.window.project, before)
+        self.assertFalse(hasattr(self.window, "open_project_button"))
+
+    def test_review_files_are_saved_with_the_draft_even_after_settings_change(self) -> None:
+        window = self.window
+        window.save_regions.setChecked(True)
+        window.save_annotations.setChecked(True)
+        window.binarize_button.click()
+        wait_for(lambda: not window.runner.busy)
+        output = self.folder / "review.pdf"
+        sidecar = output.with_suffix(".regions.json")
+        annotations = self.folder / "review_regions"
+        self.assertFalse(sidecar.exists())
+        self.assertFalse(annotations.exists())
+        window.save_regions.setChecked(False)
+        window.save_annotations.setChecked(False)
+        buttons = QtWidgets.QMessageBox.StandardButton
+        with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(output), "")) as dialog:
+            with patch.object(QtWidgets.QMessageBox, "question", return_value=buttons.Cancel):
+                window.export_button.click()
+            dialog.assert_not_called()
+            with patch.object(QtWidgets.QMessageBox, "question", return_value=buttons.Save):
+                window.export_button.click()
+        wait_for(lambda: not window.runner.busy)
+        self.assertTrue(output.is_file())
+        self.assertEqual(json.loads(sidecar.read_text(encoding="utf-8"))["page_count"], 3)
+        self.assertEqual(len(list(annotations.glob("*.png"))), 3)
+
+    def test_failed_rerun_keeps_previous_draft(self) -> None:
+        window = self.window
+        window.binarize_button.click()
+        wait_for(lambda: not window.runner.busy)
+        draft = window.draft
+        window.region_path.setText(str(self.folder / "missing.json"))
+        window._output_changed()
+        with patch.object(QtWidgets.QMessageBox, "critical") as error, patch.object(QtWidgets.QApplication, "alert") as alert:
+            window.binarize_button.click()
+            wait_for(lambda: not window.runner.busy)
+            error.assert_called_once()
+            alert.assert_not_called()
+            self.summary.assert_called_once()
+        self.assertTrue(draft.is_file())
+        self.assertEqual(window.draft, draft)
+        self.assertIsNone(window._pending_workspace)
+        self.assertTrue(window.dirty)
+        self.assertTrue(window.export_button.isEnabled())
+        window.preview_timer.stop()
 
     def test_pdf_drop_on_preview_opens_through_the_window(self) -> None:
         mime = QtCore.QMimeData()
@@ -656,7 +739,7 @@ class GuiTests(unittest.TestCase):
         self.assertGreater(window.profile_list.height(), 80)
         toolbar_bottom = window.view_toolbar.mapTo(window, window.view_toolbar.rect().bottomLeft()).y()
         self.assertLessEqual(window.viewer.mapTo(window, QtCore.QPoint()).y(), toolbar_bottom + 8)
-        self.assertTrue(window.progress_bar.isHidden())
+        self.assertFalse(window.task_buttons.progress_bar.isEnabled())
         self.assertTrue(window.cancel_button.isVisible())
         self.assertFalse(window.cancel_button.isEnabled())
         self.assertFalse(window.left.isAncestorOf(window.task_buttons))
@@ -677,6 +760,25 @@ class GuiTests(unittest.TestCase):
         self.application.processEvents()
         self.assertEqual(window.project.current_page, 0)
         window.preview_timer.stop()
+
+    def test_file_and_processing_buttons_fit_the_narrow_pane(self) -> None:
+        window = self.window
+        self.assertIsNone(window.left.findChild(QtWidgets.QToolBar))
+        for width in (1440, 980, 1200, 980):
+            window.resize(width, 680)
+            window.splitter.setSizes([window.left.minimumWidth(), width])
+            self.application.processEvents()
+            for button in (window.open_pdf_button, window.close_pdf_button, window.binarize_button,
+                           window.export_button):
+                with self.subTest(button=button.text(), width=width):
+                    self.assertTrue(button.isVisible())
+                    self.assertGreaterEqual(button.width(), button.sizeHint().width())
+                    self.assertGreaterEqual(button.height(), button.sizeHint().height())
+                    self.assertTrue(button.parentWidget().rect().contains(button.geometry()))
+            for button in (window.open_pdf_button, window.close_pdf_button, window.export_button):
+                self.assertFalse(button.icon().isNull())
+            self.assertEqual(window.binarize_button.width(), window.settings.width())
+            self.assertFalse(window.left.isAncestorOf(window.export_button))
 
     def test_actual_profile_original_refresh_and_stale_editor_flag(self) -> None:
         window = self.window
@@ -857,8 +959,9 @@ class GuiTests(unittest.TestCase):
         self.window._elevated = True
         self.window._close_pdf()
         self.assertTrue(self.window.open_pdf_button.isEnabled())
-        self.assertTrue(self.window.open_project_button.isEnabled())
-        self.assertFalse(self.window.save_project_button.isEnabled())
+        self.assertFalse(self.window.close_pdf_button.isEnabled())
+        self.assertFalse(self.window.binarize_button.isEnabled())
+        self.assertFalse(self.window.export_button.isEnabled())
         self.assertFalse(self.window.profile_list.isEnabled())
         self.assertEqual(self.window.windowTitle(), "PDF Binarizer")
         self.assertIn("Administrator", self.window.status.text())

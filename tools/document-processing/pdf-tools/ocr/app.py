@@ -550,6 +550,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
                 if action == "rotate" or self.settings.deskew:
                     summary += f"Deskewed {message['corrected']} of {message['pages']} included pages. "
                 self.status.setText(summary + "Ready to save.")
+            QtWidgets.QApplication.alert(self)
         elif kind == "exported":
             self.dirty = False
             if self.source:
@@ -563,6 +564,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             if not self._show_cached():
                 self.timer.start()
             self.status.setText(str(message["message"]))
+            QtWidgets.QApplication.alert(self)
         elif kind == "cancelled":
             self._show_cached()
             self.status.setText("Stopped. Completed OCR results remain available.")
