@@ -33,6 +33,26 @@ RESULT = Result("测试 English 日本語 한국어", (
     Token("测试 English 日本語 한국어", ((.1, .2), (.8, .2), (.8, .3), (.1, .3)), .9),))
 
 
+CAPTIONS = (
+    ("子丑之", "时，木气盘", "曲未伸，子", "属水，丑属", "土，因此树", "生在水边，", "称桑柘木。"),
+    ("寅卯均属", "木，而庚辛则", "属金，象征秋", "季肃杀之气，", "木受霜雪仍挺", "拔，因此称松", "柏木。"),
+)
+
+
+def caption_result() -> Result:
+    """Reproduce two narrow image captions with indents and a short last line."""
+    tokens: list[Token] = []
+    for index, pair in enumerate(zip(*CAPTIONS)):
+        # Slight vertical jitter can put the right line first in detection order.
+        for column in (1, 0) if index % 2 == 0 else (0, 1):
+            text = pair[column]
+            x = (284 + 266 * column + (30 if index == 0 else 0)) / 665
+            y = (264 + 19 * index + (column if index % 2 else -column)) / 463
+            end, bottom = x + 15 * len(text) / 665, y + 18 / 463
+            tokens.append(Token(text, ((x, y), (end, y), (end, bottom), (x, bottom)), 1.))
+    return Result("\n".join(t.text for t in tokens), tuple(tokens), (1,) * len(tokens))
+
+
 class OcrEngineTests(unittest.TestCase):
     """Use deterministic anchors rather than relying on model accuracy in unit tests."""
 
@@ -133,6 +153,14 @@ class OcrEngineTests(unittest.TestCase):
                             self.assertEqual(doc[0].get_text().split(), result.text.split())
 
     def test_settings_validation(self) -> None:
+        for name, value in (("paragraph_line_spacing", .5), ("body_indent", -1), ("min_column_gap", 13),
+                            ("max_direction_difference", 31), ("detect_tables", 1), ("deskew_min_angle", -1),
+                            ("deskew_max_angle", 31), ("deskew_min_lines", 1), ("deskew_tolerance", float("nan")),
+                            ("deskew_agreement", 49), ("show_deskew_analysis", "yes"), ("manual_angles", {})):
+            with self.subTest(name=name), self.assertRaises((TypeError, ValueError)):
+                Settings.from_data({name: value})
+        with self.assertRaises(ValueError):
+            Settings(deskew_min_angle=2, deskew_max_angle=1)
         self.assertEqual(Settings.from_data(Settings().to_data()), Settings())
         self.assertEqual(Settings().angle, "limited")
         self.assertEqual(Settings.from_data({"angle": True}).angle, "full")
@@ -282,6 +310,9 @@ class OcrEngineTests(unittest.TestCase):
         self.assertEqual(paragraphs, [["Heading"], ["Left one", "Left two"], ["New paragraph"],
                                       ["Right one", "Right two"], ["Another heading"]])
         self.assertEqual(len(blocks(Settings(text_grouping="line"))), len(rows))
+        self.assertEqual(blocks(Settings(text_grouping="paragraph", paragraph_indent=2.5)), expected)
+        self.assertEqual(blocks(Settings(body_indent=1)), paragraphs)
+        self.assertEqual(len(blocks(Settings(body_line_spacing=1.2))), len(rows))
 
         # Short table cells correspond across each row. OCR can detect the
         # right cell first or include extra text in a right-aligned cell.
@@ -292,12 +323,61 @@ class OcrEngineTests(unittest.TestCase):
                        for t, x, y, end in cells)
         table = Result("\n".join(t.text for t in tokens), tokens, (1,) * len(tokens))
         self.assertEqual(blocks(Settings(), table), [["A", "1"], ["B", "extra 2"], ["C", "3"]])
+        self.assertEqual(blocks(Settings(detect_tables=False), table), [["A", "B", "C"], ["1"], ["extra 2"], ["3"]])
 
         # A bottom-to-top axis label can sort between two cells at detection time.
         axis = Token("数量", ((.48, .46), (.48, .35), (.51, .35), (.51, .46)), 1.)
         mixed = (*tokens[:3], axis, *tokens[3:])
         result = Result("\n".join(t.text for t in mixed), mixed, (1,) * len(mixed))
         self.assertEqual(blocks(Settings(), result), [["A", "1"], ["B", "extra 2"], ["数量"], ["C", "3"]])
+
+    def test_short_image_captions_read_down_each_column(self) -> None:
+        layout = entry.load_app("ocr.text_layout")
+        result = caption_result()
+        for mode in ("body", "paragraph", "line"):
+            settings = Settings.from_data({"text_grouping": mode})
+            for scale in (.5, 1., 3.):
+                with self.subTest(mode=mode, scale=scale):
+                    lines = layout.page_lines(result, 665 * scale, 463 * scale, lambda: None)
+                    blocks = layout.text_blocks(lines, settings)
+                    expected = ([(t.text,) for t in result.tokens] if mode == "line" else list(CAPTIONS))
+                    self.assertEqual([tuple(line.text for line in group) for group in blocks], expected)
+        lines = layout.page_lines(result, 665, 463, lambda: None)
+        rows = layout.text_blocks(lines, Settings(min_column_gap=12))
+        self.assertEqual(tuple(line.text for line in rows[0]), (CAPTIONS[0][0], CAPTIONS[1][0]))
+
+    def test_direction_tolerance_separates_tilted_lines(self) -> None:
+        layout = entry.load_app("ocr.text_layout")
+        a = Token("First", ((.1, .1), (.6, .1), (.6, .14), (.1, .14)), 1.)
+        b = Token("Second", ((.1, .16), (.6, .21), (.6, .25), (.1, .2)), 1.)
+        for tolerance, count in ((4., 2), (7., 1)):
+            lines = layout.page_lines(Result("First\nSecond", (a, b), (1, 1)), 500, 500, lambda: None)
+            self.assertEqual(len(layout.text_blocks(lines, Settings(max_direction_difference=tolerance))), count)
+
+    def test_table_rows_keep_numeric_values_labels_and_close_text_together(self) -> None:
+        layout = entry.load_app("ocr.text_layout")
+        labels = ("Apple", "Orange", "Cherry")
+        regions = ("North", "South", "West")
+        values = ("1,300", "2,400", "5,700")
+        for step, fields in (
+            (.04, ((.60, .72, values),)),
+            (.04, ((.60, .65, ("玄武", "白虎", "青龙")),)),
+            (.04, ((.30, .42, regions),)),
+            (.08, ((.60, .72, regions),)),
+            (.04, ((.60, .72, regions), (.78, .90, values))),
+        ):
+            with self.subTest(fields=fields, step=step):
+                columns = ((.1, .22, labels), *fields)
+                tokens: list[Token] = []
+                for i in range(len(labels)):
+                    y = .1 + i * step
+                    for a, b, column in columns:
+                        tokens.append(Token(column[i], ((a, y), (b, y), (b, y + .03), (a, y + .03)), 1.))
+                result = Result("\n".join(t.text for t in tokens), tuple(tokens), (1,) * len(tokens))
+                lines = layout.page_lines(result, 1000, 1000, lambda: None)
+                groups = layout.text_blocks(lines, Settings())
+                rows = list(zip(*(column for _, _, column in columns)))
+                self.assertEqual([tuple(line.text for line in group) for group in groups], rows)
 
     def test_vertical_label_does_not_interrupt_horizontal_body(self) -> None:
         layout = entry.load_app("ocr.text_layout")
@@ -416,6 +496,52 @@ class OcrEngineTests(unittest.TestCase):
             self.assertIn("before", target.get_text())
             np.testing.assert_allclose(list(target.search_for("after")[0]), list(before), atol=.001)
             self.assertEqual(digest, target.get_pixmap().digest)
+
+    def test_deskew_keeps_text_inside_page_rules_and_empty_callout_frames(self) -> None:
+        deskew = entry.load_app("ocr.deskew")
+        with pymupdf.open() as doc:
+            page = doc.new_page(width=600, height=840)
+            # The side and bottom rules form one component around both paragraphs.
+            page.draw_polyline([(550, 80), (560, 770), (80, 780)], width=2)
+            page.draw_rect((74, 670, 540, 750), width=2)
+            page.draw_line((75, 753), (544, 753), width=5)
+            for y in (105, 125, 696, 716):
+                origin = pymupdf.Point(95, y)
+                page.insert_text(origin, "A long line of body text inside the page border.", fontsize=13,
+                                 morph=(origin, pymupdf.Matrix(.7)), render_mode=3)
+            # A real grid and a filled illustration remain ineligible even when
+            # their labels are long and aligned enough to outvote the prose.
+            page.draw_rect((75, 185, 530, 380))
+            page.draw_line((300, 185), (300, 380))
+            page.draw_rect((75, 400, 530, 610), fill=(.8, .8, .8))
+            for y in (220, 240, 260, 450, 470, 490):
+                page.insert_text((95, y), "A long horizontal label inside the chart.", fontsize=13, render_mode=3)
+            angle, _, count = deskew.correction(page, None, False, lambda: None)
+            self.assertEqual(count, 4)
+            self.assertAlmostEqual(angle, -.7, places=2)
+            analysis = deskew.DeskewAnalysis()
+            deskew.correction(page, None, False, lambda: None, analysis=analysis)
+            self.assertEqual((len(analysis.supporting), len(analysis.excluded)), (4, 2))
+            deskew.correction(page, None, False, lambda: None, analysis=analysis,
+                              settings=Settings(deskew_exclude_regions=False, deskew_tolerance=.8))
+            self.assertEqual((len(analysis.supporting), len(analysis.excluded)), (10, 0))
+
+    def test_automatic_deskew_limits_and_weighted_agreement(self) -> None:
+        deskew = entry.load_app("ocr.deskew")
+        with pymupdf.open() as doc:
+            page = doc.new_page(width=500, height=350)
+            for i, angle in enumerate((1.5, 1.5, 1.5, 2.5)):
+                origin = pymupdf.Point(30, 50 + 24 * i)
+                page.insert_text(origin, "Repeated body line with enough text", fontsize=14,
+                                 morph=(origin, pymupdf.Matrix(-angle)), render_mode=3)
+            for limits, expected, count in (({}, 1.5, 3), ({"deskew_min_lines": 4}, 0., 0),
+                    ({"deskew_min_angle": 2}, 0., 3), ({"deskew_max_angle": 1}, 0., 0),
+                    ({"deskew_agreement": 90}, 0., 0), ({"deskew_tolerance": 1.1}, 1.5, 4)):
+                with self.subTest(limits=limits):
+                    angle, _, lines = deskew.correction(page, None, False, lambda: None,
+                                                        settings=Settings.from_data(limits))
+                    self.assertAlmostEqual(angle, expected, places=2)
+                    self.assertEqual(lines, count)
 
     def test_deskew_rotates_text_and_color_scan_together(self) -> None:
         from personal_pdf_tools.ocr.deskew import correction

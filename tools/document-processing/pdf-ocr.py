@@ -12,7 +12,7 @@ from _pdf_tools import load_pdf_module, run_preview_editor  # noqa: E402
 HELP = f"""{FLYellow}PDF OCR{CRst}
 
 Add a compact text layer to scanned PDFs for searching and copying whole paragraphs or pages.
-Clear existing hidden OCR for recognition again, or deskew whole pages from text geometry.
+Clear old OCR, adjust paragraph grouping and deskew scans automatically or by page.
 Normalize PDF page rotation to improve text selection in readers such as Readest.
 Exports remove encryption and PDF/A tags.
 

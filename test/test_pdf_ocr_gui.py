@@ -11,7 +11,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtPdf, QtTest, QtWidgets
 import pymupdf
-from test_pdf_ocr import ROOT, RESULT, Result, Settings, TextLayer, Token
+from test_pdf_ocr import CAPTIONS, ROOT, RESULT, Result, Settings, TextLayer, Token, caption_result, entry
 from personal_pdf_tools.ocr.app import OcrWindow
 from personal_pdf_tools.common.navigation import PAGE_ROLE
 from personal_pdf_tools.common.page_toolbar import PageToolbar
@@ -305,6 +305,154 @@ class OcrGuiTests(unittest.TestCase):
         self.assertTrue(window.settings.tiled)
         self.assertTrue(window.settings.grayscale)
         self.assertEqual(window.settings.contrast, "local")
+
+    def test_layout_limits_follow_mode_and_resets_preserve_recognition(self) -> None:
+        window, panel = self.window, self.window.panel
+        window.results[1] = RESULT
+        panel.setCurrentWidget(panel.layout_scroll)
+        self.assertFalse(panel.grouping_options.isVisible())
+        panel.grouping_toggle.click()
+        self.assertTrue(panel.grouping_options.isVisible())
+        panel.max_line_spacing.setValue(4.25)
+        panel.max_indent.setValue(1.25)
+        self.assertEqual(window.settings.body_line_spacing, 4.25)
+        panel.text_grouping.setCurrentIndex(panel.text_grouping.findData("paragraph"))
+        self.assertEqual((panel.max_line_spacing.value(), panel.max_indent.value()), (1.7, .65))
+        panel.max_indent.setValue(.35)
+        panel.detect_tables.click()
+        self.assertFalse(panel.min_column_gap.isEnabled())
+        panel.text_grouping.setCurrentIndex(panel.text_grouping.findData("line"))
+        self.assertFalse(panel.grouping_options.isEnabled())
+        panel.text_grouping.setCurrentIndex(panel.text_grouping.findData("body"))
+        self.assertEqual((panel.max_line_spacing.value(), panel.max_indent.value()), (4.25, 1.25))
+        self.assertEqual(window.settings.paragraph_indent, .35)
+        panel.deskew.setChecked(True)
+        panel.deskew_toggle.click()
+        panel.deskew_min_angle.setValue(1.5)
+        self.assertEqual(panel.deskew_max_angle.minimum(), 1.5)
+        panel.deskew_agreement.setValue(90)
+        panel.show_deskew_analysis.click()
+        self.assertTrue(panel.analysis_note.isVisible())
+        self.assertEqual(window.settings.for_recognition(), Settings())
+        self.assertEqual(Settings.from_data(window.settings.to_data()), window.settings)
+        panel.reset_grouping.click()
+        panel.reset_deskew.click()
+        self.assertEqual(window.settings, Settings(deskew=True))
+        self.assertIs(window.results[1], RESULT)
+
+    def test_manual_deskew_page_scope_preview_and_apply(self) -> None:
+        window, panel = self.window, self.window.panel
+        panel.deskew.setChecked(True)
+        panel.manual_override.click()
+        panel.manual_angle.setValue(1.25)
+        self.settled()
+        first = window.cache.get(1)[3]
+        self.assertEqual(first["manual"], 1.25)
+        self.assertGreater(first["matrix"][1], 0)
+        window.go_page(2)
+        self.assertFalse(panel.manual_override.isChecked())
+        panel.manual_override.click()  # Zero deliberately skips this page.
+        self.settled()
+        self.assertEqual(window.cache.get(2)[3]["manual"], 0)
+        window.go_page(1)
+        self.assertTrue(panel.manual_override.isChecked())
+        self.assertEqual(panel.manual_angle.value(), 1.25)
+        window._set_ignored([2], True)
+        self.settled()
+        window.rotate_button.click()
+        self.settled()
+        self.assertEqual(window.applied_transforms, {"1": first["matrix"]})
+        self.assertFalse(window.manual_angles)
+        self.assertFalse(panel.manual_override.isChecked())
+        self.assertEqual(window._preview_key(), ())
+        panel.manual_override.click()
+        panel.manual_angle.setValue(-.4)
+        self.settled()
+        self.assertLess(window.cache.get(1)[3]["matrix"][1], 0)
+        panel.reset_deskew.click()
+        self.assertEqual(window.manual_angles, {})
+        panel.manual_override.click()
+        self.settled()
+        window.dirty = False
+        window._close_pdf()
+        self.assertFalse(window.manual_angles)
+        self.assertFalse(panel.manual_override.isEnabled())
+
+    def test_analysis_marks_transformed_votes_and_exclusions(self) -> None:
+        panel = entry.load_app("ocr.panel")
+        canvas = QtGui.QPixmap(400, 300)
+        canvas.fill(QtCore.Qt.GlobalColor.white)
+        image = panel.overlay_analysis(canvas, QtCore.QSizeF(200, 150), [1., 0., 0., 1., 10., 20.],
+                                       [[10., 10., 100., 10.]], [[25., 50., 75., 90.]]).toImage()
+        vote = image.pixelColor(80, 60)
+        self.assertGreater(vote.green(), vote.red())
+        box = image.pixelColor(100, 150)
+        self.assertGreater(box.red(), box.blue())
+        self.assertEqual(image.pixelColor(80, 20), QtGui.QColor("white"))
+        self.assertEqual(canvas.toImage().pixelColor(80, 60), QtGui.QColor("white"))
+
+    def test_preview_colors_follow_layout_classification(self) -> None:
+        window = self.window
+        window.panel.color = QtGui.QColor("transparent")  # Isolate outlines from the glyph overlay.
+        rows = [("First", .1, .1, .7), ("Next", .1, .18, .7), ("Label", .1, .38, .4)]
+        for i in range(3):
+            y = .55 + i * .1
+            rows.extend([("Item", .1, y, .2), (str(i), .65, y, .75)])
+        tokens = tuple(Token(text, ((x, y), (end, y), (end, y + .05), (x, y + .05)), 1.)
+                       for text, x, y, end in rows)
+        window.results[1] = Result("\n".join(t.text for t in tokens), tokens, (1,) * len(tokens))
+        window._show_cached()
+        self.assertTrue(window.legend_action.isVisible())
+        self.assertIn("Table row", window.legend.text())
+
+        def border(x: float, y: float) -> QtGui.QColor:
+            image = window.viewer._original.toImage()
+            cx, cy = round(x * image.width()), round(y * image.height())
+            return max((image.pixelColor(cx, cy + dy) for dy in range(-2, 3)), key=lambda c: c.saturation())
+
+        body, single, table = border(.35, .1), border(.25, .38), border(.42, .55)
+        self.assertGreater(body.blue() - body.green(), 40)
+        self.assertGreater(single.green() - single.red(), 40)
+        self.assertGreater(table.red() - table.green(), 40)
+        self.assertGreater(table.blue(), table.red())
+        window.panel.detect_tables.click()
+        self.assertNotIn("Table row", window.legend.text())
+        self.assertEqual(border(.42, .55).saturation(), 0)
+        window.tabs.setCurrentWidget(window.text_tab)
+        self.assertFalse(window.legend_action.isVisible())
+        window.tabs.setCurrentWidget(window.viewer)
+        self.assertTrue(window.legend_action.isVisible())
+        window.original.setChecked(True)
+        self.assertFalse(window.legend_action.isVisible())
+
+    def test_image_captions_have_separate_outlines_and_pdf_selections(self) -> None:
+        panel = entry.load_app("ocr.panel")
+        result = caption_result()
+        canvas = QtGui.QPixmap(665, 463)
+        canvas.fill(QtCore.Qt.GlobalColor.white)
+        image = panel.overlay_text(canvas, result, QtGui.QFont(), QtGui.QColor("red"), Settings(),
+                                   QtCore.QSizeF(canvas.size())).toImage()
+        # Neither a row border nor an inter-line seam should cross the illustration.
+        self.assertTrue(all(image.pixelColor(450, y) == QtGui.QColor("white") for y in range(260, 401)))
+        for x in (284, 550):
+            edge = image.pixelColor(x, 310)
+            self.assertGreater(edge.blue() - edge.red(), 80)
+
+        path = self.folder / "captions.pdf"
+        with pymupdf.open() as doc:
+            page = doc.new_page(width=665, height=463)
+            TextLayer([result]).write(page, result)
+            Pdf.save_new(doc, path)
+        reader = QtPdf.QPdfDocument()
+        reader.load(str(path))
+        try:
+            self.assertEqual(reader.getAllText(0).text().splitlines(), [*CAPTIONS[0], *CAPTIONS[1]])
+            for x, lines in zip((284, 550), CAPTIONS):
+                selection = reader.getSelection(0, QtCore.QPointF(x + 32, 273),
+                                                QtCore.QPointF(x + 15 * len(lines[-1]) - 2, 387))
+                self.assertEqual(selection.text().splitlines(), list(lines))
+        finally:
+            reader.close()
 
     def test_copy_paragraph_and_page_from_rotated_scan(self) -> None:
         lines = ("春夏秋冬", "甲乙丙丁", "English text", "𠀀文")

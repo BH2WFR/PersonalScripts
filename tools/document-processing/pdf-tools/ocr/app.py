@@ -22,7 +22,7 @@ from ..common.protocol import Json
 from ..common.range_input import PageRangeDialog
 from ..common.tooltips import TooltipFilter
 from .model import Result, Settings, adjusted_result
-from .panel import overlay_text
+from .panel import overlay_analysis, overlay_text, preview_legend
 from .model_dialog import ModelDialog
 from .ui_pdf_mainwindow import Ui_OcrWindow
 
@@ -35,6 +35,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self.source: Path | None = None
         self.draft: Path | None = None
         self.applied_transforms: dict[str, list[float]] = {}
+        self.manual_angles: dict[int, float] = {}
         self._workspace: TemporaryDirectory | None = None
         self.dirty = False
         self.suffix = "ocred"
@@ -83,6 +84,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self.close_button.clicked.connect(self._close_pdf)
         self.panel.configure(self.settings)
         self.panel.recognitionChanged.connect(self._settings_changed)
+        self.panel.manualAngleChanged.connect(self._manual_angle_changed)
         self.panel.manageModelsRequested.connect(self._manage_models)
         self.panel.appearanceChanged.connect(self._appearance_changed)
         self.panel.addPagesRequested.connect(self._add_ignored_pages)
@@ -101,9 +103,14 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self.toolbar.stepRequested.connect(lambda step: self.go_page(self.current_page + step))
         self.toolbar.pageRequested.connect(self.go_page)
         self.original = QtWidgets.QCheckBox("Show original")
-        self.original.setToolTip("Show the scan alone, or preview recognized text with blue outlines around connected text groups.")
+        self.original.setToolTip("Hide text outlines and deskew analysis to see the original page.")
         self.original.toggled.connect(self._refresh_preview)
         self.tool_toolbar.addWidget(self.original)
+        self.legend = QtWidgets.QLabel()
+        self.legend.setTextFormat(QtCore.Qt.TextFormat.RichText)
+        self.legend_action = self.tool_toolbar.addWidget(self.legend)
+        self.legend_action.setVisible(False)
+        self.tabs.currentChanged.connect(self._legend_visibility)
         self.text_scope.addItems(["Current page", "All recognized pages"])
         self.text_scope.currentIndexChanged.connect(self._update_text)
         self.text.setReadOnly(True)
@@ -144,6 +151,9 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self.tabs.setTabEnabled(self.tabs.indexOf(self.text_tab), recognize or bool(self.results))
         self.panel.manage_models.setEnabled(idle and recognize)
         self.scan_button.setEnabled(recognize and loaded and idle and self.current_page - 1 not in self.ignored)
+        current_included = loaded and self.current_page - 1 not in self.ignored
+        self.panel.manual_override.setEnabled(current_included)
+        self.panel.manual_angle.setEnabled(current_included and self.panel.manual_override.isChecked())
         included = loaded and len(self.ignored) < self.page_count
         self.ocr_button.setEnabled(idle and included and recognize)
         self.rotate_button.setEnabled(idle and included and self.settings.deskew)
@@ -165,16 +175,27 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
     def _settings_changed(self) -> None:
         settings = self.panel.settings()
         if settings != self.settings:
-            if settings.for_recognition() != self.settings.for_recognition():
+            recognition_changed = settings.for_recognition() != self.settings.for_recognition()
+            if recognition_changed:
                 self.results.clear()
                 if settings.deskew or self.settings.deskew:
                     self.cache.clear()
             self.settings = settings
-            self._update_statuses()
-            self._update_text()
+            if recognition_changed:
+                self._update_statuses()
+                self._update_text()
             self._refresh_preview()
             self._enabled()
             self._preferences()
+
+    def _manual_angle_changed(self) -> None:
+        if self.source is None:
+            return
+        if self.panel.manual_override.isChecked():
+            self.manual_angles[self.current_page] = self.panel.manual_angle.value()
+        else:
+            self.manual_angles.pop(self.current_page, None)
+        self._refresh_preview()
 
     def _appearance_changed(self) -> None:
         self._refresh_preview()
@@ -278,6 +299,11 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             "existing_layer": self.layer_policy,
             "settings": self.settings.to_data(),
             "ignored": Input.format_integer_ranges(Input.merge_integer_ranges(index + 1 for index in self.ignored)) or "none", **request}
+        if self.settings.deskew and self.manual_angles:
+            if request["operation"] == "preview" and self.current_page in self.manual_angles:
+                self._request["manual_angles"] = {str(self.current_page): self.manual_angles[self.current_page]}
+            elif request.get("action") in ("ocr", "rotate"):
+                self._request["manual_angles"] = {str(k): v for k, v in self.manual_angles.items()}
         self.status.setText(f"Working: {request['operation']}...")
         return self.runner.start(self._request)
 
@@ -305,6 +331,8 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self.source = None
         self.draft = None
         self.applied_transforms.clear()
+        self.manual_angles.clear()
+        self.panel.set_manual_angle(None)
         self.dirty = False
         if self._workspace is not None:
             self._workspace.cleanup()
@@ -317,6 +345,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self.panel.ignored_list.clear()
         self.cache.clear()
         self.viewer.clear()
+        self._set_legend("")
         self.navigation.load([], [])
         self.text.clear()
         self.toolbar.set_page_count(0)
@@ -336,11 +365,13 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         if self.runner.blocks_editing or not 1 <= number <= self.page_count:
             return
         self.current_page = number
+        self.panel.set_manual_angle(self.manual_angles.get(number))
         self.toolbar.page_number.setValue(number)
         self.navigation.select_page(number - 1)
         self._update_text()
         if not self._show_cached():
             self.viewer.clear()
+            self._set_legend("")
             self.status.setText(f"Page {number}: waiting for preview...")
             self.timer.start()
         else:
@@ -348,14 +379,26 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self._enabled()
 
     def _preview_key(self) -> tuple:
-        if self.draft or not self.settings.deskew or self.original.isChecked() or self.current_page - 1 in self.ignored:
+        if not self.settings.deskew or self.original.isChecked() or self.current_page - 1 in self.ignored:
             return ()
-        return (self.settings.deskew_method, self.settings.deskew_shift, self.settings.deskew_binary,
-                self.layer_policy, self.current_page in self.results)
+        if self.current_page in self.manual_angles:
+            return ("manual", self.manual_angles[self.current_page], self.settings.deskew_method,
+                    self.settings.deskew_shift, self.settings.deskew_binary)
+        if self.draft and not self.settings.show_deskew_analysis and (self.layer_policy or self.current_page not in self.results):
+            return ()
+        return (*self.settings.deskew_key(), self.layer_policy, self.current_page in self.results)
 
     def _refresh_preview(self, *_args: object) -> None:
         if self.source and not self._show_cached():
             self.timer.start()
+
+    def _legend_visibility(self) -> None:
+        self.legend_action.setVisible(bool(self.legend.text()) and self.tabs.currentWidget() is self.viewer)
+
+    def _set_legend(self, value: str) -> None:
+        if self.legend.text() != value:
+            self.legend.setText(value)
+            self._legend_visibility()
 
     def _show_cached(self, *_args: object) -> bool:
         frame = self.cache.get(self.current_page)
@@ -363,12 +406,19 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             return False
         raw, page_size, _, geometry = frame
         result = self.results.get(self.current_page)
-        if self.original.isChecked() or result is None:
+        if "supporting" in geometry:
+            self._set_legend(preview_legend(self.settings, analysis=True))
+            shown = overlay_analysis(raw, page_size, cast(list[float], geometry["matrix"]),
+                                     cast(list[list[float]], geometry["supporting"]),
+                                     cast(list[list[float]], geometry["excluded"]))
+        elif self.original.isChecked() or result is None or not result.tokens:
+            self._set_legend("")
             shown = raw
         else:
+            self._set_legend(preview_legend(self.settings, analysis=False))
             shown = overlay_text(raw, adjusted_result(result, self.settings), self.panel.preview_font,
-                                 self.panel.color, self.settings, page_size, self.applied_transforms.get(str(self.current_page))
-                                 or cast(list[float] | None, geometry.get("matrix")))
+                                 self.panel.color, self.settings, page_size, cast(list[float] | None, geometry.get("matrix")),
+                                 applied=self.applied_transforms.get(str(self.current_page)))
         assert self.source is not None
         self.viewer.set_pdf_page(shown, self.draft or self.source, self.current_page, self.runner.entry,
                                  "" if self.draft else self.password)
@@ -379,8 +429,18 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             state += " — Deskew applied"
         if "angle" in geometry:
             n = geometry["lines"]
-            state += (f" — Scan skew {float(cast(float, geometry['angle'])):+.2f}° ({n} body lines)"
-                      if n else " — Insufficient consistent body text for deskew")
+            if "manual" in geometry:
+                state += (f" — Manual rotation {float(cast(float, geometry['manual'])):+.2f}°"
+                          if geometry["manual"] else " — Deskew skipped on this page (manual 0°)")
+            elif n:
+                estimate = float(cast(float, geometry.get("estimated_angle", geometry["angle"])))
+                state += f" — Scan skew {estimate:+.2f}° ({n} supporting lines)"
+                if estimate and not geometry["angle"]:
+                    state += " — Below minimum angle"
+            elif result is None and not self.layer_policy:
+                state += " — Try OCR on this page to estimate skew."
+            else:
+                state += " — Insufficient consistent body text for deskew"
             if geometry["angle"]:
                 state += " — Preview only. Click Deskew to apply." if self.layer_policy else " — Preview only. Run OCR or Deskew to apply."
         self.status.setText(f"Page {self.current_page} / {self.page_count} — {state}")
@@ -394,8 +454,9 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             self.timer.start()
             return
         if not self._show_cached():
+            key = self._preview_key()
             self._start({"operation": "preview", "page": self.current_page, "pixel_buffer": self.preview_buffer.name,
-                         "original": self.draft is not None or self.original.isChecked(), "preview_key": list(self._preview_key())})
+                         "original": not key, "preview_key": list(key)})
 
     def _scan(self) -> None:
         if self.source is not None and not self.layer_policy and self.current_page - 1 not in self.ignored:
@@ -491,10 +552,11 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             pixmap = self.preview_buffer.read(int(cast(int, message["width"])), int(cast(int, message["height"])))
             page_size = QtCore.QSizeF(float(cast(float, message["page_width"])), float(cast(float, message["page_height"])))
             key = tuple(cast(list, self._request.get("preview_key", [])))
-            geometry = {k: message[k] for k in ("angle", "matrix", "lines") if k in message}
+            fields = ("angle", "matrix", "lines", "manual", "supporting", "excluded", "estimated_angle")
+            geometry = {k: message[k] for k in fields if k in message}
             self.cache.put(number, (pixmap, page_size, key, geometry))
             if not self._show_cached():
-                self.timer.start(0)
+                self.timer.start()
         elif kind == "recognized":
             self._store_result(message)
             QtWidgets.QApplication.alert(self)
@@ -507,6 +569,9 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             self.draft = Path(str(message["path"]))
             if action != "normalize":
                 self.applied_transforms = cast(dict[str, list[float]], message["transforms"])
+            if self._request.get("manual_angles"):
+                # The working copy now includes those rotations. Leave skipped pages pending.
+                self.manual_angles = {n: v for n, v in self.manual_angles.items() if n - 1 in self.ignored}
             if previous:
                 previous.unlink(missing_ok=True)
             self.dirty = True

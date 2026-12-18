@@ -18,8 +18,8 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
 from PySide6.QtWidgets import (QApplication, QCheckBox, QFormLayout, QFrame,
     QGridLayout, QGroupBox, QHeaderView, QLabel,
     QListWidget, QListWidgetItem, QPushButton, QScrollArea,
-    QSizePolicy, QSpacerItem, QTabWidget, QTreeWidget,
-    QTreeWidgetItem, QVBoxLayout, QWidget)
+    QSizePolicy, QSpacerItem, QTabWidget, QToolButton,
+    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from utils.qt_widgets import (NoWheelComboBox, NoWheelDoubleSpinBox, NoWheelSpinBox)
 
@@ -313,6 +313,81 @@ class Ui_SettingsPanel(object):
 
         self.anchors_form.setWidget(5, QFormLayout.FieldRole, self.height_tolerance)
 
+        self.grouping_toggle = QToolButton(self.anchors_group)
+        self.grouping_toggle.setObjectName(u"grouping_toggle")
+        self.grouping_toggle.setCheckable(True)
+        self.grouping_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.grouping_toggle.setAutoRaise(True)
+        self.grouping_toggle.setArrowType(Qt.RightArrow)
+
+        self.anchors_form.setWidget(6, QFormLayout.SpanningRole, self.grouping_toggle)
+
+        self.grouping_options = QWidget(self.anchors_group)
+        self.grouping_options.setObjectName(u"grouping_options")
+        self.grouping_options_form = QFormLayout(self.grouping_options)
+        self.grouping_options_form.setObjectName(u"grouping_options_form")
+        self.grouping_options_form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        self.grouping_options_form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        self.grouping_options_form.setContentsMargins(0, 0, 0, 0)
+        self.grouping_note = QLabel(self.grouping_options)
+        self.grouping_note.setObjectName(u"grouping_note")
+        self.grouping_note.setWordWrap(True)
+
+        self.grouping_options_form.setWidget(0, QFormLayout.SpanningRole, self.grouping_note)
+
+        self.max_line_spacing_label = QLabel(self.grouping_options)
+        self.max_line_spacing_label.setObjectName(u"max_line_spacing_label")
+
+        self.grouping_options_form.setWidget(1, QFormLayout.LabelRole, self.max_line_spacing_label)
+
+        self.max_line_spacing = NoWheelDoubleSpinBox(self.grouping_options)
+        self.max_line_spacing.setObjectName(u"max_line_spacing")
+
+        self.grouping_options_form.setWidget(1, QFormLayout.FieldRole, self.max_line_spacing)
+
+        self.max_indent_label = QLabel(self.grouping_options)
+        self.max_indent_label.setObjectName(u"max_indent_label")
+
+        self.grouping_options_form.setWidget(2, QFormLayout.LabelRole, self.max_indent_label)
+
+        self.max_indent = NoWheelDoubleSpinBox(self.grouping_options)
+        self.max_indent.setObjectName(u"max_indent")
+
+        self.grouping_options_form.setWidget(2, QFormLayout.FieldRole, self.max_indent)
+
+        self.max_direction_difference_label = QLabel(self.grouping_options)
+        self.max_direction_difference_label.setObjectName(u"max_direction_difference_label")
+
+        self.grouping_options_form.setWidget(3, QFormLayout.LabelRole, self.max_direction_difference_label)
+
+        self.max_direction_difference = NoWheelDoubleSpinBox(self.grouping_options)
+        self.max_direction_difference.setObjectName(u"max_direction_difference")
+
+        self.grouping_options_form.setWidget(3, QFormLayout.FieldRole, self.max_direction_difference)
+
+        self.detect_tables = QCheckBox(self.grouping_options)
+        self.detect_tables.setObjectName(u"detect_tables")
+
+        self.grouping_options_form.setWidget(4, QFormLayout.SpanningRole, self.detect_tables)
+
+        self.min_column_gap_label = QLabel(self.grouping_options)
+        self.min_column_gap_label.setObjectName(u"min_column_gap_label")
+
+        self.grouping_options_form.setWidget(5, QFormLayout.LabelRole, self.min_column_gap_label)
+
+        self.min_column_gap = NoWheelDoubleSpinBox(self.grouping_options)
+        self.min_column_gap.setObjectName(u"min_column_gap")
+
+        self.grouping_options_form.setWidget(5, QFormLayout.FieldRole, self.min_column_gap)
+
+        self.reset_grouping = QPushButton(self.grouping_options)
+        self.reset_grouping.setObjectName(u"reset_grouping")
+
+        self.grouping_options_form.setWidget(6, QFormLayout.SpanningRole, self.reset_grouping)
+
+
+        self.anchors_form.setWidget(7, QFormLayout.SpanningRole, self.grouping_options)
+
 
         self.layout_layout.addWidget(self.anchors_group)
 
@@ -342,6 +417,117 @@ class Ui_SettingsPanel(object):
         self.deskew_binary.setObjectName(u"deskew_binary")
 
         self.deskew_form.setWidget(2, QFormLayout.SpanningRole, self.deskew_binary)
+
+        self.deskew_toggle = QToolButton(self.deskew)
+        self.deskew_toggle.setObjectName(u"deskew_toggle")
+        self.deskew_toggle.setCheckable(True)
+        self.deskew_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.deskew_toggle.setAutoRaise(True)
+        self.deskew_toggle.setArrowType(Qt.RightArrow)
+
+        self.deskew_form.setWidget(3, QFormLayout.SpanningRole, self.deskew_toggle)
+
+        self.deskew_options = QWidget(self.deskew)
+        self.deskew_options.setObjectName(u"deskew_options")
+        self.deskew_options_form = QFormLayout(self.deskew_options)
+        self.deskew_options_form.setObjectName(u"deskew_options_form")
+        self.deskew_options_form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        self.deskew_options_form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        self.deskew_options_form.setContentsMargins(0, 0, 0, 0)
+        self.deskew_min_angle_label = QLabel(self.deskew_options)
+        self.deskew_min_angle_label.setObjectName(u"deskew_min_angle_label")
+
+        self.deskew_options_form.setWidget(0, QFormLayout.LabelRole, self.deskew_min_angle_label)
+
+        self.deskew_min_angle = NoWheelDoubleSpinBox(self.deskew_options)
+        self.deskew_min_angle.setObjectName(u"deskew_min_angle")
+
+        self.deskew_options_form.setWidget(0, QFormLayout.FieldRole, self.deskew_min_angle)
+
+        self.deskew_max_angle_label = QLabel(self.deskew_options)
+        self.deskew_max_angle_label.setObjectName(u"deskew_max_angle_label")
+
+        self.deskew_options_form.setWidget(1, QFormLayout.LabelRole, self.deskew_max_angle_label)
+
+        self.deskew_max_angle = NoWheelDoubleSpinBox(self.deskew_options)
+        self.deskew_max_angle.setObjectName(u"deskew_max_angle")
+
+        self.deskew_options_form.setWidget(1, QFormLayout.FieldRole, self.deskew_max_angle)
+
+        self.deskew_min_lines_label = QLabel(self.deskew_options)
+        self.deskew_min_lines_label.setObjectName(u"deskew_min_lines_label")
+
+        self.deskew_options_form.setWidget(2, QFormLayout.LabelRole, self.deskew_min_lines_label)
+
+        self.deskew_min_lines = NoWheelSpinBox(self.deskew_options)
+        self.deskew_min_lines.setObjectName(u"deskew_min_lines")
+
+        self.deskew_options_form.setWidget(2, QFormLayout.FieldRole, self.deskew_min_lines)
+
+        self.deskew_tolerance_label = QLabel(self.deskew_options)
+        self.deskew_tolerance_label.setObjectName(u"deskew_tolerance_label")
+
+        self.deskew_options_form.setWidget(3, QFormLayout.LabelRole, self.deskew_tolerance_label)
+
+        self.deskew_tolerance = NoWheelDoubleSpinBox(self.deskew_options)
+        self.deskew_tolerance.setObjectName(u"deskew_tolerance")
+
+        self.deskew_options_form.setWidget(3, QFormLayout.FieldRole, self.deskew_tolerance)
+
+        self.deskew_agreement_label = QLabel(self.deskew_options)
+        self.deskew_agreement_label.setObjectName(u"deskew_agreement_label")
+
+        self.deskew_options_form.setWidget(4, QFormLayout.LabelRole, self.deskew_agreement_label)
+
+        self.deskew_agreement = NoWheelSpinBox(self.deskew_options)
+        self.deskew_agreement.setObjectName(u"deskew_agreement")
+
+        self.deskew_options_form.setWidget(4, QFormLayout.FieldRole, self.deskew_agreement)
+
+        self.deskew_exclude_regions = QCheckBox(self.deskew_options)
+        self.deskew_exclude_regions.setObjectName(u"deskew_exclude_regions")
+
+        self.deskew_options_form.setWidget(5, QFormLayout.SpanningRole, self.deskew_exclude_regions)
+
+        self.show_deskew_analysis = QCheckBox(self.deskew_options)
+        self.show_deskew_analysis.setObjectName(u"show_deskew_analysis")
+
+        self.deskew_options_form.setWidget(6, QFormLayout.SpanningRole, self.show_deskew_analysis)
+
+        self.analysis_note = QLabel(self.deskew_options)
+        self.analysis_note.setObjectName(u"analysis_note")
+        self.analysis_note.setWordWrap(True)
+
+        self.deskew_options_form.setWidget(7, QFormLayout.SpanningRole, self.analysis_note)
+
+        self.manual_override = QCheckBox(self.deskew_options)
+        self.manual_override.setObjectName(u"manual_override")
+
+        self.deskew_options_form.setWidget(8, QFormLayout.SpanningRole, self.manual_override)
+
+        self.manual_angle_label = QLabel(self.deskew_options)
+        self.manual_angle_label.setObjectName(u"manual_angle_label")
+
+        self.deskew_options_form.setWidget(9, QFormLayout.LabelRole, self.manual_angle_label)
+
+        self.manual_angle = NoWheelDoubleSpinBox(self.deskew_options)
+        self.manual_angle.setObjectName(u"manual_angle")
+
+        self.deskew_options_form.setWidget(9, QFormLayout.FieldRole, self.manual_angle)
+
+        self.manual_note = QLabel(self.deskew_options)
+        self.manual_note.setObjectName(u"manual_note")
+        self.manual_note.setWordWrap(True)
+
+        self.deskew_options_form.setWidget(10, QFormLayout.SpanningRole, self.manual_note)
+
+        self.reset_deskew = QPushButton(self.deskew_options)
+        self.reset_deskew.setObjectName(u"reset_deskew")
+
+        self.deskew_options_form.setWidget(11, QFormLayout.SpanningRole, self.reset_deskew)
+
+
+        self.deskew_form.setWidget(4, QFormLayout.SpanningRole, self.deskew_options)
 
 
         self.layout_layout.addWidget(self.deskew)
@@ -470,7 +656,17 @@ class Ui_SettingsPanel(object):
         self.grouping_label.setBuddy(self.text_grouping)
         self.spacing_label.setBuddy(self.text_spacing)
         self.height_tolerance_label.setBuddy(self.height_tolerance)
+        self.max_line_spacing_label.setBuddy(self.max_line_spacing)
+        self.max_indent_label.setBuddy(self.max_indent)
+        self.max_direction_difference_label.setBuddy(self.max_direction_difference)
+        self.min_column_gap_label.setBuddy(self.min_column_gap)
         self.deskew_method_label.setBuddy(self.deskew_method)
+        self.deskew_min_angle_label.setBuddy(self.deskew_min_angle)
+        self.deskew_max_angle_label.setBuddy(self.deskew_max_angle)
+        self.deskew_min_lines_label.setBuddy(self.deskew_min_lines)
+        self.deskew_tolerance_label.setBuddy(self.deskew_tolerance)
+        self.deskew_agreement_label.setBuddy(self.deskew_agreement)
+        self.manual_angle_label.setBuddy(self.manual_angle)
         self.contrast_label.setBuddy(self.contrast)
         self.contrast_clip_label.setBuddy(self.contrast_clip)
         self.denoise_label.setBuddy(self.denoise)
@@ -515,10 +711,31 @@ class Ui_SettingsPanel(object):
         self.grouping_label.setText(QCoreApplication.translate("SettingsPanel", u"Connect text by", None))
         self.spacing_label.setText(QCoreApplication.translate("SettingsPanel", u"PDF text spacing", None))
         self.height_tolerance_label.setText(QCoreApplication.translate("SettingsPanel", u"Line height tolerance", None))
+        self.grouping_toggle.setText(QCoreApplication.translate("SettingsPanel", u"Advanced text grouping", None))
+        self.grouping_note.setText(QCoreApplication.translate("SettingsPanel", u"Spacing, indentation and column gaps use the detected line height as one unit.", None))
+        self.max_line_spacing_label.setText(QCoreApplication.translate("SettingsPanel", u"Max line spacing", None))
+        self.max_indent_label.setText(QCoreApplication.translate("SettingsPanel", u"Max indentation", None))
+        self.max_direction_difference_label.setText(QCoreApplication.translate("SettingsPanel", u"Max direction difference", None))
+        self.detect_tables.setText(QCoreApplication.translate("SettingsPanel", u"Detect tables", None))
+        self.min_column_gap_label.setText(QCoreApplication.translate("SettingsPanel", u"Min column gap", None))
+        self.reset_grouping.setText(QCoreApplication.translate("SettingsPanel", u"Reset grouping defaults", None))
         self.deskew.setTitle(QCoreApplication.translate("SettingsPanel", u"Deskew pages from text lines", None))
         self.deskew_method_label.setText(QCoreApplication.translate("SettingsPanel", u"Method", None))
         self.deskew_shift.setText(QCoreApplication.translate("SettingsPanel", u"Shift content to reduce clipping", None))
         self.deskew_binary.setText(QCoreApplication.translate("SettingsPanel", u"Binarize rebuilt image", None))
+        self.deskew_toggle.setText(QCoreApplication.translate("SettingsPanel", u"Advanced deskew", None))
+        self.deskew_min_angle_label.setText(QCoreApplication.translate("SettingsPanel", u"Min skew angle", None))
+        self.deskew_max_angle_label.setText(QCoreApplication.translate("SettingsPanel", u"Max skew angle", None))
+        self.deskew_min_lines_label.setText(QCoreApplication.translate("SettingsPanel", u"Min supporting lines", None))
+        self.deskew_tolerance_label.setText(QCoreApplication.translate("SettingsPanel", u"Angle tolerance", None))
+        self.deskew_agreement_label.setText(QCoreApplication.translate("SettingsPanel", u"Min agreement", None))
+        self.deskew_exclude_regions.setText(QCoreApplication.translate("SettingsPanel", u"Exclude tables and figures", None))
+        self.show_deskew_analysis.setText(QCoreApplication.translate("SettingsPanel", u"Show deskew analysis", None))
+        self.analysis_note.setText(QCoreApplication.translate("SettingsPanel", u"Green lines show supporting text. Orange outlines mark excluded regions.", None))
+        self.manual_override.setText(QCoreApplication.translate("SettingsPanel", u"Manual angle for this page", None))
+        self.manual_angle_label.setText(QCoreApplication.translate("SettingsPanel", u"Clockwise rotation", None))
+        self.manual_note.setText(QCoreApplication.translate("SettingsPanel", u"Positive rotates clockwise. Negative rotates counterclockwise. Zero skips deskew on this page.", None))
+        self.reset_deskew.setText(QCoreApplication.translate("SettingsPanel", u"Reset deskew defaults", None))
         self.normalize_rotation.setText(QCoreApplication.translate("SettingsPanel", u"Set PDF page rotation to 0\u00b0", None))
 #if QT_CONFIG(tooltip)
         self.normalize_rotation.setToolTip(QCoreApplication.translate("SettingsPanel", u"Keep the displayed orientation and OCR text while moving the page rotation into the content. Applies to included pages and can fix text selection in Readest.", None))

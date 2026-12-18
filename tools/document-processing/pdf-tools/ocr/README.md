@@ -161,8 +161,8 @@ declares `opencv-python-headless`. Avoid installing competing OpenCV wheels over
 one another; when reusing OpenCV, install RapidOCR with `--no-deps` and provide
 its other declared dependencies. The project retains its existing OpenCV choice.
 
-Recognition parameters and preview font/color are saved in the `ocr` section of
-`config-pdf-tools.yaml`. Ignore ranges, PDF passwords, results and page pixels are
+Recognition, grouping, automatic deskew and preview settings are saved in the `ocr` section of
+`config-pdf-tools.yaml`. Manual angles, ignore ranges, PDF passwords, results and page pixels are
 not persisted. Opening a PDF with invisible OCR offers **Keep OCR layer** or **Clear OCR**.
 Keeping the layer enables deskew from the existing text geometry and disables recognition.
 Clearing removes invisible or fully transparent text from every page, including ignored pages.
@@ -173,7 +173,9 @@ or run new OCR on the included pages. Visible native text is masked during recog
 body lines of similar size and orientation. When there are too few long lines, an aligned
 column of at least 12 distinct short rows spanning a fifth of the page can supply the angle,
 as on a contents page. Both estimates use text positions on the page and work without PDF bookmarks.
-Isolated labels and detected grid or illustration regions are excluded.
+Isolated labels and text in detected grids or illustrations are excluded by default.
+Page rules and hollow frames around paragraphs leave the enclosed text
+eligible for deskew.
 Pages with insufficient agreement are left in place.
 The estimate depends on the tilt encoded in the OCR geometry. Existing layers with perfectly
 horizontal baselines cannot describe the actual tilt of a scan.
@@ -183,9 +185,30 @@ The intermediate render is limited to 32 megapixels. Binarization is optional.
 **Shift content to reduce clipping** translates significant ink toward the fixed page bounds,
 discounting isolated specks. Ignored pages are skipped by deskew and OCR.
 
+**Advanced deskew** controls which text contributes to the angle. The default
+minimum is three supporting lines. Lines more than 12° from horizontal or
+vertical are ignored. At least 65% of the eligible line length in the dominant
+direction must fall within 0.7° of the weighted median. Corrections smaller
+than 0.05° are skipped. Turn off **Exclude tables and figures** to let text
+inside those regions contribute.
+
+**Show deskew analysis** replaces the recognition overlay with green lines
+through supporting text and dashed orange outlines around excluded areas.
+For an image-only page, run **Try OCR on this page** first. An existing text
+layer can supply the lines directly. Analysis marks appear only in the preview.
+
+**Manual angle for this page** overrides automatic estimation, including its
+angle limits. Enter a correction from −30° to +30° (positive clockwise).
+Use 0° to leave the page untouched by deskew, or uncheck the override to
+restore automatic estimation. You can set several pages before applying
+**Deskew** or **Run OCR**. Each applied override clears to avoid rotating
+the same page twice. Resetting advanced deskew clears the current page's
+override and restores automatic detection defaults. Closing the PDF discards
+all pending overrides.
+
 Results are cached per page for the active recognition settings. Changing OCR,
-tiling or preprocessing parameters clears them; changing anchor margins, overlay
-appearance or ignored pages does not. Pause/Stop
+tiling or preprocessing parameters clears them. Changing grouping, deskew,
+anchor margins, preview appearance or ignored pages reuses recognition. Pause/Stop
 take effect between inference calls/pages and while inserting anchors. Completed
 page results remain available after stopping. Native inference must finish its
 current call. Model downloads have chunk-level checkpoints. The [preview
@@ -244,8 +267,11 @@ Under **Layout → Text anchors**, **Connect text by** defaults to **Page body**
 Each detected line is a continuous PDF string or positioned text array. Compatible
 lines share a text object in reading order, with their own baseline and position.
 Body grouping follows aligned, similarly sized lines within each column and can
-continue across paragraph indents. Runs of at least three horizontally aligned
-rows of short, separated cells are copied row by row to preserve their associations.
+continue across paragraph indents. Three or more aligned rows of short cells
+usually copy row by row. When a wide gap separates two columns of closely
+spaced text, each column reads from top to bottom. This keeps captions beside
+different illustrations separate. Narrow labels and numeric values still
+favor row-by-row copying.
 Rotated figure and axis labels keep their detected reading direction. A label
 with a different baseline can occur between body lines or table cells without
 splitting the paragraph or breaking the row pairing.
@@ -255,14 +281,25 @@ much detected height can differ from the first line of a block (default 20%).
 Line height estimates type size in scans. Tables, side notes and complex columns
 can require a different grouping. Readers determine the clipboard's line breaks.
 
+**Advanced text grouping** measures line spacing, indentation and column gaps
+in line heights. **Page body** allows a distance of 3.5 between line starts
+and a right indent of 3. **Paragraph** defaults to 1.7 and 0.65. Each mode
+remembers its own values. The maximum change in reading direction defaults
+to 10°. **Min column gap** defaults to 4. Reduce it if short captions are
+being paired across a gutter. Turn off **Detect tables** to read aligned
+fields down their columns. **Reset grouping defaults** resets both modes
+and the line height tolerance.
+
 **PDF text spacing** defaults to **Maximum compression**, fitting each complete
 line between its detected endpoints. This keeps the fewest positioning commands;
 individual glyphs in an irregularly spaced line can drift. **Adaptive** corrects
 accumulated drift, and **Precise positions** adjusts toward each detected token
 start. Forward adjustments are limited to avoid synthetic spaces on copy.
 Changing any of these export settings reuses cached OCR. The colored preview
-shows the text at its detection anchors and outlines each connected group in
-blue. Each outline follows the text direction and the start and end of each
+shows the text at its detection anchors. Blue outlines mark multi-line text
+blocks, teal outlines mark single lines and purple outlines mark table rows.
+The toolbar legend follows the selected grouping mode.
+Each outline follows the text direction and the start and end of each
 line, leaving paragraph indents and short final lines visible. It updates when the grouping,
 height tolerance or anchor margins change. **Show original** hides both overlays.
 To rebuild a previously exported layer, clear it and run OCR again.

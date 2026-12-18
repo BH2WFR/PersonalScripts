@@ -15,11 +15,26 @@ from ..common.worker_io import run_output, save_draft
 from ..common.task_control import Cancelled, TaskControl
 from .backend import Recognizer
 from .engine import TextLayer, recognition_image
-from .model import Result, Settings, adjusted_result
+from .model import MANUAL_ANGLE_LIMIT, Result, Settings, adjusted_result
 from . import models
-from .deskew import correction
+from .deskew import DeskewAnalysis, correction, rotation_matrix
 from .page_transform import (apply_page, clear_hidden_text, has_hidden_text, normalize_page_rotation,
                              remap_rotation_destinations)
+
+
+def _manual_angles(data: Json, page_count: int) -> dict[int, float]:
+    """Validate transient clockwise corrections keyed by one-based physical page."""
+    if not isinstance(data, dict):
+        raise ValueError("Manual angles must be a page mapping.")
+    angles: dict[int, float] = {}
+    for key, value in data.items():
+        if not key.isdecimal() or not 1 <= int(key) <= page_count:
+            raise ValueError("Invalid page for manual deskew.")
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not -MANUAL_ANGLE_LIMIT <= value <= MANUAL_ANGLE_LIMIT):
+            raise ValueError("Manual deskew angle is outside the allowed range.")
+        angles[int(key) - 1] = float(value)
+    return angles
 
 
 class Worker:
@@ -60,15 +75,20 @@ class Worker:
             self.results[index] = result
         return self.results[index]
 
-    def _rotation(self, index: int, *, existing_only: bool, allow_ocr: bool) -> tuple[float, pymupdf.Matrix, int]:
+    def _rotation(self, index: int, *, existing_only: bool, allow_ocr: bool,
+                  manual: float | None = None, analysis: DeskewAnalysis | None = None) -> tuple[float, pymupdf.Matrix, int]:
         """Prefer existing body lines. Preview may reuse recognition but never starts it."""
         assert self.source is not None and self.settings is not None
         page = self.source[index]
-        native = correction(page, None, self.settings.deskew_shift, self.control.checkpoint)
+        if manual is not None:
+            return -manual, rotation_matrix(page, manual, self.settings.deskew_shift), 0
+        native = correction(page, None, self.settings.deskew_shift, self.control.checkpoint,
+                            settings=self.settings, analysis=analysis)
         if existing_only or native[2]:
             return native
         result = self.recognize(index) if allow_ocr else self.results.get(index)
-        return (correction(page, result, self.settings.deskew_shift, self.control.checkpoint)
+        return (correction(page, result, self.settings.deskew_shift, self.control.checkpoint,
+                           settings=self.settings, analysis=analysis)
                 if result is not None else native)
 
     def run(self, request: dict[str, Json]) -> dict[str, Json]:
@@ -155,13 +175,24 @@ class Worker:
         if not 1 <= number <= source.page_count:
             raise ValueError("Page number is outside this PDF.")
         ignored = set(Input.parse_index_ranges(str(request.get("ignored", "none")) or "none", item_count=source.page_count))
+        manual = _manual_angles(request.get("manual_angles", {}), source.page_count)
         if operation == "preview":
             page = source[number - 1]
             geometrical: dict[str, Json] = {}
             matrix = pymupdf.Matrix(pymupdf.Identity)
             if settings.deskew and not request.get("original") and number - 1 not in ignored:
-                angle, matrix, lines = self._rotation(number - 1, existing_only=bool(policy), allow_ocr=False)
+                override = manual.get(number - 1)
+                analysis = DeskewAnalysis() if settings.show_deskew_analysis and override is None else None
+                angle, matrix, lines = self._rotation(number - 1, existing_only=bool(policy), allow_ocr=False,
+                                                      manual=override, analysis=analysis)
                 geometrical = {"angle": angle, "lines": lines, "matrix": list(matrix[:])}
+                if override is not None:
+                    geometrical["manual"] = override
+                if analysis is not None:
+                    geometrical["supporting"] = cast(Json, analysis.supporting)
+                    geometrical["excluded"] = cast(Json, analysis.excluded)
+                    if analysis.estimated_angle is not None:
+                        geometrical["estimated_angle"] = analysis.estimated_angle
             if matrix != pymupdf.Identity:
                 with pymupdf.open() as preview:
                     preview.insert_pdf(source, from_page=number-1, to_page=number-1)
@@ -228,7 +259,8 @@ class Worker:
                         count += layer.write(page, adjusted_result(self.results[index], settings), self.control.checkpoint)
                     if deskew:
                         # Estimate on the untouched input, then move scan and newly written text together.
-                        angle, matrix, _ = self._rotation(index, existing_only=bool(policy), allow_ocr=True)
+                        angle, matrix, _ = self._rotation(index, existing_only=bool(policy), allow_ocr=True,
+                                                          manual=manual.get(index))
                         if angle:
                             apply_page(page, matrix, settings)
                             transforms[str(index + 1)] = list(matrix[:])

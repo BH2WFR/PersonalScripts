@@ -2,13 +2,15 @@
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from itertools import chain, pairwise
+from math import cos, hypot, radians
 
 import numpy as np
 
 from .model import Result, Settings, Token
 
 
-_PARALLEL_COSINE = .985  # Allow about ten degrees of local baseline variation.
+_WRAP_STEP = 1.7  # Column evidence stays independent of paragraph break preferences.
 
 
 @dataclass
@@ -21,6 +23,12 @@ class TextLine:
     direction: np.ndarray
     height: float
     offsets: np.ndarray  # Token starts as fractions of the line width.
+
+
+class TableRow(list[TextLine]):
+    """Cells explicitly paired by the layout pass, in PDF copy order."""
+
+    __slots__ = ()
 
 
 def _recognized_rows(result: Result) -> Iterator[tuple[str, tuple[Token, ...]]]:
@@ -88,22 +96,30 @@ def text_blocks(lines: Iterator[TextLine], settings: Settings) -> list[list[Text
         return [[line] for line in ordered]
     blocks: list[list[TextLine]] = []
     start = 0
-    horizontal = [(index, line) for index, line in enumerate(ordered) if line.direction[0] > _PARALLEL_COSINE]
-    for first, end, rows in _table_rows([line for _, line in horizontal]):
-        blocks.extend(_body_blocks(ordered[start:horizontal[first][0]], settings))
+    parallel = cos(radians(settings.max_direction_difference))
+    horizontal = [index for index, line in enumerate(ordered) if line.direction[0] >= parallel]
+    for first, end, rows in _table_candidates([ordered[i] for i in horizontal]):
+        if not settings.detect_tables or _has_text_columns(rows, settings.min_column_gap):
+            # Keep indented first lines and short tails in the surrounding body flow.
+            # Restore left-to-right order without moving interleaved rotated labels.
+            for index, line in enumerate(chain.from_iterable(rows), first):
+                ordered[horizontal[index]] = line
+            continue
+        blocks.extend(_body_blocks(ordered[start:horizontal[first]], settings, parallel))
         for row in rows:
             # A rotated label detected between two cells keeps its own position
             # and text object, while the cells remain adjacent in copy order.
-            row_start = horizontal[first][0]
+            row_start = horizontal[first]
             first += len(row)
-            start = horizontal[first][0] if first < end else horizontal[first - 1][0] + 1
-            blocks.append(row)
-            blocks.extend([label] for label in ordered[row_start:start] if label.direction[0] <= _PARALLEL_COSINE)
-    blocks.extend(_body_blocks(ordered[start:], settings))
+            start = horizontal[first] if first < end else horizontal[first - 1] + 1
+            blocks.append(TableRow(row))
+            if start - row_start > len(row):
+                blocks.extend([label] for label in ordered[row_start:start] if label.direction[0] < parallel)
+    blocks.extend(_body_blocks(ordered[start:], settings, parallel))
     return blocks
 
 
-def _table_rows(lines: list[TextLine]) -> Iterator[tuple[int, int, list[list[TextLine]]]]:
+def _table_candidates(lines: list[TextLine]) -> Iterator[tuple[int, int, list[list[TextLine]]]]:
     """Find repeated rows of short, separated cells sharing left or right column edges."""
     run: list[list[TextLine]] = []
     first = index = 0
@@ -112,10 +128,12 @@ def _table_rows(lines: list[TextLine]) -> Iterator[tuple[int, int, list[list[Tex
         anchor = lines[index]
         while end < len(lines) and abs(lines[end].start[1] - anchor.start[1]) <= .4 * anchor.height:
             end += 1
-        row = sorted(lines[index:end], key=lambda cell: cell.start[0])
+        row = lines[index:end]
+        if len(row) > 1:
+            row.sort(key=lambda cell: cell.start[0])
         compact = (len(row) >= 2 and all(cell.across[0] <= 7 * cell.height for cell in row) and
                    all(b.start[0] - (a.start[0] + a.across[0]) >= min(a.height, b.height)
-                       for a, b in zip(row, row[1:])))
+                       for a, b in pairwise(row)))
         if run:
             prev = run[-1][0]
             aligned = (compact and len(row) == len(run[0])
@@ -136,44 +154,70 @@ def _table_rows(lines: list[TextLine]) -> Iterator[tuple[int, int, list[list[Tex
         yield first, index, run
 
 
-def _body_blocks(lines: list[TextLine], settings: Settings) -> list[list[TextLine]]:
-    blocks: list[list[TextLine]] = []
-    active: list[list[TextLine]] = []
+def _wraps_to(upper: TextLine, lower: TextLine) -> bool:
+    """Check the line before a wrap, so a short final line need not fill the column."""
+    return (upper.across[0] >= 2.5 * upper.height
+            and .4 * upper.height <= lower.start[1] - upper.start[1] <= _WRAP_STEP * upper.height
+            and any(map(str.isalpha, upper.text)))
+
+
+def _has_text_columns(rows: list[list[TextLine]], min_gap: float) -> bool:
+    """Require a wide gutter and wrapped text at each boundary for most row transitions."""
+    for col in range(1, len(rows[0])):
+        # A wide gap within a larger table must not detach adjacent data fields.
+        needed = (len(rows) - 1) // 2 + 1
+        for i, (row, following) in enumerate(pairwise(rows), 2):
+            left, right = row[col - 1], row[col]
+            gap = right.start[0] - left.start[0] - left.across[0]
+            if (gap >= min_gap * max(left.height, right.height)
+                    and _wraps_to(left, following[col - 1]) and _wraps_to(right, following[col])):
+                needed -= 1
+                if not needed:
+                    break
+            elif needed > len(rows) - i:
+                return False
+    return True
+
+
+def _body_blocks(lines: list[TextLine], settings: Settings, parallel: float) -> list[list[TextLine]]:
+    """Append paragraphs to their own column until a spanning line closes it."""
+    columns: list[list[list[TextLine]]] = []
+    active: list[list[list[TextLine]]] = []
+    paragraph = settings.text_grouping == "paragraph"
+    max_step = settings.paragraph_line_spacing if paragraph else settings.body_line_spacing
+    max_indent = settings.paragraph_indent if paragraph else settings.body_indent
     for line in lines:
         continuation = None
         intersecting: list[int] = []
         for index in range(len(active) - 1, -1, -1):
-            block = active[index]
+            block = active[index][-1]
             previous = block[-1]
-            if previous.direction @ line.direction <= _PARALLEL_COSINE:
+            dx, dy = previous.direction[0], previous.direction[1]
+            if dx * line.direction[0] + dy * line.direction[1] < parallel:
                 continue  # A crossing axis label cannot end a differently oriented paragraph.
-            delta = line.start - previous.start
-            indent = float(delta @ previous.direction)
-            width = float(np.linalg.norm(previous.across))
-            end = indent + float(line.across @ previous.direction)
-            if max(indent, end) <= 0 or min(indent, end) >= width:
+            # Project onto the previous baseline without allocating vectors for each pair.
+            x = line.start[0] - previous.start[0]
+            y = line.start[1] - previous.start[1]
+            indent = x * dx + y * dy
+            end = indent + line.across[0] * dx + line.across[1] * dy
+            if end <= 0 or indent >= hypot(previous.across[0], previous.across[1]):
                 continue  # A neighboring column can continue independently.
             intersecting.append(index)
-            normal = np.array([-previous.direction[1], previous.direction[0]])
-            gap = float(delta @ normal)
+            gap = y * dx - x * dy
             h = previous.height
-            paragraph = settings.text_grouping == "paragraph"
             if (abs(line.height - block[0].height) <= block[0].height * settings.height_tolerance / 100
-                    and .4 * h <= gap <= (1.7 if paragraph else 3.5) * h
-                    and -3 * h <= indent <= (.65 if paragraph else 3) * h):
+                    and .4 * h <= gap <= max_step * h
+                    and -3 * h <= indent <= max_indent * h):
                 continuation = block
-        if len(intersecting) > 1:
-            continuation = None  # A spanning heading closes the columns above it.
-        if continuation is None:
-            insertion = len(blocks)
-            if len(intersecting) == 1 and len(active) > 1:
-                predecessor = active[intersecting[0]]
-                insertion = next(i + 1 for i, block in enumerate(blocks) if block is predecessor)
-            for index in intersecting:
-                active.pop(index)
-            block = [line]
-            blocks.insert(insertion, block)
-            active.append(block)
-        else:
-            continuation.append(line)
-    return blocks
+        if len(intersecting) == 1:
+            if continuation is None:
+                active[intersecting[0]].append([line])
+            else:
+                continuation.append(line)
+            continue
+        for index in intersecting:
+            active.pop(index)
+        column = [[line]]
+        columns.append(column)
+        active.append(column)
+    return list(chain.from_iterable(columns))

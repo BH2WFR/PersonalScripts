@@ -397,6 +397,34 @@ Recognition and preprocessing changes clear results. PDF text layout and preview
          </widget>
         </item>
         <item row="5" column="1"><widget class="NoWheelSpinBox" name="height_tolerance" /></item>
+        <item row="6" column="0" colspan="2"><widget class="QToolButton" name="grouping_toggle">
+         <property name="text"><string>Advanced text grouping</string></property>
+         <property name="checkable"><bool>true</bool></property>
+         <property name="toolButtonStyle"><enum>Qt::ToolButtonTextBesideIcon</enum></property>
+         <property name="autoRaise"><bool>true</bool></property>
+         <property name="arrowType"><enum>Qt::RightArrow</enum></property>
+        </widget></item>
+        <item row="7" column="0" colspan="2"><widget class="QWidget" name="grouping_options" native="true">
+         <layout class="QFormLayout" name="grouping_options_form">
+          <property name="rowWrapPolicy"><enum>QFormLayout::WrapLongRows</enum></property>
+          <property name="fieldGrowthPolicy"><enum>QFormLayout::AllNonFixedFieldsGrow</enum></property>
+          <property name="leftMargin"><number>0</number></property>
+          <property name="topMargin"><number>0</number></property>
+          <property name="rightMargin"><number>0</number></property>
+          <property name="bottomMargin"><number>0</number></property>
+          <item row="0" column="0" colspan="2"><widget class="QLabel" name="grouping_note"><property name="text"><string>Spacing, indentation and column gaps use the detected line height as one unit.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+          <item row="1" column="0"><widget class="QLabel" name="max_line_spacing_label"><property name="text"><string>Max line spacing</string></property><property name="buddy"><cstring>max_line_spacing</cstring></property></widget></item>
+          <item row="1" column="1"><widget class="NoWheelDoubleSpinBox" name="max_line_spacing"/></item>
+          <item row="2" column="0"><widget class="QLabel" name="max_indent_label"><property name="text"><string>Max indentation</string></property><property name="buddy"><cstring>max_indent</cstring></property></widget></item>
+          <item row="2" column="1"><widget class="NoWheelDoubleSpinBox" name="max_indent"/></item>
+          <item row="3" column="0"><widget class="QLabel" name="max_direction_difference_label"><property name="text"><string>Max direction difference</string></property><property name="buddy"><cstring>max_direction_difference</cstring></property></widget></item>
+          <item row="3" column="1"><widget class="NoWheelDoubleSpinBox" name="max_direction_difference"/></item>
+          <item row="4" column="0" colspan="2"><widget class="QCheckBox" name="detect_tables"><property name="text"><string>Detect tables</string></property></widget></item>
+          <item row="5" column="0"><widget class="QLabel" name="min_column_gap_label"><property name="text"><string>Min column gap</string></property><property name="buddy"><cstring>min_column_gap</cstring></property></widget></item>
+          <item row="5" column="1"><widget class="NoWheelDoubleSpinBox" name="min_column_gap"/></item>
+          <item row="6" column="0" colspan="2"><widget class="QPushButton" name="reset_grouping"><property name="text"><string>Reset grouping defaults</string></property></widget></item>
+         </layout>
+        </widget></item>
         <property name="rowWrapPolicy">
          <enum>QFormLayout::WrapLongRows</enum>
         </property>
@@ -413,6 +441,41 @@ Recognition and preprocessing changes clear results. PDF text layout and preview
         <item row="0" column="1"><widget class="NoWheelComboBox" name="deskew_method"/></item>
         <item row="1" column="0" colspan="2"><widget class="QCheckBox" name="deskew_shift"><property name="text"><string>Shift content to reduce clipping</string></property></widget></item>
         <item row="2" column="0" colspan="2"><widget class="QCheckBox" name="deskew_binary"><property name="text"><string>Binarize rebuilt image</string></property></widget></item>
+        <item row="3" column="0" colspan="2"><widget class="QToolButton" name="deskew_toggle">
+         <property name="text"><string>Advanced deskew</string></property>
+         <property name="checkable"><bool>true</bool></property>
+         <property name="toolButtonStyle"><enum>Qt::ToolButtonTextBesideIcon</enum></property>
+         <property name="autoRaise"><bool>true</bool></property>
+         <property name="arrowType"><enum>Qt::RightArrow</enum></property>
+        </widget></item>
+        <item row="4" column="0" colspan="2"><widget class="QWidget" name="deskew_options" native="true">
+         <layout class="QFormLayout" name="deskew_options_form">
+          <property name="rowWrapPolicy"><enum>QFormLayout::WrapLongRows</enum></property>
+          <property name="fieldGrowthPolicy"><enum>QFormLayout::AllNonFixedFieldsGrow</enum></property>
+          <property name="leftMargin"><number>0</number></property>
+          <property name="topMargin"><number>0</number></property>
+          <property name="rightMargin"><number>0</number></property>
+          <property name="bottomMargin"><number>0</number></property>
+          <item row="0" column="0"><widget class="QLabel" name="deskew_min_angle_label"><property name="text"><string>Min skew angle</string></property><property name="buddy"><cstring>deskew_min_angle</cstring></property></widget></item>
+          <item row="0" column="1"><widget class="NoWheelDoubleSpinBox" name="deskew_min_angle"/></item>
+          <item row="1" column="0"><widget class="QLabel" name="deskew_max_angle_label"><property name="text"><string>Max skew angle</string></property><property name="buddy"><cstring>deskew_max_angle</cstring></property></widget></item>
+          <item row="1" column="1"><widget class="NoWheelDoubleSpinBox" name="deskew_max_angle"/></item>
+          <item row="2" column="0"><widget class="QLabel" name="deskew_min_lines_label"><property name="text"><string>Min supporting lines</string></property><property name="buddy"><cstring>deskew_min_lines</cstring></property></widget></item>
+          <item row="2" column="1"><widget class="NoWheelSpinBox" name="deskew_min_lines"/></item>
+          <item row="3" column="0"><widget class="QLabel" name="deskew_tolerance_label"><property name="text"><string>Angle tolerance</string></property><property name="buddy"><cstring>deskew_tolerance</cstring></property></widget></item>
+          <item row="3" column="1"><widget class="NoWheelDoubleSpinBox" name="deskew_tolerance"/></item>
+          <item row="4" column="0"><widget class="QLabel" name="deskew_agreement_label"><property name="text"><string>Min agreement</string></property><property name="buddy"><cstring>deskew_agreement</cstring></property></widget></item>
+          <item row="4" column="1"><widget class="NoWheelSpinBox" name="deskew_agreement"/></item>
+          <item row="5" column="0" colspan="2"><widget class="QCheckBox" name="deskew_exclude_regions"><property name="text"><string>Exclude tables and figures</string></property></widget></item>
+          <item row="6" column="0" colspan="2"><widget class="QCheckBox" name="show_deskew_analysis"><property name="text"><string>Show deskew analysis</string></property></widget></item>
+          <item row="7" column="0" colspan="2"><widget class="QLabel" name="analysis_note"><property name="text"><string>Green lines show supporting text. Orange outlines mark excluded regions.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+          <item row="8" column="0" colspan="2"><widget class="QCheckBox" name="manual_override"><property name="text"><string>Manual angle for this page</string></property></widget></item>
+          <item row="9" column="0"><widget class="QLabel" name="manual_angle_label"><property name="text"><string>Clockwise rotation</string></property><property name="buddy"><cstring>manual_angle</cstring></property></widget></item>
+          <item row="9" column="1"><widget class="NoWheelDoubleSpinBox" name="manual_angle"/></item>
+          <item row="10" column="0" colspan="2"><widget class="QLabel" name="manual_note"><property name="text"><string>Positive rotates clockwise. Negative rotates counterclockwise. Zero skips deskew on this page.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+          <item row="11" column="0" colspan="2"><widget class="QPushButton" name="reset_deskew"><property name="text"><string>Reset deskew defaults</string></property></widget></item>
+         </layout>
+        </widget></item>
         <property name="rowWrapPolicy"><enum>QFormLayout::WrapLongRows</enum></property>
        </layout>
       </widget>
