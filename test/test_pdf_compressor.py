@@ -99,6 +99,29 @@ class CompressorTests(unittest.TestCase):
             self.assertEqual(before, [page.get_pixmap().samples for page in doc])
             self.assertNotEqual(*before)
 
+    def test_lossless_bitonal_rewrite_preserves_ink_and_skips_stencils(self) -> None:
+        with pymupdf.open() as doc:
+            page = doc.new_page(width=200, height=200)
+            width, height = 319, 1800
+            row = bytes([255, 0, 1, 128, 17]) * 8
+            desc = f"<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /BitsPerComponent 1"
+            scan = Pdf.new_object(doc, desc + " /ColorSpace /DeviceGray >>")
+            mask = Pdf.new_object(doc, desc + " /ImageMask true >>")
+            for xref in (scan, mask):
+                doc.update_stream(xref, row * height, compress=False)
+            doc.xref_set_key(page.xref, "Resources", f"<< /XObject << /Scan {scan} 0 R /Mask {mask} 0 R >> >>")
+            page.set_contents(Pdf.new_object(doc, data=b"q 90 0 0 180 0 0 cm /Scan Do Q q 90 0 0 180 100 0 cm /Mask Do Q"))
+            pixels = pymupdf.Pixmap(doc, scan).digest
+            result = optimize(doc, TaskControl(), 1, 1, False)
+            self.assertEqual(result.rewritten, 1)
+            self.assertEqual(doc.xref_stream_raw(mask), row * height)
+            output = self.folder / "one-bit.pdf"
+            Pdf.save_new(doc, output, compact=False, deflate=False)
+        with Pdf.open_document(output, interactive=False) as (after, _):
+            image = next(item for item in after[0].get_images() if item[7] == "Scan")
+            self.assertEqual(image[2:5], (width, height, 1))
+            self.assertEqual(pymupdf.Pixmap(after, image[0]).digest, pixels)
+
     def test_below_target_keeps_original_pixels_at_both_placements(self) -> None:
         # One copy is placed at 128 DPI, the other at 512 DPI. When merged,
         # the larger placement sets the required resolution for the shared image.

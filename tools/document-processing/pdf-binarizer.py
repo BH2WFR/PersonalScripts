@@ -11,13 +11,13 @@ from _pdf_tools import load_pdf_module, run_preview_editor  # noqa: E402
 
 HELP = f"""{FLYellow}PDF BINARIZER{CRst}
 
-Reduce scanned PDF size with binary text images and separate illustration settings,
-while retaining native text, OCR, links and bookmarks. Preview per-page profiles
-and save a completed conversion separately. Output removes encryption and PDF/A identification.
+Compress scans with automatic or fixed lossless encoding of one-bit images.
+Preserve deskew corrections, searchable text, links and bookmarks. Output
+removes encryption and PDF/A identification.
 
 {FLYellow}Requirements:{CRst}
-  PySide6, PyMuPDF>=1.28, pypdf>=6, Pillow with libtiff, numpy,
-  opencv-python, tqdm, PyYAML, cryptography.
+  PySide6, PyMuPDF>=1.28, pypdf>=6, Pillow, numpy, opencv-python, tqdm,
+  PyYAML, cryptography. Optional Pillow libtiff support enables Group 4.
 
 {FLYellow}Usage:{CRst}
   python pdf-binarizer.py

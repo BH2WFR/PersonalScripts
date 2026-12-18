@@ -1,6 +1,6 @@
 """Verify real 1-bit conversion, PDF geometry, bookmarks, and protected input.
 
-Requirements: PyMuPDF, Pillow with libtiff, numpy, tqdm.
+Requirements: PyMuPDF, Pillow, numpy, tqdm.
 Run: conda run -n base python -m unittest discover -s test -p test_pdf_binarize.py
 """
 
@@ -14,6 +14,7 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+import zlib
 
 from PIL import Image, ImageDraw, features
 import numpy as np
@@ -28,10 +29,12 @@ entry = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = entry
 SPEC.loader.exec_module(entry)
 engine_settings = entry.load_app("binarizer.settings")
+objects = entry.load_app("binarizer.objects")
+raster = entry.load_app("binarizer.raster")
+regions = entry.load_app("binarizer.regions")
+workflow = entry.load_app("binarizer.workflow")
+image_stream = entry.load_app("common.image_stream")
 from utils import *
-from personal_pdf_tools.binarizer import objects, raster, workflow
-
-
 
 def make_source(path: Path, *, password: str | None = None, aes: bool = False) -> None:
     """Create mixed-size scanned pages, a cropped rotated page, and bookmarks."""
@@ -65,7 +68,6 @@ def page_image(document: pymupdf.Document, index: int) -> Image.Image:
             return image.copy()
 
 
-@unittest.skipUnless(features.check("libtiff"), "Pillow libtiff required")
 class PdfBinarizeTests(unittest.TestCase):
     """Exercise actual rendering and encoding, plus failure and settings boundaries."""
 
@@ -103,7 +105,8 @@ class PdfBinarizeTests(unittest.TestCase):
                 image_xref = page.get_images()[0][0]
                 self.assertEqual(result.xref_get_key(image_xref, "BitsPerComponent"), ("int", "1"))
                 self.assertEqual(result.xref_get_key(image_xref, "ColorSpace"), ("name", "/DeviceGray"))
-                self.assertIn("/CCITTFaxDecode", result.xref_get_key(image_xref, "Filter")[1])
+                self.assertIn(result.xref_get_key(image_xref, "Filter")[1],
+                              ("/CCITTFaxDecode", "[/FlateDecode/CCITTFaxDecode]", "/FlateDecode"))
                 self.assertEqual(set(page_image(result, page.number).convert("L").tobytes()), {0, 255})
             pixels = page_image(result, 0).convert("L")
             self.assertEqual(pixels.size, (144, 72))
@@ -169,15 +172,71 @@ class PdfBinarizeTests(unittest.TestCase):
             self.convert()
         self.assertEqual(self.source.read_bytes(), original)
 
-    def test_invalid_settings_and_missing_codec_do_not_render(self) -> None:
+    def test_invalid_settings_do_not_render(self) -> None:
         with patch.object(objects, "_render_image") as render:
             for dpi, threshold in ((0, 180), (1201, 180), (300, 0), (300, 256)):
                 with self.subTest(dpi=dpi, threshold=threshold), self.assertRaises(ValueError):
                     self.convert(dpi=dpi, threshold=threshold)
-            with patch.object(workflow.features, "check", return_value=False):
-                with self.assertRaisesRegex(RuntimeError, "libtiff"):
-                    self.convert()
             render.assert_not_called()
+
+    def test_flate_fallback_without_libtiff_stays_one_bit(self) -> None:
+        with patch.object(features, "check", return_value=False):
+            self.convert()
+            with Image.new("1", (17, 30), 255) as image:
+                for codec in (image_stream.BitonalCodec.GROUP4, image_stream.BitonalCodec.GROUP4_FLATE):
+                    with self.assertRaisesRegex(ValueError, "libtiff"):
+                        image_stream.encode_bitonal(image, codec=codec)
+        with Pdf.open_document(self.output, interactive=False) as (doc, _):
+            for page in doc:
+                image = page.get_images()[0]
+                self.assertEqual((image[4], image[8]), (1, "FlateDecode"))
+
+    @unittest.skipUnless(features.check("libtiff"), "Group 4 requires libtiff")
+    def test_forced_bitonal_filters_and_automatic_size_comparison(self) -> None:
+        codecs = image_stream.BitonalCodec
+        encode = image_stream.encode_bitonal
+        with Image.new("1", (257, 390), 255) as image:
+            image.paste(0, (3, 10, 150, 310))
+            with patch.object(image_stream.zlib, "compress", side_effect=AssertionError("Unexpected Flate")):
+                fax = encode(image, codec=codecs.GROUP4)
+            self.assertEqual(fax.filters, "/CCITTFaxDecode")
+            for level in (0, 1, 6, 9):
+                with self.subTest(level=level):
+                    with patch.object(image_stream, "_group4_strip", side_effect=AssertionError("Unexpected fax")):
+                        packed = encode(image, codec=codecs.FLATE, flate_level=level)
+                    wrapped = encode(image, codec=codecs.GROUP4_FLATE, flate_level=level)
+                    self.assertEqual(packed.data, zlib.compress(image.tobytes(), level))
+                    self.assertEqual(wrapped.data, zlib.compress(fax.data, level))
+                    selected = encode(image, flate_level=level)
+                    self.assertEqual(selected, min((packed, fax, wrapped), key=lambda item: item.size))
+            with patch.object(image_stream, "_group4_strip", return_value=None):
+                self.assertEqual(encode(image).filters, "/FlateDecode")
+                with self.assertRaisesRegex(ValueError, "strip"):
+                    encode(image, codec=codecs.GROUP4)
+
+    def test_binary_crops_share_the_profile_level_and_color_crops_keep_their_codec(self) -> None:
+        processing = engine_settings._Processing(binary_codec=image_stream.BitonalCodec.FLATE, flate_level=0)
+        boxes = (regions._Region((0, 0, .5, 1), mode=regions._Mode.TEXT),
+                 regions._Region((.5, 0, 1, 1), mode=regions._Mode.KEEP))
+        page = raster._encode_page(Image.new("L", (104, 96), 210), 72, 180, processing, boxes)
+        for layer in (page.base, page.layers[0]):
+            self.assertEqual(layer.stream.filters, "/FlateDecode")
+            self.assertEqual(layer.stream.data, zlib.compress(zlib.decompress(layer.stream.data), 0))
+        self.assertEqual(page.layers[1].stream.filters, "/DCTDecode")
+
+    @unittest.skipUnless(features.check("libtiff"), "Group 4 requires libtiff")
+    def test_group4_and_flate_preserve_odd_width_and_ink_polarity(self) -> None:
+        with Image.new("1", (851, 2400), 255) as image:
+            image.paste(0, (30, 50, 350, 2250))
+            image.paste(1, (100, 120, 210, 2000))
+            layer = regions._Layer.binary(image, (0, 0, *image.size))
+            self.assertEqual(layer.stream.filters, "[/FlateDecode /CCITTFaxDecode]")
+            with pymupdf.open() as doc:
+                target = Pdf.new_object(doc)
+                layer.install(doc, target)
+                samples = pymupdf.Pixmap(doc, target).samples
+                np.testing.assert_array_equal(np.frombuffer(samples, np.uint8).reshape(image.height, image.width),
+                                              np.asarray(image, np.uint8) * 255)
 
     def test_parallel_and_serial_outputs_match(self) -> None:
         self.convert(workers=1)
@@ -261,7 +320,6 @@ class PdfBinarizeTests(unittest.TestCase):
         with (
             patch.object(objects, "_render_image") as render,
             patch.object(raster, "_encode_page") as encode,
-            patch.object(workflow.features, "check", return_value=False),
         ):
             self.convert(skip_pages="1-3")
         render.assert_not_called()
@@ -468,7 +526,7 @@ class PdfBinarizeTests(unittest.TestCase):
             with self.subTest(scale=scale):
                 encoded = raster._encode_page(Image.new("L", (144, 72), 255), 72, 180,
                                            engine_settings._Processing(upscale=scale))
-                with pymupdf.open(stream=encoded, filetype="pdf") as result:
+                with pymupdf.open(stream=regions._assemble(encoded), filetype="pdf") as result:
                     self.assertEqual(result[0].rect, pymupdf.Rect(0, 0, 144, 72))
                     self.assertEqual(page_image(result, 0).size, (144 * scale, 72 * scale))
 

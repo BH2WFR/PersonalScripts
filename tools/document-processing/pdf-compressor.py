@@ -13,14 +13,13 @@ from _pdf_tools import run_pdf_module  # noqa: E402
 
 HELP = """PDF COMPRESSOR
 
-Batch-compress embedded images by target DPI and JPEG quality. Lower-resolution
-images keep their pixel dimensions. Options allow JPEG for lossless images,
-lossless compression of non-image data and merging of duplicate images.
-Choose a filename for one PDF or an output folder for a batch. Smaller copies
-are saved without encryption or PDF/A identification.
+Batch-compress photos by target DPI and JPEG quality, optimize one-bit scans
+losslessly and optionally merge duplicate images. Only smaller copies are
+saved, without encryption or PDF/A identification.
 
 Requirements:
   PySide6, PyMuPDF >= 1.28, Pillow, PyYAML.
+  Optional Pillow libtiff support enables Group 4.
 
 Usage:
   python pdf-compressor.py [INPUT.pdf ...]

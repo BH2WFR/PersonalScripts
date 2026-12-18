@@ -1,10 +1,11 @@
-"""Image thresholding, region protection and CCITT encoding; no PDF mutation."""
+"""Threshold and encode image layers without mutating PDF objects."""
 
 from contextlib import ExitStack
-import io
+from functools import partial
 from PIL import Image, ImageFilter
 import numpy as np
 from numpy.typing import NDArray
+from ..common.image_stream import encode_bitonal
 from . import regions
 from .settings import *
 from .settings import _Processing, _BinarizeMode
@@ -78,14 +79,15 @@ def _threshold_image(gray: Image.Image, threshold: int, processing: _Processing)
 def _encode_page(
     rendered: Image.Image, dpi: int, threshold: int, processing: _Processing = DEFAULT_PROCESSING,
     overrides: tuple[regions._Region, ...] | None = None,
-) -> bytes | regions._Page:
-    """Threshold one rendered page and return an independent CCITT PDF buffer.
+) -> regions._Page:
+    """Threshold a rendered image and encode its layers independently.
 
-    Takes ownership of rendered and closes it even on failure. Each worker owns
-    its image and PDF buffer; no PyMuPDF objects enter worker threads.
+    Takes ownership of rendered and closes it even on failure. No PyMuPDF
+    objects enter worker threads.
     """
     settings = processing.regions
-    with rendered, io.BytesIO() as page_pdf, ExitStack() as images:
+    encode_binary = partial(encode_bitonal, codec=processing.binary_codec, flate_level=processing.flate_level)
+    with rendered, ExitStack() as images:
         boxes = overrides if overrides is not None else (regions._detect(rendered, settings) if settings.enabled else ())
         panels = regions._text_panels(rendered) if settings.clean_background else ()
         if overrides is None:
@@ -106,7 +108,7 @@ def _encode_page(
         for region in boxes:
             box = regions._pixel_box(region.rect, rendered.size)
             with rendered.crop(box) as crop:
-                layer = regions._encode_crop(crop, regions._pixel_box(region.rect, output_size), region)
+                layer = regions._encode_crop(crop, regions._pixel_box(region.rect, output_size), region, encode_binary)
                 layers.append(layer)
         with rendered.convert("L") as gray:
             binary = images.enter_context(_threshold_image(gray, threshold, processing))
@@ -117,12 +119,6 @@ def _encode_page(
                 binary = images.enter_context(regions._denoise(binary, dpi * processing.upscale, settings))
             for region in boxes:
                 binary.paste(1, regions._pixel_box(region.rect, output_size))
-            binary.save(page_pdf, format="PDF", resolution=dpi * processing.upscale)
-        encoded = page_pdf.getvalue()
-        if settings.active:
-            annotation = regions._annotation(rendered, boxes) if settings.preview_dir else None
-            return regions._Page(encoded, output_size, tuple(layers), boxes, annotation)
-        return encoded
-
-
-
+            base = regions._Layer.binary(binary, (0, 0, *output_size), encode_binary)
+        annotation = regions._annotation(rendered, boxes) if settings.preview_dir else None
+        return regions._Page(base, dpi * processing.upscale, tuple(layers), boxes, annotation)

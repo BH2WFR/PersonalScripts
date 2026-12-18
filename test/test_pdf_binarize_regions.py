@@ -58,7 +58,7 @@ class ScanRegionsTests(unittest.TestCase):
                         expected_bits = 1 if mode in (regions._Mode.TEXT, regions._Mode.TEXT_INVERT) else (
                             8 if mode in (regions._Mode.KEEP, regions._Mode.GRAY8, regions._Mode.COLOR8) else (2 if mode.value.endswith("2") else 4))
                         self.assertEqual(sorted(item[4] for item in info), sorted([1, expected_bits]))
-                        base = next(item for item in info if "CCITT" in item[8])
+                        base = next(item for item in info if item[2:5] == (*image.size, 1))
                         pix = pymupdf.Pixmap(doc, base[0])
                         binary = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width)
                         x0, y0, x1, y1 = regions._pixel_box(region.rect, image.size)
@@ -194,7 +194,7 @@ class ScanRegionsTests(unittest.TestCase):
                     encoded = raster._encode_page(image.copy(), 72, 180,
                         engine_settings._Processing(mode=engine_settings._BinarizeMode.SAUVOLA, regions=settings))
                     self.assertEqual(encoded.regions[0].white_point, 235)
-                    self.assertEqual(encoded.layers[0].filter, "/DCTDecode" if codec is regions._Codec.JPEG else "/FlateDecode")
+                    self.assertEqual(encoded.layers[0].stream.filters, "/DCTDecode" if codec is regions._Codec.JPEG else "/FlateDecode")
                     with pymupdf.open(stream=regions._assemble(encoded), filetype="pdf") as document:
                         xref = next(item[0] for item in document[0].get_images() if item[4] == 8)
                         pix = pymupdf.Pixmap(document, xref)
@@ -270,7 +270,7 @@ class ScanRegionsTests(unittest.TestCase):
                         settings = regions._Settings(enabled=enabled, denoise=True)
                         encoded = raster._encode_page(scaled.convert("L"), 240 * scale, 180,
                                                    engine_settings._Processing(regions=settings), () if enabled else None)
-                        payload = regions._assemble(encoded) if isinstance(encoded, regions._Page) else encoded
+                        payload = regions._assemble(encoded)
                         with pymupdf.open(stream=payload, filetype="pdf") as doc:
                             pix = pymupdf.Pixmap(doc, doc[0].get_images()[0][0])
                             values = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width)

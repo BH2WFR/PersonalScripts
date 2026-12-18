@@ -18,7 +18,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 import pymupdf
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, features
 
 from test_pdf_binarize import ROOT, make_source, page_image, workflow
 from utils.qt_styles import text_stylesheet
@@ -259,6 +259,39 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             export_project(self.project, self.source, overwrite=True)
 
+    def test_binary_compression_profile_roundtrip_preview_and_exports(self) -> None:
+        self.assertEqual(Config.from_values({}).values()["binary_codec"], "smallest")
+        self.assertEqual(Config.from_values({}).values()["flate_level"], 9)
+        for invalid in ({"binary_codec": "jpeg"}, {"flate_level": -1}, {"flate_level": 10},
+                        {"flate_level": True}, {"flate_level": 2.5}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                Config.from_values(invalid)
+        codecs = [("flate", "Flate")]
+        if features.check("libtiff"):
+            codecs.extend([("group4", "CCITT Group 4"), ("group4-flate", "CCITT Group 4 + Flate")])
+        for number, (codec, _) in enumerate(codecs, 1):
+            identity = self.project.add_profile(codec, DEFAULT_ID)
+            self.project.profiles[identity].config = Config.from_values({"binary_codec": codec, "flate_level": 1})
+            self.project.assign(identity, str(number))
+        project = Project.from_data(json.loads(json.dumps(self.project.to_data())))
+        self.assertEqual(project, self.project)
+        worker = Worker()
+        self.addCleanup(worker.close)
+        target = self.folder / "all.pdf"
+        export_project(project, target)
+        with pymupdf.open(target) as output:
+            for index, (codec, label) in enumerate(codecs):
+                with self.subTest(codec=codec):
+                    project.current_page = index
+                    reply = worker.run({"operation": "preview", "project": project.to_data()}, lambda _: None)
+                    self.assertEqual(reply["images"][0]["codec"], label)
+                    self.assertEqual(inspect_images(output[index])[0].codec, label)
+                    single = self.folder / f"{codec}.pdf"
+                    export_project(project, single, one_page=True)
+                    with pymupdf.open(single) as one:
+                        self.assertEqual(inspect_images(one[0])[0].codec, label)
+                        self.assertEqual(one[0].get_pixmap().digest, output[index].get_pixmap().digest)
+
     def test_stopped_save_and_changed_source_preserve_draft_and_destination(self) -> None:
         worker = Worker()
         self.addCleanup(worker.close)
@@ -359,6 +392,37 @@ class GuiTests(unittest.TestCase):
         panel.set_config(Config())
         self.assertFalse(panel.editors["regions.color_text_mode"].isEnabled())
         self.assertFalse(panel.editors["regions.color_text_whiten"].isEnabled())
+
+    def test_binary_compression_controls_commit_and_remember_the_level(self) -> None:
+        panel = self.window.settings
+        panel.setCurrentWidget(panel.text_scroll)
+        combo, spin = panel.binary_codec_editor, panel.flate_level_editor
+        self.assertEqual(combo.currentText(), "Which is smallest")
+        self.assertEqual((spin.minimum(), spin.maximum(), spin.value()), (0, 9, 9))
+        spin.setValue(3)
+        spin.editingFinished.emit()
+        for value in ("group4", "group4-flate", "flate", "smallest"):
+            if value.startswith("group4") and not features.check("libtiff"):
+                continue
+            combo.setCurrentIndex(combo.findData(value))
+            combo.activated.emit(combo.currentIndex())
+            self.assertEqual(spin.isEnabled(), value != "group4")
+            self.assertEqual(panel.flate_level_label.isEnabled(), spin.isEnabled())
+            config = self.window.project.profiles[DEFAULT_ID].config
+            self.assertEqual(config.values()["binary_codec"], value)
+            self.assertEqual(config.values()["flate_level"], 3)
+        self.window.preview_timer.stop()
+        self.window.resize(980, 700)
+        self.window.splitter.setSizes([self.window.left.minimumWidth(), self.window.width()])
+        self.application.processEvents()
+        self.assertGreaterEqual(combo.width(), combo.minimumSizeHint().width())
+        self.assertEqual(panel.text_scroll.horizontalScrollBar().maximum(), 0)
+        with patch.object(features, "check", return_value=False):
+            fallback = SettingsPanel()
+            self.addCleanup(fallback.deleteLater)
+            choices = fallback.binary_codec_editor
+            for value in ("group4", "group4-flate"):
+                self.assertFalse(choices.model().item(choices.findData(value)).isEnabled())
 
     def test_image_whitening_controls_commit_and_support_shaded_panels(self) -> None:
         panel = self.window.settings

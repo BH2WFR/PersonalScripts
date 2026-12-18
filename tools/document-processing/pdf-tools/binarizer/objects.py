@@ -106,19 +106,21 @@ def _isolate_skipped(document: pymupdf.Document, skipped: set[int]) -> None:
             page.set_contents(Pdf.new_object(document, data=page.read_contents()))
 
 
-def _form(document: pymupdf.Document, encoded: bytes | regions._Page) -> int:
-    """Import an encoded image/crops PDF as a unit-square Form XObject."""
-    data = regions._assemble(encoded) if isinstance(encoded, regions._Page) else encoded
-    with pymupdf.open(stream=data, filetype="pdf") as source:
+def _install_image(document: pymupdf.Document, target: int, encoded: regions._Page) -> None:
+    """Keep a scan as a unit-square image. Only a stack of crops needs a Form."""
+    if not encoded.layers:
+        encoded.base.install(document, target)
+        return
+    with pymupdf.open(stream=regions._assemble(encoded), filetype="pdf") as source:
         page = source[0]
         resource = Pdf.new_object(source, Pdf.page_resources(page))
         copied = Pdf.graft_object(document, source, resource)
         width, height = page.rect.width, page.rect.height
-        return Pdf.new_object(document,
+        document.update_object(target,
             f"<< /Type /XObject /Subtype /Form /BBox [0 0 {width} {height}] "
             f"/Group << /S /Transparency /I true /CS /DeviceRGB >> "
-            f"/Matrix [{1 / width:.12g} 0 0 {1 / height:.12g} 0 0] /Resources {copied} 0 R >>",
-            page.read_contents())
+            f"/Matrix [{1 / width:.12g} 0 0 {1 / height:.12g} 0 0] /Resources {copied} 0 R >>")
+        document.update_stream(target, page.read_contents())
 
 
 def _render_image(document: pymupdf.Document, xref: int, width: float, height: float,
@@ -157,7 +159,7 @@ def _unpremultiply(pixmap: pymupdf.Pixmap) -> tuple[Image.Image, Image.Image]:
     return Image.fromarray(colors[:, :, 0] if pixmap.n == 2 else colors), Image.fromarray(alpha.copy())
 
 
-def _mask_form(document: pymupdf.Document, form: int, mask: Image.Image) -> int:
+def _mask_form(document: pymupdf.Document, xobject: int, mask: Image.Image) -> int:
     """Apply the original alpha coverage to the complete binary/crop composition."""
     with mask:
         image = Pdf.new_object(document, f"<< /Type /XObject /Subtype /Image /Width {mask.width} "
@@ -170,7 +172,7 @@ def _mask_form(document: pymupdf.Document, form: int, mask: Image.Image) -> int:
     return Pdf.new_object(document,
         f"<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] "
         f"/Group << /S /Transparency /I true /CS /DeviceRGB >> "
-        f"/Resources << /XObject << /Image {form} 0 R >> "
+        f"/Resources << /XObject << /Image {xobject} 0 R >> "
         f"/ExtGState << /Mask << /SMask << /S /Luminosity /G {group} 0 R >> >> >> >> >>",
         b"q /Mask gs /Image Do Q")
 
@@ -229,7 +231,7 @@ class _Job:
 
     target: int
     matrix: pymupdf.Matrix
-    future: Future[bytes | regions._Page]
+    future: Future[regions._Page]
     image: Image.Image
     mask: Image.Image | None
     key: _ImageKey
@@ -290,15 +292,17 @@ class _Engine:
         job = self.pending.popleft()
         try:
             encoded = job.future.result()
-            copied = _form(self.document, encoded)
-            if job.mask is not None:
-                copied = _mask_form(self.document, copied, job.mask)
             # The target is a freshly allocated placeholder, never a source xref.
             oc = self.document.xref_get_key(job.target, "OC")[1]
-            self.document.xref_copy(copied, job.target)
+            if job.mask is None:
+                _install_image(self.document, job.target, encoded)
+            else:
+                image = Pdf.new_object(self.document)
+                _install_image(self.document, image, encoded)
+                self.document.xref_copy(_mask_form(self.document, image, job.mask), job.target)
             if oc != "null":
                 self.document.xref_set_key(job.target, "OC", oc)
-            boxes = encoded.regions if isinstance(encoded, regions._Page) else ()
+            boxes = encoded.regions
             self.cache[job.key] = job.target, boxes
             self.boxes.extend(self._mapped(boxes, job.matrix))
         finally:
@@ -506,8 +510,11 @@ class _Engine:
                 white = np.all(np.asarray(color) == 255, axis=2).astype(np.uint8) * 255
             image = Image.fromarray(white)
             try:
-                encoded = raster._encode_page(image, self.dpi, 255, _Processing())
-                return _mask_form(document, _form(document, encoded), mask)
+                binary = _Processing(binary_codec=self.processing.binary_codec, flate_level=self.processing.flate_level)
+                encoded = raster._encode_page(image, self.dpi, 255, binary)
+                xref = Pdf.new_object(document)
+                encoded.base.install(document, xref)
+                return _mask_form(document, xref, mask)
             finally:
                 mask.close()
 
@@ -518,13 +525,23 @@ class _Engine:
             raise ValueError("PDF form nesting exceeds the supported depth.")
         document = self.document
         resource = Pdf.new_object(document, resources)
-        for category in ("XObject", "ColorSpace", "Pattern"):
+        originals = resource_entries(document, resource, "XObject")
+        for category in ("ColorSpace", "Pattern"):
             document.xref_set_key(resource, category, Pdf.read_dictionary(document, resource, category))
         state, stack = replace(initial), []
         stream = parse_content(data)
         output: list[_Operation] = []
-        changed = False
-        used: set[str] = set()
+        changed = rewrite_content = False
+        used: dict[NameObject, str] = {}
+
+        def bind_new(xref: int) -> NameObject:
+            """Allocate a name without shadowing an original used later in the stream."""
+            name = NameObject(f"/Binary{xref}")
+            while name in originals:
+                name = NameObject(name + "_")
+            used[name] = f"{xref} 0 R"
+            return name
+
         path: list[tuple[_Operands, bytes, pymupdf.Matrix]] = []
         for raw_operands, op in stream.operations:
             operands: _Operands = cast(_Operands, raw_operands)
@@ -542,15 +559,18 @@ class _Engine:
             elif op.lower() in (*_SPACES, b"cs", b"sc", b"scn"):
                 self._color(state, operands, op, resource)
             elif op in (b"Do", b"INLINE IMAGE"):
+                reference = None
                 if op == b"INLINE IMAGE":
                     target = self._inline(cast(dict[str, object], raw_operands), resource)
-                    name = f"Inline{target}"
+                    name = None
                 else:
-                    name = str(operands[0])[1:]
-                    value = _entry(document, resource, "XObject", name)
-                    if not value.endswith(" R"):
+                    name = operands[0]
+                    if not isinstance(name, NameObject):
+                        raise ValueError("Expected a PDF XObject name.")
+                    reference = originals.get(name)
+                    if not isinstance(reference, IndirectObject):
                         raise ValueError(f"Missing XObject resource: {name}")
-                    target = int(value.split()[0])
+                    target = reference.idnum
                 replacement = target
                 subtype = document.xref_get_key(target, "Subtype")[1]
                 if subtype == "/Image":
@@ -571,12 +591,16 @@ class _Engine:
                     if form_changed:
                         replacement = Pdf.new_object(document, document.xref_object(target), rewritten)
                         document.xref_set_key(replacement, "Resources", f"{own_resource} 0 R")
-                if replacement != target or op == b"INLINE IMAGE":
-                    name = f"Binary{replacement}"
-                    document.xref_set_key(resource, f"XObject/{name}", f"{replacement} 0 R")
-                    operands = [NameObject(f"/{name}")]
-                    op, changed = b"Do", True
-                used.add(name)
+                # Rebind the original Do name so OCR text and deskew matrices remain
+                # byte-for-byte intact. A second sampling size needs its own name.
+                if replacement != target:
+                    changed = True
+                generation = reference.generation if reference is not None and replacement == target else 0
+                value = f"{replacement} {generation} R"
+                if name is None or used.setdefault(name, value) != value:
+                    operands = [bind_new(replacement)]
+                    op = b"Do"
+                    changed = rewrite_content = True
             elif ((op in _PAINT and (self.processing.vectors or state.fill.pattern or state.stroke.pattern))
                   or (self.processing.vectors and op == b"sh")):
                 patterns: dict[bool, _Color] = {}
@@ -592,20 +616,18 @@ class _Engine:
                 if complex_paint:
                     paint = " ".join(serialize(value) for value in operands).encode() + b" " + op
                     replacement = self._complex_paint(state, resource, paint, path if op != b"sh" else [])
-                    name = f"BinaryVector{replacement}"
-                    used.add(name)
-                    document.xref_set_key(resource, f"XObject/{name}", f"{replacement} 0 R")
+                    name = bind_new(replacement)
                     placement = pymupdf.Matrix(self.page_rect.width, 0, 0, -self.page_rect.height,
                                                0, self.page_rect.height) * ~state.ctm
                     command = (b"n " if op in _PAINT else b"") + (
-                        f"q {' '.join(f'{value:.12g}' for value in placement)} cm /{name} Do Q".encode())
+                        f"q {' '.join(f'{value:.12g}' for value in placement)} cm {name} Do Q".encode())
                     output.extend(cast(list[_Operation], parse_content(command).operations))
                     self.notices.add("Complex vector fills encoded separately as 1-bit images with alpha masks.")
                 else:
                     output.extend(cast(list[_Operation], parse_content(self._paint(state, op, resource, patterns)).operations))
                 if op in _PAINT:
                     path.clear()
-                changed = True
+                changed = rewrite_content = True
                 continue
             if op in _PATH:
                 path.append((operands, op, state.ctm))
@@ -615,21 +637,24 @@ class _Engine:
         if not changed:
             return data, resource, False
         # Discard unused original image/form references so compression can collect them.
-        xobjects = " ".join(f"{serialize(NameObject(f'/{name}'))} {_entry(document, resource, 'XObject', name)}"
-                            for name in sorted(used))
+        xobjects = " ".join(f"{serialize(name)} {value}" for name, value in used.items())
         document.xref_set_key(resource, "XObject", f"<< {xobjects} >>")
-        stream.operations = output
-        return stream.get_data(), resource, True
+        if rewrite_content:
+            stream.operations = output
+            data = stream.get_data()
+        return data, resource, True
 
     def page(self, index: int, overrides: tuple[regions._Region, ...] | None = None) -> tuple[regions._Region, ...]:
         """Process one page in place, retaining its dictionary, geometry and features."""
         page = self.document[index]
         self.page_rect, self.overrides, self.boxes = page.rect, overrides, []
         initial = _State(ctm=pymupdf.Matrix(page.transformation_matrix) * pymupdf.Matrix(page.rotation_matrix))
-        data, resource, changed = self.rewrite(page.read_contents(), Pdf.page_resources(page), initial)
+        original = page.read_contents()
+        data, resource, changed = self.rewrite(original, Pdf.page_resources(page), initial)
         while self.pending:
             self._finish()
         if changed:
             self.document.xref_set_key(page.xref, "Resources", f"{resource} 0 R")
-            page.set_contents(Pdf.new_object(self.document, data=data))
+            if data != original:
+                page.set_contents(Pdf.new_object(self.document, data=data))
         return tuple(self.boxes)

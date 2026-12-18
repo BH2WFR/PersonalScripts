@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 import math
+import re
 from typing import cast
 
 import pymupdf
@@ -44,8 +45,12 @@ def _codec(document: pymupdf.Document, xref: int) -> str:
     if not xref:
         return "Inline / unknown"
     _, filters = document.xref_get_key(xref, "Filter")
+    if "CCITTFaxDecode" in filters:
+        params = document.xref_get_key(xref, "DecodeParms")[1]
+        codec = "CCITT Group 4" if re.search(r"/K\s*-\d+", params) else "CCITT"
+        return f"{codec} + Flate" if "FlateDecode" in filters else codec
     for name, label in (("DCTDecode", "JPEG"), ("JPXDecode", "JPEG 2000"),
-                        ("JBIG2Decode", "JBIG2"), ("CCITTFaxDecode", "CCITT"),
+                        ("JBIG2Decode", "JBIG2"),
                         ("FlateDecode", "Flate"), ("LZWDecode", "LZW"),
                         ("RunLengthDecode", "Run-length")):
         if name in filters:

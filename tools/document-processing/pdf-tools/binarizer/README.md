@@ -58,10 +58,18 @@ after the PDF. A separate copy failure is reported in the save dialog.
 
 ## Processing
 
-Only image invocations and optionally vector paint are rewritten. Text byte
-strings, fonts, OCR rendering modes, page geometry, clipping, paint order,
-links, annotations, widgets, metadata and bookmark destinations are retained
-under the [ordinary PDF save policy](../../../../utils/docs/pdf.md).
+For a scan with an OCR layer, the binarizer replaces the image in the page's
+private resources. It keeps the original image placement, clipping, page
+rotation and searchable text. Both [OCR](../ocr/README.md) deskew methods
+are supported. A correction matrix stays in the page instructions, while a
+scan with rotated pixels is processed in its corrected orientation. Neither
+method needs another OCR pass.
+
+Ordinary scans keep their original content streams. Inline images, a resource
+used at different sampling sizes and vector paint changes can require rewriting
+instructions. Text strings, fonts and rendering modes are retained. Links,
+annotations, widgets, metadata and bookmark destinations follow the
+[ordinary PDF save policy](../../../../utils/docs/pdf.md).
 
 Images inside nested Form XObjects and inline images are supported. Their axis
 lengths on the page determine sampling at **Sampling target (DPI)**. By default
@@ -104,6 +112,21 @@ Processed previews start with a fresh extract of the physical page. Full
 conversion reopens the source and isolates resources per profile.
 
 ## Image settings
+
+Under **Text → Binarization**, each profile has its own **1-bit compression**.
+**Which is smallest** (default) compares the [available encodings](../README.md#compression)
+for each image. To force one method, choose **Flate**, **CCITT Group 4** or
+**CCITT Group 4 + Flate**. The **Images** tab reports the actual encoding.
+
+**Flate level** defaults to 9. Level 0 stores data without compression, 1 favors
+speed and 9 favors size. The level applies to both Flate candidates in automatic
+mode. Group 4 alone has no level setting. The two Group 4 options require
+Pillow with libtiff.
+
+This setting covers binary scan backgrounds, cleaned text crops and rasterized
+one-bit vector fills. It preserves the binary pixels and leaves protected color
+and grayscale crops on their own settings. Thresholding and resampling can
+still change scan detail.
 
 Fixed thresholding defaults to 180; Sauvola defaults to window 31, k 0.2, R 128.
 Image processing order: detect/crop, levels, Lanczos enlargement, optional Unsharp
@@ -151,8 +174,7 @@ authoritative. The image codec is retained to avoid unexpectedly inflating large
 illustrations: JPEG can reintroduce near-white pixels, while Flate preserves
 cleaned white exactly. Lower white points can remove pale illustration details.
 
-The binary background always uses lossless CCITT Group 4, which has no quality
-parameter. `keep` and `gray8` use JPEG (quality 30 by default) or lossless Flate;
+`keep` and `gray8` use JPEG (quality 30 by default) or lossless Flate;
 `gray8` removes color without reducing the 256 available gray levels. `gray2`,
 `gray4`, `color2`, `color4` use genuine packed 2/4-bit Flate images (4/16 levels or
 palette colors). `color8` uses 8-bit palette indices (256 colors), unlike `gray8`

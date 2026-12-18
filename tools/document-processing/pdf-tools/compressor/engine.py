@@ -12,6 +12,7 @@ from PIL import Image
 import pymupdf
 from pymupdf import mupdf
 
+from ..common.image_stream import ImageStream, encode_bitonal
 from ..common.pdf_images import placement_dpi
 from ..common.task_control import TaskControl
 
@@ -22,6 +23,8 @@ IMAGE_KEYS = frozenset("Type Subtype Width Height BitsPerComponent ColorSpace Fi
 STORAGE_KEYS = frozenset(("Length", "Filter", "DecodeParms"))
 # Require a meaningful size advantage before introducing JPEG artifacts.
 JPEG_SIZE_FRACTION = 0.8
+_BITONAL_FILTERS = {"null", "/FlateDecode", "[/FlateDecode]", "/CCITTFaxDecode",
+                    "[/CCITTFaxDecode]", "[/FlateDecode/CCITTFaxDecode]"}
 type PixelKey = tuple[bytes, int, int]
 type ResourceSlot = tuple[mupdf.PdfObj, mupdf.PdfObj]
 
@@ -83,11 +86,14 @@ def _resource_slots(document: pymupdf.Document, control: TaskControl) -> dict[in
     return result
 
 
-def _mode(document: pymupdf.Document, xref: int, keys: set[str]) -> str | None:
+def _mode(document: pymupdf.Document, xref: int, keys: set[str], codec: str) -> str | None:
     """Return the native Pillow sample mode only for safely rewritable images."""
     if keys - IMAGE_KEYS or keys.intersection(("Mask", "SMask", "ImageMask", "Decode")):
         return None
-    if document.xref_get_key(xref, "BitsPerComponent")[1] != "8":
+    bits = document.xref_get_key(xref, "BitsPerComponent")[1]
+    if bits == "1" and codec in _BITONAL_FILTERS and document.xref_get_key(xref, "ColorSpace")[1] == "/DeviceGray":
+        return "1"
+    if bits != "8" or codec not in ("null", "/FlateDecode", "/DCTDecode"):
         return None
     native = mupdf.pdf_document_from_fz_document(document.this)
     space = mupdf.pdf_dict_gets(mupdf.pdf_load_object(native, xref), "ColorSpace")
@@ -102,6 +108,22 @@ def _jpeg_bytes(image: Image.Image, quality: int) -> bytes:
     with BytesIO() as buffer:
         image.save(buffer, format="JPEG", quality=quality, optimize=True)
         return buffer.getvalue()
+
+
+def _rewrite_bitonal(document: pymupdf.Document, xref: int, obj: mupdf.PdfObj, codec: str) -> bool:
+    """Compare lossless encodings at native resolution, including row padding."""
+    width = mupdf.pdf_to_int(mupdf.pdf_dict_gets(obj, "Width"))
+    height = mupdf.pdf_to_int(mupdf.pdf_dict_gets(obj, "Height"))
+    packed = document.xref_stream(xref)
+    if not packed or min(width, height) <= 0 or len(packed) != ((width + 7) // 8) * height:
+        return False
+    with Image.frombytes("1", (width, height), packed) as image:
+        best = encode_bitonal(image)
+    old_size = mupdf.pdf_to_int64(mupdf.pdf_dict_gets(obj, "Length"))
+    if best.size >= old_size + ImageStream.filter_size(codec, document.xref_get_key(xref, "DecodeParms")[1]):
+        return False
+    best.write(document, xref)
+    return True
 
 
 def _rewrite(document: pymupdf.Document, xref: int, pix: pymupdf.Pixmap, mode: str,
@@ -128,9 +150,7 @@ def _rewrite(document: pymupdf.Document, xref: int, pix: pymupdf.Pixmap, mode: s
                 jpeg = True
     if len(encoded) >= old_size:
         return False
-    document.update_stream(xref, encoded, compress=False)
-    document.xref_set_key(xref, "Filter", "/DCTDecode" if jpeg else "/FlateDecode")
-    document.xref_set_key(xref, "DecodeParms", "null")
+    ImageStream(encoded, "/DCTDecode" if jpeg else "/FlateDecode").write(document, xref)
     document.xref_set_key(xref, "Width", str(size[0]))
     document.xref_set_key(xref, "Height", str(size[1]))
     return True
@@ -159,7 +179,7 @@ def compress_object_metadata(document: pymupdf.Document, control: TaskControl) -
 
 def optimize(document: pymupdf.Document, control: TaskControl, target: int,
              quality: int, deduplicate: bool, *, jpeg_for_lossless: bool = True) -> Result:
-    """Rewrite safe 8-bit images and optionally coalesce equivalent resource references.
+    """Compress one-bit scans and 8-bit images, optionally sharing equivalent resources.
 
     The lowest effective DPI across all placements of the same pixels protects
     large placements. Hashes group candidates within this document only. A second
@@ -189,8 +209,8 @@ def optimize(document: pymupdf.Document, control: TaskControl, target: int,
         if xref in masks or keys - IMAGE_KEYS:
             continue
         codec = document.xref_get_key(xref, "Filter")[1]
-        mode = _mode(document, xref, keys) if codec in ("null", "/FlateDecode", "/DCTDecode") else None
-        pix = pymupdf.Pixmap(document, xref) if mode else None
+        mode = _mode(document, xref, keys, codec)
+        pix = pymupdf.Pixmap(document, xref) if mode in ("L", "RGB") else None
         if pix is not None and (pix.alpha or pix.n != (3 if mode == "RGB" else 1)):
             pix = None
         if deduplicate:
@@ -214,7 +234,10 @@ def optimize(document: pymupdf.Document, control: TaskControl, target: int,
                     mupdf.pdf_dict_put(table, name, ref)
                 result.merged += 1
                 continue
-        if pix is not None and mode is not None:
+        if mode == "1":
+            if _rewrite_bitonal(document, xref, mupdf.pdf_load_object(native, xref), codec):
+                result.rewritten += 1
+        elif pix is not None and mode is not None:
             effective = minimum.get((pix.digest, pix.width, pix.height))
             if effective is not None:
                 obj = mupdf.pdf_load_object(native, xref)

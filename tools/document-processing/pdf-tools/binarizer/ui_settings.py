@@ -145,6 +145,26 @@ class Ui_SettingsPanel(object):
 
         self.mode_form.setWidget(3, QFormLayout.FieldRole, self.k_editor)
 
+        self.binary_codec_label = QLabel(self.mode_group)
+        self.binary_codec_label.setObjectName(u"binary_codec_label")
+
+        self.mode_form.setWidget(4, QFormLayout.LabelRole, self.binary_codec_label)
+
+        self.binary_codec_editor = NoWheelComboBox(self.mode_group)
+        self.binary_codec_editor.setObjectName(u"binary_codec_editor")
+
+        self.mode_form.setWidget(4, QFormLayout.FieldRole, self.binary_codec_editor)
+
+        self.flate_level_label = QLabel(self.mode_group)
+        self.flate_level_label.setObjectName(u"flate_level_label")
+
+        self.mode_form.setWidget(5, QFormLayout.LabelRole, self.flate_level_label)
+
+        self.flate_level_editor = NoWheelSpinBox(self.mode_group)
+        self.flate_level_editor.setObjectName(u"flate_level_editor")
+
+        self.mode_form.setWidget(5, QFormLayout.FieldRole, self.flate_level_editor)
+
 
         self.text_layout.addWidget(self.mode_group)
 
@@ -629,15 +649,17 @@ class Ui_SettingsPanel(object):
     def retranslateUi(self, SettingsPanel):
         self.dpi_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Resolution", None))
         self.dpi_label.setText(QCoreApplication.translate("SettingsPanel", u"Sampling target (DPI)", None))
-        self.dpi_policy_label.setText(QCoreApplication.translate("SettingsPanel", u"Below-target image sampling", None))
+        self.dpi_policy_label.setText(QCoreApplication.translate("SettingsPanel", u"Below target DPI", None))
         self.upscale_label.setText(QCoreApplication.translate("SettingsPanel", u"Lanczos text enlargement", None))
         self.mode_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Binarization", None))
         self.mode_label.setText(QCoreApplication.translate("SettingsPanel", u"Method", None))
         self.threshold_label.setText(QCoreApplication.translate("SettingsPanel", u"Threshold", None))
         self.window_label.setText(QCoreApplication.translate("SettingsPanel", u"Sauvola window (odd)", None))
         self.k_label.setText(QCoreApplication.translate("SettingsPanel", u"Sauvola k", None))
+        self.binary_codec_label.setText(QCoreApplication.translate("SettingsPanel", u"1-bit compression", None))
+        self.flate_level_label.setText(QCoreApplication.translate("SettingsPanel", u"Flate level (0\u20139)", None))
         self.levels_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Black / white points", None))
-        self.levels_editor.setText(QCoreApplication.translate("SettingsPanel", u"Adjust black/white points", None))
+        self.levels_editor.setText(QCoreApplication.translate("SettingsPanel", u"Adjust levels", None))
         self.black_point_label.setText(QCoreApplication.translate("SettingsPanel", u"Black point", None))
         self.white_point_label.setText(QCoreApplication.translate("SettingsPanel", u"White point", None))
         self.sharpen_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Sharpening", None))
@@ -665,8 +687,8 @@ class Ui_SettingsPanel(object):
         self.regions_color_text_contrast_label.setText(QCoreApplication.translate("SettingsPanel", u"Text crop contrast (1 = off)", None))
         self.regions_color_text_whiten_editor.setText(QCoreApplication.translate("SettingsPanel", u"Whiten text crop background", None))
         self.regions_color_text_white_point_label.setText(QCoreApplication.translate("SettingsPanel", u"Text crop white point", None))
-        self.image_hint.setText(QCoreApplication.translate("SettingsPanel", u"Text backgrounds always use lossless CCITT Group 4.\n"
-"Low-depth crops use lossless Flate.", None))
+        self.image_hint.setText(QCoreApplication.translate("SettingsPanel", u"Set 1-bit compression on the Text tab.\n"
+"Reduced-color crops use lossless Flate.", None))
         SettingsPanel.setTabText(SettingsPanel.indexOf(self.images_scroll), QCoreApplication.translate("SettingsPanel", u"Images", None))
         self.regions_denoise_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Binary speck removal", None))
         self.regions_denoise_editor.setText(QCoreApplication.translate("SettingsPanel", u"Remove isolated binary specks", None))

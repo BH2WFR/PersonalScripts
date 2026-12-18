@@ -10,10 +10,10 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, features
 import pymupdf
 
-from test_pdf_binarize import ROOT, engine_settings, objects, raster, workflow
+from test_pdf_binarize import ROOT, engine_settings, entry, objects, raster, workflow
 from test_rclone_integration import launcher, utility
 from utils import Pdf
 
@@ -187,6 +187,82 @@ class ObjectPipelineTests(unittest.TestCase):
             self.assertEqual(pix.pixel(20, 60), (0, 0, 0))
             self.assertEqual(pix.pixel(80, 60), (255, 255, 255))
 
+    def test_same_resource_at_different_scales_keeps_both_placements(self) -> None:
+        with pymupdf.open() as document:
+            page = document.new_page(width=120, height=100)
+            page.insert_image(page.rect, stream=image_bytes())
+            name = page.get_images()[0][7]
+            page.set_contents(Pdf.new_object(document, data=(
+                f"q 36 0 0 27 4 4 cm /{name} Do Q q 16 0 0 12 72 60 cm /{name} Do Q").encode()))
+            page.insert_text((8, 55), "Hidden OCR", render_mode=3)
+            Pdf.save_new(document, self.source)
+        self.convert()
+        with Pdf.open_document(self.target, interactive=False) as (out, _):
+            images = out[0].get_image_info()
+            self.assertEqual([(im["width"], im["height"]) for im in images], [(72, 54), (32, 24)])
+            self.assertEqual([im["bbox"] for im in images], [(4, 69, 40, 96), (72, 28, 88, 40)])
+            self.assertIn("Hidden OCR", out[0].get_text())
+
+    def test_deskewed_ocr_survives_full_and_single_page_export(self) -> None:
+        binary = entry.load_app("binarizer.worker")
+        model = entry.load_app("ocr.model")
+        ocr_worker = entry.load_app("ocr.worker")
+
+        # Fixed recognition anchors, real deskew estimation, text layer and PDF workers.
+        tokens = tuple(model.Token("Searchable 扫描文字", ((.2, y), (.8, y-.018), (.8, y+.022), (.2, y+.04)), 1.)
+                       for y in np.linspace(.2, .72, 8))
+        result = model.Result("\n".join(t.text for t in tokens), tokens, (1,) * len(tokens))
+        with pymupdf.open() as doc, Image.new("L", (653, 653), 246) as scan, io.BytesIO() as data:
+            draw = ImageDraw.Draw(scan)
+            for token in tokens:
+                draw.polygon([(round(x*scan.width), round(y*scan.height)) for x, y in token.quad], fill=40)
+            scan.save(data, format="PNG")
+            for angle in (0, 90, 180, 270):
+                page = doc.new_page(width=455, height=473)
+                page.set_cropbox(pymupdf.Rect(20, 30, 420, 430))
+                page.insert_image(page.rect, stream=data.getvalue(), rotate=angle)
+                page.set_rotation(angle)
+            Pdf.save_new(doc, self.source)
+
+        def check_page(old: pymupdf.Page, new: pymupdf.Page) -> None:
+            assert old.parent is not None and new.parent is not None
+            self.assertEqual((old.rotation, old.cropbox, old.mediabox), (new.rotation, new.cropbox, new.mediabox))
+            self.assertEqual([old.parent.xref_stream(x) for x in old.get_contents()],
+                             [new.parent.xref_stream(x) for x in new.get_contents()])
+            self.assertEqual(old.get_texttrace(), new.get_texttrace())
+            self.assertEqual(old.get_text(), new.get_text())
+            hits = old.search_for("扫描", quads=True)
+            self.assertTrue(hits)
+            self.assertEqual(hits, new.search_for("扫描", quads=True))
+            before, after = old.get_image_info()[0], new.get_image_info()[0]
+            self.assertEqual(before["transform"], after["transform"])
+            self.assertEqual(after["bpc"], 1)
+            self.assertFalse(new.get_xobjects())
+            masks = [np.frombuffer(p.get_pixmap(colorspace=pymupdf.csGRAY).samples, np.uint8) < 128
+                     for p in (old, new)]
+            self.assertLess(np.count_nonzero(masks[0] ^ masks[1]), .05 * np.count_nonzero(masks[0]))
+
+        for method, one_bit in (("matrix", False), ("raster", False), ("raster", True)):
+            settings = model.Settings(deskew=True, deskew_method=method, deskew_binary=one_bit)
+            with self.subTest(method=method, binary=one_bit), contextlib.closing(ocr_worker.Worker()) as worker:
+                stem = f"{method}-{one_bit}"
+                ocr, full, single = [self.folder / f"{stem}-{name}.pdf" for name in ("ocr", "all", "one")]
+                with patch.object(ocr_worker, "Recognizer") as backend:
+                    backend.return_value.recognize.return_value = result
+                    reply = worker.run({"path": str(self.source), "operation": "export", "action": "ocr",
+                                        "output": str(ocr), "settings": settings.to_data()})
+                self.assertEqual(reply["corrected"], 4)
+                project = entry.load_app("binarizer.project").Project.create(ocr, 4)
+                binary.export_project(project, full)
+                binary.export_project(replace(project, current_page=1), single, one_page=True)
+                with (Pdf.open_document(ocr, interactive=False) as (original, _),
+                      Pdf.open_document(full, interactive=False) as (converted, _),
+                      Pdf.open_document(single, interactive=False) as (one, _)):
+                    self.assertEqual((len(converted), len(one)), (4, 1))
+                    for index in range(len(original)):
+                        check_page(original[index], converted[index])
+                    check_page(original[1], one[0])
+
     def test_single_full_page_scan_matches_previous_render_then_threshold(self) -> None:
         with pymupdf.open() as document:
             page = document.new_page(width=160, height=120)
@@ -200,6 +276,49 @@ class ObjectPipelineTests(unittest.TestCase):
             expected = bytes(0 if value < 180 else 255 for value in pix.samples)
             image = pymupdf.Pixmap(after, after[0].get_images()[0][0])
             self.assertEqual(image.samples, expected)
+
+    @unittest.skipUnless(features.check("libtiff"), "Legacy fax fixture requires libtiff")
+    def test_noisy_scan_uses_packed_flate_in_both_tools(self) -> None:
+        compressor = entry.load_app("compressor.worker")
+
+        # A dithered scan favors packed Flate over fax coding. The last byte
+        # contains unused bits on every row, which must never shift the next row.
+        gray = np.random.default_rng(4).choice(np.array([30, 240], np.uint8), (641, 853))
+        with pymupdf.open() as doc:
+            page = doc.new_page(width=500, height=400)
+            pix = pymupdf.Pixmap(pymupdf.csGRAY, 853, 641, gray.tobytes(), False)
+            page.insert_image(page.rect, pixmap=pix)
+            page.insert_text((30, 60), "Hidden text", render_mode=3)
+            page.set_rotation(90)
+            Pdf.save_new(doc, self.source)
+        self.convert()
+        legacy = self.folder / "legacy.pdf"
+        with Pdf.open_document(self.target, interactive=False) as (doc, _), io.BytesIO() as stream:
+            xref = doc[0].get_images()[0][0]
+            self.assertEqual(doc.xref_get_key(xref, "Filter")[1], "/FlateDecode")
+            with Image.fromarray(gray).convert("1", dither=Image.Dither.NONE) as image:
+                image.save(stream, format="PDF")
+            with pymupdf.open(stream=stream.getvalue(), filetype="pdf") as fax:
+                doc.xref_copy(Pdf.graft_object(doc, fax, fax[0].get_images()[0][0]), xref)
+            Pdf.save_new(doc, legacy)
+        self.assertLess(self.target.stat().st_size, legacy.stat().st_size)
+        output = self.folder / "compressed.pdf"
+        result = compressor.run({"operation": "export", "path": str(legacy), "output": str(output),
+                                 "dpi": 1, "quality": 1, "deduplicate": True}, lambda _: None)
+        self.assertEqual(result["kind"], "exported")
+        self.assertEqual(result["rewritten"], 1)
+        self.assertLess(output.stat().st_size, legacy.stat().st_size)
+        with (Pdf.open_document(legacy, interactive=False) as (before, _),
+              Pdf.open_document(output, interactive=False) as (after, _)):
+            a, b = before[0], after[0]
+            old, new = a.get_images()[0], b.get_images()[0]
+            self.assertIn("CCITTFaxDecode", before.xref_get_key(old[0], "Filter")[1])
+            self.assertEqual(after.xref_get_key(new[0], "Filter")[1], "/FlateDecode")
+            self.assertEqual(new[2:5], (853, 641, 1))
+            self.assertEqual(pymupdf.Pixmap(before, old[0]).digest, pymupdf.Pixmap(after, new[0]).digest)
+            self.assertEqual(a.get_pixmap().digest, b.get_pixmap().digest)
+            self.assertEqual(a.read_contents(), b.read_contents())
+            self.assertEqual(a.get_texttrace(), b.get_texttrace())
 
     def test_bounded_workers_release_buffers_on_cancellation(self) -> None:
         self.make_mixed()

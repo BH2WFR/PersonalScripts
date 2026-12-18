@@ -6,7 +6,7 @@ import sys
 import tempfile
 import threading
 import time
-from PIL import Image, features
+from PIL import Image
 import pymupdf
 from tqdm import tqdm
 from utils import *
@@ -82,7 +82,7 @@ def _publish_region_files(
         raise OSError(f"PDF was saved to {output_path}, but region review output failed: {exc}") from exc
     if settings.active:
         print(f"{FLCyan}Protected regions: {sum(len(boxes) for boxes in records.values())}; "
-              f"background: lossless 1-bit CCITT Group 4.{CRst}")
+              f"background: lossless 1-bit Group 4 or Flate.{CRst}")
 
 
 def _binarize_pdf(
@@ -114,7 +114,6 @@ def _binarize_pdf(
     Raises:
         ValueError: Invalid settings, empty document, or cancelled password input.
         FileExistsError: Output exists or resolves to the source file.
-        RuntimeError: Pillow lacks lossless 1-bit PDF support.
         OSError: Reading, rendering, or writing a file fails.
         pymupdf.FileDataError: A PDF cannot be read.
 
@@ -152,8 +151,6 @@ def _binarize_pdf(
         objects._isolate_skipped(reader, skipped)
         render_pages = [index for index in range(page_count) if index not in skipped]
         render_count = len(render_pages)
-        if render_count and not features.check("libtiff"):
-            raise RuntimeError("This mode requires Pillow built with libtiff (CCITT Group 4) support.")
         print(f"{FLCyan}Pages: {render_count} to binarize, {len(skipped)} to copy without changes.{CRst}", flush=True)
         with tempfile.TemporaryDirectory(prefix=".pdf-binary-", dir=output_path.parent) as directory:
             work_dir = Path(directory)
@@ -228,8 +225,6 @@ def _preview_pdf(
     _validate_settings(dpi, threshold, 1, processing)
     if input_path.resolve() == output_path.resolve() or output_path.exists():
         raise FileExistsError(f"Output must be a new file: {output_path}")
-    if not features.check("libtiff"):
-        raise RuntimeError("Pillow libtiff is required for CCITT Group 4.")
     with Pdf.open_document(input_path) as (source, _):
         page_count = source.page_count
         if not page_count:

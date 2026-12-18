@@ -3,6 +3,7 @@
 import dataclasses
 import enum
 import os
+from ..common.image_stream import BitonalCodec, DEFAULT_FLATE_LEVEL, validate_bitonal_options
 from . import regions
 
 DEFAULT_DPI = 300
@@ -61,6 +62,8 @@ class _Processing:
     upscale: int = DEFAULT_UPSCALE
     vectors: bool = False
     regions: _RegionSettings = dataclasses.field(default_factory=_RegionSettings)
+    binary_codec: BitonalCodec = BitonalCodec.SMALLEST
+    flate_level: int = DEFAULT_FLATE_LEVEL
 
 
 DEFAULT_PROCESSING = _Processing()
@@ -78,6 +81,7 @@ def _validate_settings(dpi: int, threshold: int, workers: int, processing: _Proc
         raise ValueError("Choose fixed or sauvola mode.")
     if not isinstance(processing.dpi_policy, _DpiPolicy):
         raise ValueError("Choose cap or target DPI policy.")
+    validate_bitonal_options(processing.binary_codec, processing.flate_level)
     if not 3 <= processing.window <= MAX_SAUVOLA_WINDOW or processing.window % 2 != 1:
         raise ValueError(f"Sauvola window must be an odd integer from 3 to {MAX_SAUVOLA_WINDOW}.")
     if not 0 < processing.k <= 1:

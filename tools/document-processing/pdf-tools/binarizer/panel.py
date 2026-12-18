@@ -1,9 +1,11 @@
 """Extensible settings tabs; numeric edits commit on focus loss or mouse release."""
 
 from typing import cast
-from PySide6 import QtCore, QtWidgets
+from PIL import features
+from PySide6 import QtCore, QtGui, QtWidgets
 from utils.qt_styles import set_text_style
 
+from ..common.image_stream import BitonalCodec, MIN_FLATE_LEVEL, MAX_FLATE_LEVEL
 from ..common.protocol import Json
 from . import regions
 from .project import Config
@@ -13,6 +15,10 @@ from .ui_settings import Ui_SettingsPanel
 CHOICES = {
     "dpi_policy": (("cap", "Use native image DPI"), ("target", "Render at target DPI")),
     "mode": (("fixed", "Fixed threshold"), ("sauvola", "Sauvola")),
+    "binary_codec": ((BitonalCodec.SMALLEST.value, "Which is smallest"),
+                     (BitonalCodec.FLATE.value, "Flate"),
+                     (BitonalCodec.GROUP4.value, "CCITT Group 4"),
+                     (BitonalCodec.GROUP4_FLATE.value, "CCITT Group 4 + Flate")),
     "regions.profile": (("text-first", "Text first"), ("balanced", "Balanced"), ("image-first", "Image first")),
     "regions.mode": (("keep", "Keep original colors / grayscale"), ("gray8", "Gray8 - remove color"), ("gray2", "Gray2 - 4 levels"), ("gray4", "Gray4 - 16 levels"), ("color2", "Color2 - 4 colors"), ("color4", "Color4 - 16 colors"), ("color8", "Color8 - 256 colors")),
     "regions.codec": (("jpeg", "JPEG"), ("flate", "Lossless Flate")),
@@ -26,6 +32,7 @@ NUMBER_RANGES = {
     "threshold": (1, 255, 1),
     "window": (3, 501, 2),
     "k": (0.01, 1, 0.01),
+    "flate_level": (MIN_FLATE_LEVEL, MAX_FLATE_LEVEL, 1),
     "black_point": (0, 254, 1),
     "white_point": (1, 255, 1),
     "sharpen_radius": (0.1, 10, 0.1),
@@ -48,18 +55,20 @@ TIPS = {
     "threshold": "Pixels darker than this value become black (0=black, 255=white). Increase to retain faint strokes; decrease to remove gray noise. Start near 180 and check thin strokes and punctuation.",
     "window": "Size of the local Sauvola neighborhood in base-rendered pixels; must be odd. Larger windows include more surrounding background; very small windows may break strokes. Start at 31 and compare 21–61.",
     "k": "Sauvola sensitivity. Smaller values generally retain more black and faint strokes; larger values suppress more background but may erase weak text. Start at 0.20 and change by 0.02–0.05.",
+    "binary_codec": "Which is smallest compares the available lossless methods for each binary image. Choose a specific method to use only that encoding. Protected color and grayscale images have separate settings.",
+    "flate_level": "0 stores the data without compression. 1 favors speed and 9 favors smaller files. Applies to Flate and Group 4 + Flate, including automatic comparisons. The pixels stay identical.",
     "levels": "Stretch grayscale between the black and white points before thresholding. Helps faded scans; start off. Illustration detection uses the source image before this adjustment.",
     "black_point": "Values at or below this become black. Raising it darkens faint text but may turn shaded backgrounds black. Start at 0 and increase gradually; it must stay below the white point.",
     "white_point": "Values at or above this become white. Lowering it removes light paper shading but can erase pale strokes. Start at 255 and lower gradually; check the lightest text.",
     "sharpen": "Unsharp Mask emphasizes edges before binarization. Start off; enable only for soft scans. Excessive sharpening creates halos and specks.",
     "sharpen_radius": "Width of the sharpening neighborhood in base pixels. Larger values affect broader edges and create wider halos. Start at 1 pixel.",
     "sharpen_percent": "Strength of edge enhancement. Higher values sharpen more but amplify noise. Start at 100%; reduce if outlines or specks appear.",
-    "regions.enabled": "Detect gray/color illustrations before text thresholding. Detected areas become separate image elements; text outside them uses 1-bit CCITT compression. Enable for diagrams or shaded panels; use Red boxes to inspect detection.",
+    "regions.enabled": "Keep detected illustrations as separate images. Text outside them uses lossless 1-bit compression. Use Red boxes to inspect detection.",
     "regions.profile": "Text first protects fewer regions for smaller files; Image first protects more detail. Balanced is a starting point. Fine-tune the detection threshold after checking Red boxes.",
     "regions.threshold": "Evidence required to protect an illustration. Higher values produce fewer boxes and smaller files; lower values protect more gray content. Lower it if pictures disappear; raise it if plain text is boxed.",
     "regions.mode": "Keep preserves source colors/tones before the chosen compression. Gray8 only removes color. Gray2/Gray4 use 4/16 gray levels; Color2/Color4/Color8 use 4/16/256 palette colors. Start with Keep; try Gray4 for compact readable diagrams.",
-    "regions.codec": "JPEG trades detail for size; Flate is lossless and often suits flat graphics. Low-bit-depth modes always use Flate. Text outside protected crops always uses lossless CCITT Group 4.",
-    "regions.quality": "JPEG quality for protected crops only; CCITT text is unaffected. Lower values save space but may damage small text inside diagrams. Start at 30 and increase if labels become unclear.",
+    "regions.codec": "JPEG trades detail for size. Flate is lossless and often suits flat graphics. Reduced-color crops always use Flate. Set 1-bit compression on the Text tab.",
+    "regions.quality": "JPEG quality affects only protected crops. Lower values save space but may damage small text inside diagrams. Start at 30 and increase if labels become unclear.",
     "regions.dither": "Simulate intermediate tones in 2/4-bit images. None gives clean flat areas; Ordered is predictable; Error diffusion keeps gradients but can increase size and grain. Start with None for diagrams.",
     "regions.contrast": "Contrast of protected crops; 1 leaves it unchanged. Increase to strengthen faded images, but highlights/shadows may lose detail. Start at 1 and test small increases.",
     "regions.whiten": "Turn near-white pixels in automatically protected illustrations and uncertain shaded panels into white before contrast and quantization. Colored text has its own whitening controls. Imported regions retain their explicit settings. The selected codec is retained: JPEG may reintroduce near-white values; Flate keeps cleaned pixels exactly white.",
@@ -106,6 +115,8 @@ class SettingsPanel(QtWidgets.QTabWidget, Ui_SettingsPanel):
             "threshold": self.threshold_editor,
             "window": self.window_editor,
             "k": self.k_editor,
+            "binary_codec": self.binary_codec_editor,
+            "flate_level": self.flate_level_editor,
             "levels": self.levels_editor,
             "black_point": self.black_point_editor,
             "white_point": self.white_point_editor,
@@ -140,6 +151,8 @@ class SettingsPanel(QtWidgets.QTabWidget, Ui_SettingsPanel):
             "threshold": self.threshold_label,
             "window": self.window_label,
             "k": self.k_label,
+            "binary_codec": self.binary_codec_label,
+            "flate_level": self.flate_level_label,
             "black_point": self.black_point_label,
             "white_point": self.white_point_label,
             "sharpen_radius": self.sharpen_radius_label,
@@ -192,6 +205,13 @@ class SettingsPanel(QtWidgets.QTabWidget, Ui_SettingsPanel):
                 editor.editingFinished.connect(lambda key=key: self._commit(key))
                 editor.installEventFilter(self)
                 self._keys[editor] = key
+        if not features.check("libtiff"):
+            model = cast(QtGui.QStandardItemModel, self.binary_codec_editor.model())
+            for codec in BitonalCodec:
+                if codec.requires_libtiff:
+                    item = model.item(self.binary_codec_editor.findData(codec.value))
+                    item.setEnabled(False)
+                    item.setToolTip("Requires Pillow with libtiff support.")
         for key, slider in self.sliders.items():
             spin = cast(QtWidgets.QSpinBox, self.editors[key])
             slider.setRange(spin.minimum(), spin.maximum())
@@ -303,6 +323,7 @@ class SettingsPanel(QtWidgets.QTabWidget, Ui_SettingsPanel):
         image = settings.regions
         active = image.enabled or image.clean_background or self.imported_regions
         enabled = {
+            "flate_level": settings.binary_codec is not BitonalCodec.GROUP4,
             "threshold": settings.mode.value == "fixed", "window": settings.mode.value == "sauvola",
             "k": settings.mode.value == "sauvola", "black_point": settings.levels, "white_point": settings.levels,
             "sharpen_radius": settings.sharpen, "sharpen_percent": settings.sharpen,
@@ -323,6 +344,7 @@ class SettingsPanel(QtWidgets.QTabWidget, Ui_SettingsPanel):
             self.editors[key].setEnabled(state)
             if key in self.sliders:
                 self.sliders[key].setEnabled(state)
+        self.flate_level_label.setEnabled(enabled["flate_level"])
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
         """Commit spin-button and slider keyboard edits only when interaction ends."""

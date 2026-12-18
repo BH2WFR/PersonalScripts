@@ -1,16 +1,10 @@
-"""Private scan segmentation, denoising and layer codec for pdf-binarizer.py.
+"""Scan segmentation, denoising and protected image layers.
 
-Requires numpy, opencv-python, Pillow and PyMuPDF. The private application
-package imports this module; it is hidden from the script launcher.
-All analysis/encoding functions are thread-local and use no MuPDF objects.
-Only _assemble() touches MuPDF and must run on the caller's main thread.
-Analysis rectangles use normalized image coordinates (top-left origin). The PDF
-object engine maps these to displayed-page coordinates for JSON and annotations.
-Shaded-text cleanup uses local polarity and page-scaled stroke sizes; ambiguous
-text panels bypass text cleanup but follow the selected crop mode. gray8 converts
-color to 8-bit grayscale without palette reduction; supports JPEG or Flate.
+Workers analyze and encode images. The main thread installs PDF objects and
+maps normalized image rectangles to displayed-page coordinates for review.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
 import hashlib
@@ -27,6 +21,8 @@ from numpy.typing import NDArray
 from PIL import Image, ImageDraw, ImageEnhance
 import pymupdf
 
+from utils import Pdf
+from ..common.image_stream import ImageStream, encode_bitonal
 from . import chromatic
 
 
@@ -219,17 +215,27 @@ class _Layer:
     height: int
     bits: int
     colorspace: str
-    filter: str
-    data: bytes
-    predictor: bool = False
+    stream: ImageStream
+
+    @classmethod
+    def binary(cls, image: Image.Image, box: _Box,
+               encode: Callable[[Image.Image], ImageStream] = encode_bitonal) -> "_Layer":
+        """Encode a scan or a cleaned text crop without an intermediate PDF."""
+        return cls(box, image.width, image.height, 1, "/DeviceGray", encode(image))
+
+    def install(self, document: pymupdf.Document, target: int) -> None:
+        """Populate a fresh image object with the exact worker-encoded bytes."""
+        document.update_object(target, f"<< /Type /XObject /Subtype /Image /Width {self.width} /Height {self.height} "
+                               f"/BitsPerComponent {self.bits} /ColorSpace {self.colorspace} >>")
+        self.stream.write(document, target)
 
 
 @dataclass(frozen=True)
 class _Page:
-    """Worker result containing a CCITT PDF base and independently encoded crops."""
+    """Worker result containing the one-bit background and any protected crops."""
 
-    binary_pdf: bytes
-    size: tuple[int, int]
+    base: _Layer
+    dpi: int
     layers: tuple[_Layer, ...]
     regions: tuple[_Region, ...]
     annotation: bytes | None = None
@@ -245,7 +251,7 @@ def _validate(settings: _Settings) -> None:
     if not .1 <= settings.cutoff <= 2:
         raise ValueError("Region threshold must be between 0.1 and 2 (higher = fewer boxes).")
     if not 1 <= settings.quality <= _MAX_JPEG_QUALITY:
-        raise ValueError(f"Image quality must be between 1 and {_MAX_JPEG_QUALITY}; CCITT has no quality setting.")
+        raise ValueError(f"JPEG quality must be between 1 and {_MAX_JPEG_QUALITY}.")
     if not 1 <= settings.contrast <= 4:
         raise ValueError("Image contrast must be between 1 (off) and 4.")
     if not 1 <= settings.color_text_contrast <= 4:
@@ -665,7 +671,8 @@ def _deflate(rows: _Pixels) -> tuple[bytes, bool]:
     return (compressed, True) if len(compressed) < len(best) else (best, predicted)
 
 
-def _encode_crop(crop: Image.Image, box: _Box, region: _Region) -> _Layer:
+def _encode_crop(crop: Image.Image, box: _Box, region: _Region,
+                 encode_binary: Callable[[Image.Image], ImageStream] = encode_bitonal) -> _Layer:
     """Encode one crop without touching PDF APIs; never JPEG-encode reduced bits."""
     rgb = np.asarray(crop.convert("RGB"))
     gray = (region.mode is _Mode.GRAY8
@@ -688,24 +695,24 @@ def _encode_crop(crop: Image.Image, box: _Box, region: _Region) -> _Layer:
             if region.codec is _Codec.JPEG:
                 with io.BytesIO() as stream:
                     prepared.save(stream, "JPEG", quality=region.quality, optimize=True, subsampling=0)
-                    return _Layer(box, crop.width, crop.height, 8, colorspace, "/DCTDecode", stream.getvalue())
-            return _Layer(box, crop.width, crop.height, 8, colorspace, "/FlateDecode",
-                          zlib.compress(prepared.tobytes(), _DEFLATE_LEVEL))
+                    return _Layer(box, crop.width, crop.height, 8, colorspace, ImageStream(stream.getvalue(), "/DCTDecode"))
+            return _Layer(box, crop.width, crop.height, 8, colorspace,
+                          ImageStream(zlib.compress(prepared.tobytes(), _DEFLATE_LEVEL), "/FlateDecode"))
         if region.mode in (_Mode.TEXT, _Mode.TEXT_INVERT):
             with prepared.convert("L") as gray_image:
                 gray_values = np.asarray(gray_image, dtype=np.uint8)
                 if region.mode is _Mode.TEXT_INVERT:
                     gray_values = np.asarray(_GRAY_MAX - gray_values, dtype=np.uint8)
                 thresholded = _text_panel(gray_values, np.full_like(gray_values, _GRAY_MAX))
-                with Image.fromarray(thresholded).convert("1", dither=Image.Dither.NONE) as binary, io.BytesIO() as stream:
-                    binary.save(stream, "PDF", resolution=_POINTS_PER_INCH)
-                    return _Layer(box, crop.width, crop.height, 1, "/DeviceGray", "pdf", stream.getvalue())
+                with Image.fromarray(thresholded).convert("1", dither=Image.Dither.NONE) as binary:
+                    return _Layer.binary(binary, box, encode_binary)
         bits = 8 if region.mode is _Mode.COLOR8 else (2 if region.mode in (_Mode.GRAY2, _Mode.COLOR2) else 4)
         indices, palette = _quantize(prepared, bits, region.mode in (_Mode.COLOR2, _Mode.COLOR4, _Mode.COLOR8),
                                      region.dither, preserve_white=region.white_point < 255)
         colorspace = "/DeviceGray" if palette is None else f"[/Indexed /DeviceRGB {(1 << bits) - 1} <{palette.hex()}>]"
         data, predictor = _deflate(_pack(indices, bits))
-        return _Layer(box, crop.width, crop.height, bits, colorspace, "/FlateDecode", data, predictor)
+        params = f"<< /Predictor 15 /Colors 1 /BitsPerComponent {bits} /Columns {crop.width} >>" if predictor else "null"
+        return _Layer(box, crop.width, crop.height, bits, colorspace, ImageStream(data, "/FlateDecode", params))
     finally:
         prepared.close()
 
@@ -726,26 +733,13 @@ def _annotation(image: Image.Image, regions: tuple[_Region, ...]) -> bytes:
 
 def _assemble(encoded: _Page) -> bytes:
     """Assemble compressed layers on the main thread; retain actual PDF bit depth."""
-    with pymupdf.open(stream=encoded.binary_pdf, filetype="pdf") as document:
-        page = document[0]
-        for layer in encoded.layers:
-            x0, y0, x1, y1 = layer.box
-            rect = pymupdf.Rect(x0 / encoded.size[0] * page.rect.width, y0 / encoded.size[1] * page.rect.height,
-                               x1 / encoded.size[0] * page.rect.width, y1 / encoded.size[1] * page.rect.height)
-            if layer.filter == "pdf":
-                with pymupdf.open(stream=layer.data, filetype="pdf") as text_pdf:
-                    page.show_pdf_page(rect, text_pdf, 0, keep_proportion=False)
-                continue
-            # A fresh xref avoids image-cache aliasing when equal-sized crops
-            # share pixels. Insert that xref only after installing its stream.
-            xref = document.get_new_xref()
-            document.update_object(xref, f"<< /Type /XObject /Subtype /Image /Width {layer.width} /Height {layer.height} "
-                                   f"/BitsPerComponent {layer.bits} /ColorSpace {layer.colorspace} /Interpolate false >>")
-            document.update_stream(xref, layer.data, compress=False)
-            document.xref_set_key(xref, "Filter", layer.filter)
-            if layer.predictor:
-                document.xref_set_key(xref, "DecodeParms",
-                    f"<< /Predictor 15 /Colors 1 /BitsPerComponent {layer.bits} /Columns {layer.width} >>")
+    scale = _POINTS_PER_INCH / encoded.dpi
+    with pymupdf.open() as document:
+        page = document.new_page(width=encoded.base.width * scale, height=encoded.base.height * scale)
+        for layer in (encoded.base, *encoded.layers):
+            rect = pymupdf.Rect(*(value * scale for value in layer.box))
+            xref = Pdf.new_object(document)
+            layer.install(document, xref)
             page.insert_image(rect, xref=xref, keep_proportion=False)
         return document.tobytes(garbage=4, deflate=True)
 

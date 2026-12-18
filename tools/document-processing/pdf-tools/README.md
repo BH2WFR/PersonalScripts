@@ -97,8 +97,16 @@ can run without a scan. Only smaller results are published.
 
 The compressor downsamples eligible 8-bit gray/RGB image XObjects using their
 largest placement, including compatible ICC profiles. Lower-resolution images
-keep their dimensions. Masked, inline, bitonal and unsupported images retain
-their encoding. JPEGs use the selected quality.
+keep their dimensions. Masked, inline and unsupported images retain their
+encoding. JPEGs use the selected quality.
+
+The binarizer and compressor share a [one-bit image encoder](common/image_stream.py).
+By default it compares packed Flate, CCITT Group 4 and Group 4 wrapped in Flate,
+including filter overhead. The [binarizer profile](binarizer/README.md#image-settings)
+can specify an encoding and Flate level. Pillow builds without libtiff use
+packed Flate. The compressor only replaces a supported one-bit
+grayscale stream if it saves space. Its DPI and JPEG settings never resample
+these scans or alter the OCR layer.
 
 **Allow JPEG for lossless images** tries JPEG below quality 100 for raw or
 Flate images with more than 256 colors or 16 gray levels. JPEG must save at
