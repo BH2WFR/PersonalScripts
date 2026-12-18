@@ -1,379 +1,179 @@
 # PDF desktop tools
 
+The eight PDF applications use two window layouts. This guide defines their
+shared interaction rules. Tool guides cover processing settings and output fidelity.
+
+| Workflow | Tools | Primary action |
+| --- | --- | --- |
+| File list | [Compressor](#compression), [decryptor](#decryption) | Process checked files or the entire list |
+| Single PDF, working copy | [Binarizer](binarizer/README.md), [OCR](ocr/README.md) | Process the document, review it, then save |
+| Single PDF, direct save | [Bookmarks](bookmark_editor/README.md), [font replacement](font_replacer/README.md), [page splitting](page_splitter/README.md), [metadata](#metadata) | Review edits or settings, then save the PDF |
+
+## Completion and progress
+
+**Every completed whole-document operation and every completed batch must show
+one result dialog and request native desktop attention.** Use
+[`show_pdf_completion`](common/file_actions.py) for a processing result and
+`show_pdf_output` for a published file. Both use `QApplication.alert` on the
+owning window. The desktop decides how to signal an inactive window, for example
+by flashing its taskbar button or bouncing its Dock icon.
+
+- Report the user action once. A batch or bookmark recognition queue produces
+  one summary after the final item, even if some files failed or needed no changes.
+  Password retries, name conflicts and paused requests do not complete the job.
+- Distinguish a working copy from a saved file. A finished conversion tells the
+  user how to save it. A later save has its own confirmation with **Open path**.
+  Direct saves combine the result and destination in one dialog.
+- Report explicit DPI and document font scans. Automatic file inspection, page
+  navigation and preview rendering stay silent. Trying OCR on one page can
+  request attention without interrupting the preview with a dialog.
+- Stopping a task clears progress without a success dialog. Show a failed
+  document operation as an error. Include per-file failures in the batch summary.
+
+[`TaskControls`](common/task_buttons.py) binds **Pause / Resume** and **Stop**
+to the worker. Pause takes effect at a safe boundary. Stop also works while
+paused. A page, encoding step or PDF save already in progress may finish first.
+Recognition pauses between requests and keeps completed pages on Stop.
+
+On Windows, [taskbar progress](../../../utils/docs/qt.md#taskbar-progress)
+tracks the current operation, files in a batch or pages in a recognition queue.
+An unknown total uses the activity indicator. Pausing changes its state and
+finishing, failing or stopping clears it. The in-window progress bar remains
+available on all platforms and shows the current file's stage during a batch.
+
+## Single-document editors
+
+Use **Open PDF**, **Close** where available and **Save PDF…** with
+`configure_pdf_buttons`. The title follows `Tool Name - File Name` while a PDF
+is open. Closing or replacing the document must account for unsaved changes.
+The metadata editor uses property tabs. The other five editors share a page
+preview between tool settings and the page/bookmark navigator.
+
+### Preview toolbar
+
+Promote the same [`PageToolbar`](common/page_toolbar.py) in every `PreviewPane`.
+Call `bind_viewer` once. Keep previous/next, physical page number and count,
+**Fit page**, **Fit width**, **100%**, the editable zoom percentage and **Auto fit**
+in this order. Put tool-specific options in the tool's own controller and
+`PreviewOptionsToolbar` on the right. Both toolbars support native overflow.
+
+- Enter or leaving an input commits its value. Wheel zoom follows the pointer.
+  Drag to pan. Auto fit fits each new page. Disable it to keep the zoom when
+  turning pages. Comparing views of one page keeps the current position.
+- At 100%, one preview pixel occupies one Qt logical pixel. At 200% and above,
+  [`PageViewer`](common/viewer.py) uses nearest-neighbor scaling to show sharp
+  pixel edges. Lower zoom levels use smooth scaling. Zoom only changes the view.
+- In the viewer or **Pages**, PgUp/Left/Up and PgDn/Right/Down turn pages.
+  Ctrl/Shift selects multiple rows without starting another preview.
+  Focused settings and text editors retain their own shortcuts.
+- Right-click to extract the source page with text and vectors or use the full
+  preview raster for image PDF, PNG or clipboard output. Image PDFs retain the
+  paper size. Zoom, pan and guide overlays do not affect these outputs.
+- [Page ranges](common/range_input.py) accept expressions such as `1,2,4-10`.
+  **Odd** and **Even** filter physical page numbers with `|odd` and `|even`.
+
+## Batch tools
+
+[`BatchWindow`](common/batch_window.py) owns file selection, destinations,
+sequential submission and the final counts. Add or drop PDFs together. File
+checkboxes define the selection independently of row focus. **Selected** uses
+checked files and **All** uses the full list. Removing rows only edits the list.
+
+The context menu opens the clicked original or last saved result. Copying
+paths uses checked files in list order, falling back to the clicked row.
+Only existing outputs are copied. A new run reads the original inputs and
+preserves checks and previous successful output details.
+
+Choose one filename for a single file or a common destination folder for a
+batch. Reserve distinct output paths. Conflicts offer **Rename**, **Overwrite**
+and **Skip**. **Apply to all** never authorizes replacing an input. Each source
+replacement requires separate consent. Other rows' inputs are protected.
+
+### Compression
+
+**Detect max DPI** checks selected files or the full list if none are checked.
+It includes inline images and uses the larger effective DPI axis. Compression
+can run without a scan. Only smaller results are published.
+
+The compressor downsamples eligible 8-bit gray/RGB image XObjects using their
+largest placement, including compatible ICC profiles. Lower-resolution images
+keep their dimensions. Masked, inline, bitonal and unsupported images retain
+their encoding. JPEGs use the selected quality.
+
+**Allow JPEG for lossless images** tries JPEG below quality 100 for raw or
+Flate images with more than 256 colors or 16 gray levels. JPEG must save at
+least 20% against both the source stream and the new lossless encoding.
+**Compress non-image data** compresses eligible content and XML streams.
+Deduplication checks both SHA-256 hashes and rendering properties before
+sharing page or Form resources within a file.
+
+### Decryption
+
+New files are inspected together before their rows appear. The list shows
+PDF/A identification, protection and opening-password requirements. Locked
+metadata stays unknown until authentication. Enter the password during export
+or cancel the prompt to skip that file. Unchanged ordinary PDFs need no copy.
+The single-file console mode uses `--cli` or `-o OUTPUT.pdf` and has no GUI.
+
+## Metadata
+
+Common properties fall back to XMP when Info text is absent. Editing them also
+updates the default translation or first creator in an existing packet.
+**Multilingual…** edits title translations. Clearing the default also clears the
+ordinary title. **Remove all multilingual titles** preserves the ordinary title.
+The XMP tab accepts complete RDF/XML including additional schemas.
+
+Output settings apply last. PDF/A identification alone does not establish
+conformance. Encrypted or permission-restricted copies use AES-256 and remove
+PDF/A identification.
+
+## Shared modules
+
+Each tool owns its settings, processing rules and result messages. Share code
+through `common` or `utils` so that loading one tool never imports another
+tool's engine. Keep worker code independent of Qt windows.
+
+- [File actions](common/file_actions.py) use `Paths.document_output` beside
+  the source. Numbering starts at `_2` and preserves the operation suffix.
+  Rename is the default on conflict. Confirm replacing the open source separately,
+  stage the result before replacement and reload the updated document.
+  See the [shared PDF policy](../../../utils/docs/pdf.md).
+- [Preferences](common/preferences.py) use `ConfigStore` and `config-pdf-tools.yaml`.
+  PDF open dialogs share a directory history. Region and font dialogs have their
+  own histories. API profiles use `utils.Llm` and `llm.yaml`. PDF passwords,
+  recognition conversations and document drafts stay out of user settings.
+- [`JobRunner`](common/jobs.py) sends one JSON request at a time to a persistent
+  process. `EditorJobs` connects editor state, result handling and the busy
+  cursor once per window. MuPDF runs on the worker's main thread.
+- The GUI detaches preview pixels from
+  the [shared RGB buffer](common/preview_buffer.py) before reuse. The default
+  [cache](common/page_cache.py) holds at most 100 pages and 512 MiB of pixels.
+  Tool controllers decide which settings invalidate cached results.
+- [Content streams](common/content_stream.py) use pypdf for syntax parsing in
+  the binarizer and OCR. [Annotation transforms](common/annotations.py) use
+  PyMuPDF alone so page splitting stays independent of pypdf. `utils.Pdf`
+  handles inherited page resources and copying objects between documents.
+- [`_pdf_tools.py`](../_pdf_tools.py) loads this directory as `personal_pdf_tools`.
+  Each tool package follows its entry name without `pdf-`, using underscores
+  in place of hyphens. For example, `pdf-page-splitter.py` loads `page_splitter`.
+  Only the public scripts appear in the launcher. Keep the loader and package
+  together in releases.
+
 ## Editing the Qt forms
 
 Open the tool's main window form in Qt Creator. The settings panels and larger dialogs have their own forms.
 
 | Tool | Main window | Other forms |
 | --- | --- | --- |
-| Binarizer | [mainwindow.ui](binarize/mainwindow.ui) | [Profile settings](binarize/settings.ui), [output settings](binarize/output.ui) |
-| Compressor and decryptor | [batch_window.ui](common/batch_window.ui) | |
-| Bookmark editor | [mainwindow.ui](bookmarks/mainwindow.ui) | [Shared API settings](common/api_form.ui) |
-| Font replacer | [mainwindow.ui](font_replace/mainwindow.ui) | [Replacement rules](font_replace/settings.ui) |
-| Metadata editor | [mainwindow.ui](metadata/mainwindow.ui) | [Properties](metadata/properties.ui), [output settings](metadata/output_options.ui), [multilingual titles](metadata/titles.ui) |
+| Binarizer | [mainwindow.ui](binarizer/mainwindow.ui) | [Profile settings](binarizer/settings.ui), [output settings](binarizer/output.ui) |
+| Compressor and decryptor | [batch_window.ui](common/batch_window.ui) | [Compressor options](compressor/options.ui) |
+| Bookmark editor | [mainwindow.ui](bookmark_editor/mainwindow.ui) | [Shared API settings](common/api_form.ui) |
+| Font replacer | [mainwindow.ui](font_replacer/mainwindow.ui) | [Replacement rules](font_replacer/settings.ui) |
+| Metadata editor | [mainwindow.ui](metadata_editor/mainwindow.ui) | [Properties](metadata_editor/properties.ui), [output settings](metadata_editor/output_options.ui), [multilingual titles](metadata_editor/titles.ui) |
 | PDF OCR | [pdf_mainwindow.ui](ocr/pdf_mainwindow.ui) | [OCR settings](ocr/settings.ui), [model manager](ocr/models.ui) |
 | Image to Text and Formula | [image_mainwindow.ui](ocr/image_mainwindow.ui) | [OCR settings](ocr/settings.ui), [model manager](ocr/models.ui), [shared API settings](common/api_form.ui) |
-| Page splitter | [mainwindow.ui](split_pages/mainwindow.ui) | [Split and crop settings](split_pages/settings.ui) |
+| Page splitter | [mainwindow.ui](page_splitter/mainwindow.ui) | [Split and crop settings](page_splitter/settings.ui) |
 
-In the two OCR main windows, select a promoted widget in Qt Creator to move or resize the whole component. To edit the controls inside OCR settings or API settings, open the corresponding form in the table.
-
-After saving a form, run `conda run -n base python _pyside6_uic.py` from the repository root to regenerate the Python modules. Commit both files together. Keep the object names referenced by the controller. Python connects signals, fills choices, sets numeric limits and binds the preview and job controls.
-
-## Shared behavior
-
-PDF tools share `config-pdf-tools.yaml` in the directory returned by
-`ConfigStore.directory()` (all platforms: `~/.config/PersonalScripts`).
-The binarizer, bookmark editor, font replacer, OCR tool and page splitter suggest
-an output beside the current source PDF, even after saving another file elsewhere.
-In their preview context menu, **Save this page as PDF (source)** extracts the corresponding
-source page with its text and vector graphics. **Save this page as PDF (image)** uses
-the displayed pixels at the source page's paper size. **Save this page as PNG**
-and **Copy this page as image** use the same full preview resolution. Zoom, pan
-and editing guides do not affect these image actions.
-Whole-document outputs use the suffixes `_binarized`, `_bookmarked`, `_compressed`,
-`_font_replaced`, `_splitted`, `_metadata_edited`, `_decrypted` and `_ocred`.
-The first collision adds `_2`. Long names retain the complete suffix, number and
-extension. Choose Rename to edit a suggested alternative, or confirm Overwrite.
-Overwriting the open input has its own warning and reloads the completed PDF.
-Background jobs request the desktop's native attention indicator through
-`QApplication.alert`. Compression and decryption alert once at the end of a
-processed batch, and bookmark recognition alerts when its queue finishes.
-OCR and whole-document binarization alert on completion and again when a
-separate save completes. Automatic previews are silent.
-PDF open dialogs share their history across tools. Region and font
-dialogs keep separate histories. Missing directories fall back to the current
-document's directory or the native dialog default. Dragged PDFs update history
-after a successful open. Reads/writes lock only during file actions; contention
-returns immediately with console/tooltip feedback. API profiles live separately
-in llm.yaml through utils.Llm: startup/Load reads, Save/window close writes;
-book contents, PDF passwords and recognition conversations are not persisted.
-`common/preferences.py` uses the project's shared locked, atomic YAML store;
-windows never write their own stale full-file snapshots.
-
-All PDF desktop tools share **Pause / Resume** and **Stop** for PDF export.
-The icon-and-text buttons stay in the preview area's bottom row beside progress;
-they are disabled when idle. Font discovery and PDF font scans use them as well.
-Pause switches to a play icon and Resume label while a pause is requested.
-Pause takes effect at the next safe step and
-clears the busy cursor after acknowledgement. Resume continues the same task;
-Stop also works while paused and restores editing. Settings stay locked during
-pause. A page operation or MuPDF save already in progress finishes first.
-Exports stage their PDF before publication, so cancellation during saving retains
-an existing output. Brief page previews have no pause/stop controls.
-The bookmark recognition queue uses the same footer buttons as PDF export:
-Pause waits for the current HTTP request; Stop aborts it and retains completed pages.
-During a recognition pause, Pages/Bookmarks remain navigable while structural
-editing stays locked; browsing never changes the recognition queue's position.
-
-`../pdf-decryptor.py [INPUT.pdf ...]` uses the same batch list, context menu
-and destination rules as the compressor. It inspects each original for PDF/A
-identification, encryption (including permission-only protection), and opening
-password requirements. Locked metadata shows as unknown until authentication.
-On export, enter the opening password or cancel to skip that file and continue.
-An incorrect password reopens the prompt. Ordinary PDFs need no output.
-Copies use the `_decrypted` suffix. The single-file console interface is
-available with `--cli` or `-o OUTPUT.pdf`.
-
-`../pdf-compressor.py [INPUT.pdf ...]` compresses a batch of PDFs. Detect max DPI
-scans selected files, or the whole list when nothing is selected. Compression
-can start directly. The engine resizes 8-bit gray/RGB image XObjects (including
-compatible ICC profiles) using the largest placement of the same pixels.
-Lower-resolution images keep their original pixel dimensions. JPEGs use the
-chosen quality. For raw/Flate images with more than 256 colors or 16 gray
-levels, **Allow JPEG for lossless images** (on by default) tries JPEG at
-qualities below 100. Turning it off retains lossless encoding at the target
-resolution. JPEG must save at least 20% over both
-the source stream and the new lossless encoding. Images with fewer colors and
-lossless inputs at quality 100 retain lossless encoding. Inline,
-masked, bitonal and unsupported images keep their original encoding. Scan results
-include inline images and use the larger of the two effective DPI axes.
-The optional per-file merge compares SHA-256 hashes and rendering properties.
-It reuses compatible page/Form resource references, including across pages.
-Both batch tools add newly opened or dropped files to the list together. The
-decryptor finishes inspecting the new PDFs before showing their rows. Drag the
-header dividers to resize columns. When the window is resized, File takes the
-remaining width and stays wider than the other visible columns.
-Filename checkboxes define the selection. Select all and Deselect all change
-every checkbox. Clicking a filename or moving keyboard focus preserves the checks.
-Compress selected processes the checked rows. Compress all processes the
-full list. The progress bar tracks the current file's processing stage.
-The context menu can compress or remove selected rows. Open original and Open
-compressed open the clicked row's source or last saved output in the default
-viewer. Copy original path and Copy compressed path copy checked files in list
-order, one path per line, or use the clicked row when nothing is checked. Only
-existing saved outputs are included when copying compressed paths.
-Removing rows only changes the list. The single-file save dialog starts
-in the source PDF's folder. Batch folder selection starts in the remembered
-output directory when available. Conflicts offer Rename,
-Overwrite and Skip, with Apply to all for the current batch. Rename uses
-`name_compressed.pdf`, then `name_compressed_2.pdf` and higher available numbers.
-For a single file, Rename opens the save dialog with that suggestion so the
-name and folder can be edited. A batch uses the suggestion automatically.
-Rows retain their original input paths, selection and measured DPI across runs.
-Each new attempt reads the original PDF with the current settings. The size and
-ratio columns show the last successfully saved result.
-Only smaller results are published. Other batch inputs and destinations reserved by other rows are protected.
-**Compress non-image data** (on by default) enables lossless stream
-compression for eligible page content and object-level XML metadata, including
-in text-only files. The standard PDF output policy applies.
-
-`../pdf-metadata-editor.py [INPUT.pdf]` edits document Info properties and XMP.
-Common fields fall back to XMP when Info text is absent. Editing them also updates
-the default translation or first creator in an existing XMP packet. Beside
-Title, **Multilingual…** edits individual language alternatives. Populated
-languages appear first in bold, with green text and a tinted background when unselected. Clearing the default language also clears
-the ordinary title. **Remove all multilingual titles** removes the XMP title
-property while keeping the ordinary PDF title. Cancel discards the dialog draft.
-The XMP tab
-accepts complete RDF/XML, including additional languages, authors and schemas.
-Output settings apply after metadata edits. A marked export writes identification
-only. Permission-restricted and password-encrypted copies use AES-256 and remove
-PDF/A identification. Export reopens the source and uses the shared staged writer.
-
-`../pdf-ocr.py` adds an invisible text layer using small local PaddleOCR models
-through RapidOCR and ONNX Runtime. It shares navigation, the viewer, cache, serial
-worker and task controls, including cancellable model downloads and checksum verification; see [ocr/README.md](ocr/README.md). The navigator's
-`contextActionsRequested(menu, tree, point)` signal lets a host append page actions
-while retaining shared bookmark expansion actions.
-
-`../pdf-page-splitter.py` opens the visual page splitter: two left settings groups,
-colored numbered crop overlays, and read-only pages/bookmarks with output start
-indexes. Move all frames or individual crops, keep pages whole, and export equal
-child paper sizes with centered crops and blank padding. See
-[split_pages/README.md](split_pages/README.md). It reuses the shared viewer, bounded
-cache, serial jobs, RGB transfer, file actions and tooltips; exports never rasterize.
-
-`../pdf-font-replacer.py` opens the font replacement GUI: ordered source/target
-rules on the left, raw/result comparison in the center, and read-only page/bookmark
-navigation on the right. See [font_replace/README.md](font_replace/README.md) for
-matching, font discovery and export behavior. It shares the viewer, cache budgets,
-RGB transport, serial job runner, file dialogs and tooltip handling below.
-
-`../pdf-bookmark-editor.py` opens the TOC recognition, bookmark editor and page-label
-GUI, including its Page labels tab. See [bookmarks/README.md](bookmarks/README.md)
-for the workflow, API testing, recognition queue and export behavior. This tool
-keeps recognition drafts in memory and has no project files; API preferences are
-saved separately. It requires PySide6, PyMuPDF, PyYAML, cryptography, LiteLLM,
-OpenAI and HTTPX. Shared `Llm.acompletion` handles text/vision conversations;
-GUI inference runs in a cancellable background thread with bounded image context.
-Shared optional crop and editable-tree widgets live in `common/`;
-the binarizer retains its read-only navigator.
-
-Both GUIs reuse bounded page-cache storage and shared-memory RGB transport;
-bookmark previews retain one latest rotation per page within 512 MiB / 100 pages.
-`utils.Pdf` owns bounded RGB rendering and generic bookmark/page-label operations.
-`utils.Llm` owns cloud/local model presets, payloads, context-image limits and a lazily created Qt API client;
-the bookmark package retains only its TOC prompt and book-context construction.
-The five PDF preview windows share `PageToolbar` for page navigation and zoom.
-The forms promote a `QToolBar` to `PageToolbar` inside `PreviewPane` and bind the
-viewer at startup. Tools with extra options have a separate `PreviewOptionsToolbar`
-on the right with a theme-aware divider. Each toolbar can expand in a narrow window.
-The windows share focus-scoped PgUp/Left/Up and PgDn/Right/Down page shortcuts
-in both the viewer and **Pages**, including navigation keys reported by Qt as
-keypad input on macOS. Navigation selects and reveals the current
-page in Pages. Plain page keys replace a batch selection with the destination;
-Ctrl/Shift retains normal multi-selection without starting a preview. Rendering
-temporarily blocks navigation, then restores Pages focus for continued key turns.
-`common/navigation.py` owns the shared `PageTree`; `common/viewer.py` owns the
-page-key mapping used by both widgets. Clicking the viewer gives it keyboard
-focus, including while drawing a TOC crop; keys in text and settings editors
-retain their normal editing behavior.
-Shared bookmark lists use the theme's indentation minus one en and give the
-title the remaining column width. Every cell shows Title, Page and Level in its
-tooltip. Right-click offers **Expand all** and **Collapse over level 3** (keep
-the first three levels visible), including in read-only tools; these actions
-only change the displayed tree.
-Both windows install `common/tooltips.py`: widget/action and tree-cell hints wrap
-within 250 logical pixels, including long unbroken URLs. The window-scoped filter
-also covers controls rebuilt by Close and newly created settings.
-
-The remaining sections describe PDF Binarizer.
-
-Run `../pdf-binarizer.py` without arguments to open the PySide6/Fusion desktop
-application.
-
-Dependencies: PySide6, PyMuPDF >= 1.28, pypdf >= 6, Pillow with libtiff, numpy,
-opencv-python, tqdm, PyYAML and cryptography, already declared in the repository requirements.
-See `binarize/README.md` for image algorithms,
-supported PDF constructs, crop codecs and region JSON semantics.
-
-## Layout and navigation
-
-The left column starts with **Open PDF** and **Close** above the profile list
-and settings tabs. The list displays names and assigned page ranges in four to
-twelve rows before scrolling. Settings use group boxes and separators. Hover over
-parameter labels for their purpose, tuning direction and suggested starting values.
-The shared page toolbar groups compact page arrows, a page field/count and zoom
-controls. A second toolbar on its right holds **Show original** and **Red boxes**. Enter or focus loss jumps pages.
-Drag in one PDF or use **Open PDF**. Network-share paths and Unicode filenames
-are supported. The footer holds status, progress, Pause/Resume, Stop and **Save PDF…**.
-
-On Windows, Explorer cannot drop files into a program running as administrator.
-This includes a program started by an elevated VS Code/terminal. The status and
-Open PDF tooltip explain the restriction. Use Open PDF in that
-session, or start the tool from a normal, non-elevated terminal to enable drops.
-
-Physical page numbers are one-based; the navigator also displays PDF page labels
-when present. The Pages tab lists every page and its profile, while Bookmarks
-preserves the PDF's hierarchy. Click either tree to navigate. Non-page bookmarks
-remain visible without a page action. The Images tab lists individual image
-placements on the displayed original or processed page: encoding, effective DPI,
-pixel size and page position. Click one to outline it in blue; click again, empty
-space or Esc to clear. It refreshes with the preview after a profile or view change.
-Printed page numbers are not OCR-detected.
-
-The viewer supports cursor-centered wheel zoom, an editable percentage with a `%`
-suffix, drag panning, fit page, fit width and 100% (one preview pixel per Qt logical
-view pixel). Auto fit is on by default: each page turn fits the whole new page;
-turn it off to retain the current zoom. PgUp/Left/Up and PgDn/Right/Down turn pages
-only while the viewer has focus, leaving parameter editors' keys alone.
-Original/result comparison
-retains position on the same page. The original checkbox remains checked across
-navigation. Editing processing settings or turning pages while showing originals
-colors it amber and explains the state in its tooltip; uncheck it to inspect the
-current processed result. Warnings do not reserve a blank row above the page.
-The Images tab reports each image's PDF encoding; there is no separate page-wide
-channel or bit-depth information panel.
-
-Red boxes toggles detected image-region outlines as independent viewer overlays;
-it never alters the image pixels or the exported PDF. Processed previews already
-include region coordinates, so showing/hiding their boxes needs no new PDF work.
-Showing boxes on an original also runs detection under the current profile and can
-take longer than plain original viewing. No-processing pages have no detected boxes.
-
-## Profiles and processing
-
-New PDFs assign every page to `default`; covers are not automatically skipped.
-The `default` and `no-processing` built-ins cannot be deleted or renamed. Selecting
-a profile assigns it to the selected page(s) and loads its controls. Turning pages selects the
-already assigned profile without changing that assignment. `no-processing`
-disables processing controls while leaving document-wide output options available.
-
-Add copy prompts for a name, initially the current physical page number, and
-duplicates the current configuration (default when copying no-processing).
-Right-click profiles to rename/delete them or apply them to typed page ranges.
-**Apply to pages…** also appears above the list and accepts `1,2,4-10` through the
-shared page-range parser. Invalid ranges leave all assignments unchanged.
-Page-range fields and dialogs use `common/range_input.py`: **All / Odd / Even**
-radio buttons synchronize with `|odd` / `|even` suffixes. All keeps the entire
-entered range; the other choices filter physical page numbers. The component
-retains each caller's original text field, validation and commit behavior.
-Profiles contain complete settings, so later edits to default do not affect custom
-copies. Editing a profile affects all pages referring to it. Ctrl-click individual
-pages or Shift-click a range in Pages, then click a profile on the left to apply it
-to the selection, including when that profile is already current. Modifier-clicks
-only select pages: they do not start rendering or lock the next selection. Normal
-page turns select one page. Typed-range assignment complements tree selection.
-Deleting a custom profile requires choosing a replacement for all its references.
-
-Profiles and page assignments last until the PDF is closed or replaced. Region
-JSON remains a separate, optional input on the Output tab.
-
-Opening a PDF, turning a page or changing a profile automatically updates the
-preview. **Show original** and the **no-processing** profile display the source
-page. Right-click the preview and choose **Save shown page with binarizer
-settings** to export just that page without changing the whole-document result.
-
-**Binarize entire PDF** processes the original with the assigned page profiles
-and creates a private working copy. A completion dialog shows the original and
-processed PDF sizes, the difference and the percentage change before saving.
-A failed or stopped run keeps the previous result. **Save PDF…** becomes
-available after a successful run. It copies that result and any requested
-review files without reprocessing the document.
-The suggested path is `<source>_binarized.pdf` beside the input. If processing
-settings change, **Save previous PDF…** asks for confirmation. Run the conversion
-again to include changes. Closing or replacing a PDF with an unsaved result
-offers Discard and Cancel.
-
-PDF/A identification and encryption are removed by the shared ordinary-PDF policy;
-native text, OCR, links, annotations, widgets, geometry and bookmarks remain in
-full-document output. Single-page previews cannot retain other-page destinations.
-
-## Preview and process ownership
-
-Cached pages display immediately without a timer, worker request or pixel transfer.
-An uncached processed page restarts one 300 ms timer; only the latest selected page
-is retained. Original/no-processing views skip this delay even on cache misses;
-their first render still needs PDF work.
-Numeric fields commit on focus loss/Enter or mouse release; sliders commit on
-release. Typing/dragging postpones a pending preview until the edit is committed.
-Invalid edits stop preview/export until corrected. Only an actively focused edit
-can defer rendering; stale editor flags cannot block profile/original changes.
-Request revisions prevent an obsolete result replacing a more recent selection.
-Dialogs suspend pending timers.
-
-One persistent QProcess accepts at most one outstanding request. It owns all MuPDF
-calls on its main thread. During previews, navigation and settings stay available.
-When the selection changes, only the latest requested view is needed. Opening a
-document and exporting still lock editing. There is no render-job queue. The GUI caches decoded pixels, region boxes and image metadata for at most 100 physical
-pages and 512 MiB, evicting the least recently viewed pages when either limit is
-reached. Each page has separate original/processed slots; a new result overwrites
-that view's previous settings version. Processed pixels and region overlays must
-match the current configuration and region-input path. Plain originals can be
-reused after profile edits. The cache is cleared when opening a PDF and
-on exit; reopen after external changes to the PDF or imported region JSON. Cache
-limits cover retained pixels, excluding the current viewer's mipmaps, shared
-transfer slot and processing workspace. The worker retains one authenticated read-only
-source document, replacing it when the input identity changes. Plain originals
-render directly from it without copying pages or running image processing.
-Each processed preview starts with a clean page extract, never a previous result.
-One lazy shared-memory RGB slot transfers pixels to the GUI without PNG encoding,
-base64 or temporary files. The GUI detaches the pixels before another request can
-reuse the slot. Both the source handle and shared memory are released on exit.
-
-Image processing uses the selected DPI and the actual crop/text codecs. The final
-page is rasterized for display at up to 300 DPI and 16 million pixels; zooming only
-scales this display image. Export resolution is unaffected by that display limit.
-Full export uses a separate untouched input document and processes pages by profile,
-with a separate engine/cache for each configuration. Shared skipped-page resources
-remain isolated. Final page order and original document-level objects are retained.
-
-Pause and Stop take effect at page and publication boundaries. The current
-image encoders or PDF save may finish first. Stop also works while paused.
-A separate working directory holds each new conversion until it succeeds.
-The previous draft is then released. Close releases the last draft.
-Saving a new destination uses exclusive creation and removes incomplete output
-on cancellation or failure. An overwrite is staged beside the destination first.
-Review files are published after the PDF. The save dialog reports the saved
-PDF's location and any failure to copy the review files.
-
-## Module ownership
-
-The shared save dialog in `common/file_actions.py` suggests a free name through
-`Paths.document_output` and handles explicit overwrite confirmation. **Open path**
-reveals a completed output in its folder.
-
-| Module | Responsibility |
-| --- | --- |
-| `common/viewer.py` | Raster display, zoom, focus-scoped page keys and red/blue overlays |
-| `common/page_toolbar.py` | Page arrows, physical page number and count, zoom, and separated tool-specific controls |
-| `common/navigation.py` | Reusable physical-page, bookmark and image trees |
-| `common/pdf_images.py` | Read displayed image placements, encoding and effective DPI |
-| `common/bookmark_editor.py` | Optional batch outline editing, hierarchy modes and subtree dragging; `show_level=True` adds a derived middle Level column; `set_editing_enabled(False)` locks mutations while preserving scrolling, selection and navigation |
-| `common/tooltips.py` | Window-scoped tooltips with strict width and long-token wrapping |
-| [`utils/qt_file_drops.py`](../../../utils/qt_file_drops.py) | Route PDF drops from child controls to the owning window |
-| `common/jobs.py` | Single-request subprocess transport, task-private control markers, progress and failure recovery |
-| `common/task_buttons.py` | Reusable Pause/Resume and Stop controls bound to a job runner |
-| `common/task_control.py` | Worker checkpoints, cancellation exception and staged PDF publication without Qt |
-| `common/preview_buffer.py` | Bounded RGB shared-memory transport owned by the GUI |
-| `common/protocol.py` | JSON value types, with no Qt dependency |
-| `binarize/app.py` | Desktop window, draft lifetime and lazy preview scheduling |
-| `binarize/preview_cache.py` | Bounded GUI cache, latest per-page views and settings/region matching |
-| `binarize/panel.py` | Profile field bindings, validation and commit rules |
-| `binarize/project.py` | Session profiles and validated worker messages |
-| `binarize/worker.py` | PDF inspection, clean previews and profile-aware export |
-| `binarize/workflow.py` | Conversion/preview orchestration and shared review output |
-| `binarize/settings.py` | Canonical processing defaults and validation |
-| `binarize/objects.py` | Content streams, image objects, vector paint and resource isolation |
-| `binarize/raster.py`, `binarize/regions.py`, `binarize/chromatic.py` | Image algorithms, gray/color segmentation and encoding |
-
-The entry loads this directory as `personal_pdf_tools`. Launcher discovery hides
-internals. The release includes all private modules in their source directories. `--pdf-tools-worker` is private process plumbing, not a
-user-facing conversion interface. Future tools can reuse common components while
-providing their own settings model, panel and worker dispatcher.
-
-Run the engine, profile, Qt and integration checks with:
-
-```text
-conda run -n base python -m unittest discover -s test -p "test_pdf_binarize*.py"
-```
+Edit promoted controls in their own forms. Preserve object names used by the
+controllers. Run `conda run -n base python _pyside6_uic.py` at the repository
+root after form changes and keep each form with its generated Python module.

@@ -1,8 +1,4 @@
-"""Page-range editors with synchronized All/Odd/Even controls.
-
-Requires PySide6 and utils.Input range syntax. Controls edit the existing text
-expression; callers retain ownership of validation, defaults and committing it.
-"""
+"""Edit page parity in a range expression. Callers validate and commit the result."""
 
 from PySide6 import QtCore, QtWidgets
 from utils import *

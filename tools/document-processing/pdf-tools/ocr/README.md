@@ -1,17 +1,16 @@
 # PDF OCR
 
-[`../../pdf-ocr.py`](../../pdf-ocr.py) starts the PySide6 desktop tool. The
-left column contains recognition and preview settings, the center shows the
-original or colored OCR overlay and a read-only text tab, and the right column
-contains shared page/bookmark navigation. **Try OCR on this page** previews recognition.
+The [shared preview](../README.md#preview-toolbar) shows the original or a
+colored OCR overlay alongside a read-only text tab. **Try OCR on this page**
+previews recognition without creating a savable working copy.
 **Run OCR** adds text and applies page deskew when enabled in **Layout**.
 **Deskew** rotates included pages using their text geometry. **Clear OCR** removes the hidden text.
 In **Layout**, **Set PDF page rotation to 0°** moves the stored 90°, 180° or 270° rotation
 into the coordinates of the page contents. It keeps the scan and searchable text aligned
 and retains the original image streams. Ignored pages keep their rotation.
 This action can fix sideways selection in readers such as Readest.
-After an edit, the preview displays the working copy that **Save PDF** writes. Opening or closing a document with unsaved
-edits prompts before discarding them.
+After a document edit the preview shows the working copy. **Save PDF…**
+publishes that copy using the [shared save policy](../README.md#shared-modules).
 
 Settings are grouped into **OCR** (ignored pages, languages and recognition),
 **Layout** (tiles, text anchors and page deskew), **Preprocess** (input-only image cleanup),
@@ -189,8 +188,8 @@ tiling or preprocessing parameters clears them; changing anchor margins, overlay
 appearance or ignored pages does not. Pause/Stop
 take effect between inference calls/pages and while inserting anchors. Completed
 page results remain available after stopping. Native inference must finish its
-current call; model downloads have chunk-level checkpoints. Pixel previews use the shared
-512 MiB/100-page cache. No whole-book image cache is retained.
+current call. Model downloads have chunk-level checkpoints. The [preview
+cache](../README.md#shared-modules) is independent of OCR results.
 
 **Text orientation** controls the reading direction of each detected line.
 All modes straighten the detected quadrilateral before recognition.

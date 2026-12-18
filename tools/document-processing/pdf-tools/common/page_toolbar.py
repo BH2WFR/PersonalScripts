@@ -1,11 +1,9 @@
 """Shared page navigation and zoom controls for PDF preview windows."""
 
-from collections.abc import Callable
-
 from PySide6 import QtCore, QtWidgets
 
 from utils.qt_widgets import NoWheelDoubleSpinBox, NoWheelSpinBox
-from .viewer import MAX_SCALE, MIN_SCALE, PageViewer
+from .viewer import MAX_SCALE, MIN_SCALE, PageViewer, ViewMode
 
 
 TOOLBAR_STYLE = "QToolBar::separator { background: palette(mid); width: 1px; margin: 4px 6px; }"
@@ -54,7 +52,7 @@ class PageToolbar(QtWidgets.QToolBar):
         self.page_total.setContentsMargins(4, 0, 4, 0)
         self.addWidget(self.page_total)
 
-    def bind_viewer(self, viewer: PageViewer, *, editable_zoom: bool = True) -> None:
+    def bind_viewer(self, viewer: PageViewer) -> None:
         """Attach the preview and configure its zoom controls once during setup."""
         self.viewer = viewer
         viewer.pageStepRequested.connect(self.stepRequested)
@@ -62,23 +60,29 @@ class PageToolbar(QtWidgets.QToolBar):
         self.addAction("Fit page", viewer.fit_page)
         self.addAction("Fit width", viewer.fit_width)
         self.addAction("100%", viewer.actual_pixels)
-        if editable_zoom:
-            self.zoom = NoWheelDoubleSpinBox()
-            self.zoom.setRange(MIN_SCALE * 100, MAX_SCALE * 100)
-            self.zoom.setValue(100)
-            self.zoom.setSuffix(" %")
-            self.zoom.setMinimumWidth(85)
-            self.zoom.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed, QtWidgets.QSizePolicy.Policy.Fixed)
-            self.zoom.setKeyboardTracking(False)
-            self.zoom.setButtonSymbols(QtWidgets.QAbstractSpinBox.ButtonSymbols.NoButtons)
-            self.zoom.setToolTip("Press Enter or leave this field to apply the zoom percentage.")
-            self.zoom.editingFinished.connect(lambda: viewer.set_zoom(self.zoom.value()))
-            viewer.zoomChanged.connect(self.zoom.setValue)
-            self.addWidget(self.zoom)
-        else:
-            zoom_label = QtWidgets.QLabel(" 100% ")
-            viewer.zoomChanged.connect(lambda value: zoom_label.setText(f" {value:.0f}% "))
-            self.addWidget(zoom_label)
+        self.zoom = NoWheelDoubleSpinBox()
+        self.zoom.setRange(MIN_SCALE * 100, MAX_SCALE * 100)
+        self.zoom.setValue(100)
+        self.zoom.setSuffix(" %")
+        self.zoom.setAccessibleName("Zoom percentage")
+        self.zoom.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed, QtWidgets.QSizePolicy.Policy.Fixed)
+        self.zoom.setKeyboardTracking(False)
+        self.zoom.setButtonSymbols(QtWidgets.QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.zoom.setToolTip("Press Enter or leave this field to apply the zoom percentage.")
+        self.zoom.valueChanged.connect(viewer.set_zoom)
+        viewer.zoomChanged.connect(self._sync_zoom)
+        self.addWidget(self.zoom)
+
+        self.auto_fit = QtWidgets.QCheckBox("Auto fit")
+        self.auto_fit.setChecked(viewer.auto_fit)
+        self.auto_fit.setToolTip("Fit the whole page after every page turn.")
+        self.auto_fit.toggled.connect(self._set_auto_fit)
+        self.addWidget(self.auto_fit)
+
+    def _sync_zoom(self, percent: float) -> None:
+        # Updating the field after a fit or wheel event must not move the view.
+        with QtCore.QSignalBlocker(self.zoom):
+            self.zoom.setValue(percent)
 
     def _page_button(self, step: int, icon: QtWidgets.QStyle.StandardPixmap, title: str) -> QtWidgets.QToolButton:
         button = QtWidgets.QToolButton()
@@ -100,50 +104,22 @@ class PageToolbar(QtWidgets.QToolBar):
         self.previous.setEnabled(enabled and page > 1)
         self.next.setEnabled(enabled and page < count)
         self.viewer.navigation_enabled = enabled
-
-    def add_auto_fit(self, on_change: Callable[[bool], None] | None = None) -> QtWidgets.QCheckBox:
-        """Append the page-turn fit option, optionally managed by the tool's project."""
-        checkbox = QtWidgets.QCheckBox("Auto fit")
-        checkbox.setChecked(self.viewer.auto_fit)
-        checkbox.setToolTip("Automatically fit the whole page after every page turn")
-        checkbox.toggled.connect(on_change or self._set_auto_fit)
-        self.addWidget(checkbox)
-        return checkbox
+        self.auto_fit.setEnabled(enabled)
 
     def _set_auto_fit(self, enabled: bool) -> None:
         self.viewer.auto_fit = enabled
+        if enabled:
+            self.viewer.fit_page()
+        else:
+            self.viewer.mode = ViewMode.FREE
 
 
 class PreviewPane(QtWidgets.QMainWindow):
-    """Embed a native toolbar area in a splitter, including its overflow controls."""
+    """Give the form's two toolbars native overflow controls inside a splitter."""
 
-    def __init__(self, parent: QtWidgets.QWidget | None = None, *, viewer: PageViewer | None = None,
-                 editable_zoom: bool = True) -> None:
-        # Programmatic callers can pass the viewer directly. Designer supplies the
-        # splitter parent and creates the toolbar and central widget from the form.
-        if isinstance(parent, PageViewer):
-            viewer, parent = parent, None
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowFlags(QtCore.Qt.WindowType.Widget)
-        if viewer is not None:
-            self.toolbar = PageToolbar(self)
-            self.toolbar.bind_viewer(viewer, editable_zoom=editable_zoom)
-            self.toolbar.setMovable(False)
-            self.addToolBar(self.toolbar)
-            body = QtWidgets.QWidget()
-            self.setCentralWidget(body)
-            self.body_layout = QtWidgets.QVBoxLayout(body)
-            self.body_layout.setContentsMargins(0, 0, 0, 0)
-
-    def add_tool_toolbar(self, first: QtWidgets.QWidget, *others: QtWidgets.QWidget) -> QtWidgets.QToolBar:
-        """Append a separate toolbar for options supplied by a programmatic caller."""
-        toolbar = PreviewOptionsToolbar(self)
-        toolbar.setWindowTitle("Preview options")
-        toolbar.setMovable(False)
-        for widget in (first, *others):
-            toolbar.addWidget(widget)
-        self.addToolBar(toolbar)
-        return toolbar
 
 
 class PreviewOptionsToolbar(QtWidgets.QToolBar):

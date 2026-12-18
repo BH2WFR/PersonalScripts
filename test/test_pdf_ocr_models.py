@@ -123,7 +123,9 @@ class ModelTests(unittest.TestCase):
                          ("chinese", "english", "japanese", "korean"))
         self.assertEqual(Settings(languages=("thai",)).recognition_models(), ("thai",))
         self.assertEqual(Settings(languages=("english", "greek")).recognition_models(), ("cjk", "greek"))
-        with patch("rapidocr.RapidOCR") as backend, self.assertRaisesRegex(FileNotFoundError, "Manage models"):
+        # Patching the base class during import would leave a mock subclass in sys.modules.
+        with patch("personal_pdf_tools.ocr.orientation.OrientedRapidOCR") as backend, \
+                self.assertRaisesRegex(FileNotFoundError, "Manage models"):
             Recognizer(Settings(languages=("thai",)))
         backend.assert_not_called()
 

@@ -29,10 +29,10 @@ class ApiSettingsForm(QtWidgets.QScrollArea):
         self.setWidget(page)
 
 
-class LlmWindow(QtWidgets.QMainWindow):
+class LlmWindow[Runner: JobRunner](QtWidgets.QMainWindow):
     """Shared API form for document windows with their own recognition workflow."""
 
-    runner: JobRunner
+    runner: Runner
     status: QtWidgets.QLabel
     _running: bool
     _closing: bool

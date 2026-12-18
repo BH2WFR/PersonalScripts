@@ -72,5 +72,5 @@ custom endpoint paths and discovery errors must survive transport handling.
 imports through the facade. Importing utils must not load Qt or application code.
 
 Headless checks: `test/test_llm*.py`. The
-[bookmarks README](../../tools/document-processing/pdf-tools/bookmarks/README.md)
+[bookmarks README](../../tools/document-processing/pdf-tools/bookmark_editor/README.md)
 documents application-specific queue, profile-saving and balance-refresh behavior.

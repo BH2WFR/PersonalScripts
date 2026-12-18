@@ -24,19 +24,20 @@ from utils import *
 
 TOOLS = ROOT / "tools/document-processing"
 runpy.run_path(str(TOOLS / "pdf-binarizer.py"))["load_app"]("common.task_control")
-from personal_pdf_tools.binarize.app import BinarizeWindow
+from personal_pdf_tools.binarizer.app import BinarizeWindow
 from personal_pdf_tools.ocr.app import OcrWindow
 from personal_pdf_tools.common.viewer import PageViewer
 from personal_pdf_tools.common.preferences import remember_directory
 from personal_pdf_tools.common.file_actions import show_pdf_output
 from personal_pdf_tools.common.jobs import JobRunner
 from personal_pdf_tools.common.navigation import NavigationPane
+from personal_pdf_tools.common.task_buttons import TaskButtons
 from personal_pdf_tools.common.task_control import Cancelled, TaskControl
-from personal_pdf_tools.bookmarks.app import BookmarksWindow
-from personal_pdf_tools.font_replace.app import FontReplaceWindow
-from personal_pdf_tools.font_replace.model import ReplacementRule
-from personal_pdf_tools.font_replace.worker import Worker as FontWorker
-from personal_pdf_tools.split_pages.app import SplitWindow
+from personal_pdf_tools.bookmark_editor.app import BookmarksWindow
+from personal_pdf_tools.font_replacer.app import FontReplaceWindow
+from personal_pdf_tools.font_replacer.model import ReplacementRule
+from personal_pdf_tools.font_replacer.worker import Worker as FontWorker
+from personal_pdf_tools.page_splitter.app import SplitWindow
 
 
 def wait_for(predicate: Callable[[], bool], timeout: float = 20) -> None:
@@ -142,6 +143,39 @@ class TaskControlTests(unittest.TestCase):
         navigation.select_page(2)
         self.assertFalse(tree.selectedItems())
 
+    def test_taskbar_tracks_jobs_and_queues_without_preview_noise(self) -> None:
+        window = QtWidgets.QWidget()
+        self.addCleanup(window.close)
+        runner = JobRunner(TOOLS / "pdf-binarizer.py", window)
+        controls = TaskButtons(runner, window, with_progress=True)
+        taskbar = controls.taskbar
+        with patch.object(taskbar, "set_progress") as update, patch.object(taskbar, "clear") as clear:
+            runner.busy = True
+            runner.busyChanged.emit(True)
+            update.assert_not_called()
+            runner.controllable = True
+            runner.busyChanged.emit(True)
+            update.assert_called_with(0, 0, paused=False)
+            runner.progress.emit({"done": 7, "total": 10})
+            update.assert_called_with(7, 10, paused=False)
+            runner.paused = True
+            runner.controlChanged.emit()
+            update.assert_called_with(7, 10, paused=True)
+            runner.paused = False
+            runner.controlChanged.emit()
+            update.assert_called_with(7, 10, paused=False)
+            controls.set_queue_progress(2, 5)
+            runner.progress.emit({"done": 8, "total": 10})
+            update.assert_called_with(2, 5, paused=False)
+            clear.reset_mock()
+            runner.busy = runner.controllable = False
+            runner.busyChanged.emit(False)
+            clear.assert_not_called()
+            controls.set_queue_progress(2, 5, paused=True)
+            update.assert_called_with(2, 5, paused=True)
+            controls.set_queue_progress()
+            clear.assert_called_once()
+
     def test_gui_export_pause_stop_resume_and_reuse(self) -> None:
         """All migrated windows use the same controls and keep edits after Stop."""
         for window_class, entry in ((SplitWindow, "pdf-page-splitter.py"),
@@ -178,17 +212,19 @@ class TaskControlTests(unittest.TestCase):
                     controls.pause_button.click()
                     marker = window.runner.pause_marker
                     wait_for(lambda: window.runner.paused)
-                    self.assertFalse(window._cursor_busy)
+                    self.assertIsNone(QtWidgets.QApplication.overrideCursor())
                     self.assertTrue(window.runner.busy)
                     self.assertFalse(window.export_button.isEnabled())
                     self.assertEqual(controls.pause_button.text(), "Resume")
                     self.assertNotEqual(controls.pause_button.icon().cacheKey(), pause_icon)
-                    self.assertTrue(window.progress_bar.isVisible())
+                    progress = window.progress_bar if isinstance(window, BookmarksWindow) else controls.progress_bar
+                    self.assertIsNotNone(progress)
+                    self.assertTrue(progress.isVisible())
                     self.assertEqual(output.read_bytes(), b"existing output")
                     (controls.stop_button if stop else controls.pause_button).click()
                     wait_for(lambda: self.idle(window))
                     self.assertFalse(marker.exists())
-                    self.assertFalse(window._cursor_busy)
+                    self.assertIsNone(QtWidgets.QApplication.overrideCursor())
                     self.assertTrue(window.export_button.isEnabled())
                     self.assertTrue(controls.isVisible())
                     self.assertFalse(controls.pause_button.isEnabled())
@@ -209,7 +245,7 @@ class TaskControlTests(unittest.TestCase):
 
         for window_class, entry, suffix, title in (
                 (BinarizeWindow, "pdf-binarizer", "_binarized", "PDF Binarizer"),
-                (BookmarksWindow, "pdf-bookmark-editor", "_bookmarked", None),
+                (BookmarksWindow, "pdf-bookmark-editor", "_bookmarked", "PDF Bookmark Editor"),
                 (FontReplaceWindow, "pdf-font-replacer", "_font_replaced", "PDF Font Replacer"),
                 (OcrWindow, "pdf-ocr", "_ocred", "PDF OCR"),
                 (SplitWindow, "pdf-page-splitter", "_splitted", "PDF Page Splitter")):
@@ -218,8 +254,9 @@ class TaskControlTests(unittest.TestCase):
                 window = window_class(TOOLS / f"{entry}.py")
                 self.addCleanup(self.close_window, window)
                 window.show()
-                if title is not None:
-                    self.assertEqual(window.windowTitle(), title)
+                self.assertEqual(window.windowTitle(), title)
+                self.assertEqual(window.export_button.text(), "Save PDF…")
+                self.assertFalse(window.export_button.icon().isNull())
                 first, replacement = self.source, second
                 if isinstance(window, OcrWindow):
                     # Use inputs without selectable text to skip the existing text prompt.
@@ -235,16 +272,25 @@ class TaskControlTests(unittest.TestCase):
                     wait_for(lambda: warning.called or (self.idle(window) and window.viewer._token is not None
                              and window.viewer._token[0] == str(source)))
                     self.assertFalse(warning.called, warning.call_args)
-                    if title is not None:
-                        self.assertEqual(window.windowTitle(), f"{title} - {source.name}")
+                    self.assertEqual(window.windowTitle(), f"{title} - {source.name}")
+                    toolbar = window.toolbar
+                    self.assertEqual(toolbar.auto_fit.text(), "Auto fit")
+                    self.assertTrue(toolbar.auto_fit.isChecked())
+                    self.assertFalse(toolbar.zoom.isReadOnly())
+                    toolbar.zoom.setFocus()
+                    toolbar.zoom.selectAll()
+                    QtTest.QTest.keyClicks(toolbar.zoom, "225")
+                    QtTest.QTest.keyClick(toolbar.zoom, QtCore.Qt.Key.Key_Return)
+                    self.assertAlmostEqual(window.viewer.transform().m11(), 2.25)
+                    window.viewer.fit_page()
+                    self.assertAlmostEqual(toolbar.zoom.value(), window.viewer.transform().m11() * 100, places=2)
                     if source == first:
                         closer = (window.close_pdf_button if isinstance(window, (BookmarksWindow, BinarizeWindow))
                                   else window.close_button)
                         closer.click()
                         self.assertTrue(window.isVisible())
                         self.assertIsNone(window.viewer._token)
-                        if title is not None:
-                            self.assertEqual(window.windowTitle(), title)
+                        self.assertEqual(window.windowTitle(), title)
                         self.assertFalse(window.export_button.isEnabled())
                         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
 
@@ -258,8 +304,8 @@ class TaskControlTests(unittest.TestCase):
                     with patch.object(QtWidgets.QMessageBox, "information") as info:
                         button.click()
                         wait_for(lambda: self.idle(window) and window.draft is not None)
-                    if isinstance(window, BinarizeWindow):
-                        info.assert_called_once()
+                    info.assert_called_once()
+                    self.assertIn("Save PDF", info.call_args.args[2])
                     alert.assert_called_once_with(window)
                     alert.reset_mock()
                     self.assertTrue(window.export_button.isEnabled())
@@ -274,8 +320,7 @@ class TaskControlTests(unittest.TestCase):
                 self.assertFalse(warning.called, warning.call_args)
                 completed.assert_called_once()
                 alert.assert_called_once_with(window)
-                if title is not None:
-                    self.assertEqual(window.windowTitle(), f"{title} - {replacement.name}")
+                self.assertEqual(window.windowTitle(), f"{title} - {replacement.name}")
                 with Pdf.open_document(output, interactive=False) as (result, _):
                     self.assertEqual(result.page_count, 2 if isinstance(window, SplitWindow) else 1)
 
@@ -298,8 +343,7 @@ class TaskControlTests(unittest.TestCase):
                             QtTest.QTest.keyClick(box, QtCore.Qt.Key.Key_Escape)
 
                 QtCore.QTimer.singleShot(0, choose)
-                self.assertEqual(show_pdf_output(parent, "Processing complete", message, output),
-                                 choice == "Open path")
+                self.assertEqual(show_pdf_output(parent, output), choice == "Open path")
                 self.assertEqual(seen, [(message, {"OK", "Open path"})])
                 if choice == "Open path":
                     reveal.assert_called_once_with(output)
@@ -323,8 +367,9 @@ class TaskControlTests(unittest.TestCase):
                     window._enabled()
                 elif isinstance(window, OcrWindow):
                     window._set_ignored([1, 2], True)
-                    window.ocr_button.click()
-                    wait_for(lambda: self.idle(window) and window.draft is not None)
+                    with patch.object(QtWidgets.QMessageBox, "information"):
+                        window.ocr_button.click()
+                        wait_for(lambda: self.idle(window) and window.draft is not None)
                 elif isinstance(window, BinarizeWindow):
                     with patch.object(QtWidgets.QMessageBox, "information"):
                         window.binarize_button.click()
@@ -367,6 +412,32 @@ class TaskControlTests(unittest.TestCase):
                 self.assertIn(f"({size:,} bytes)", seen[0])
                 self.assertIn(f"Size change: {change}", seen[0])
                 self.assertIn("Save PDF", seen[0])
+
+    def test_preview_shows_sharp_pixel_edges_at_high_zoom(self) -> None:
+        """Check the painted black/white boundary when crossing 200% in both directions."""
+        viewer = PageViewer()
+        self.addCleanup(viewer.close)
+        viewer.resize(320, 320)
+        viewer.show()
+        page = QtGui.QPixmap(24, 24)
+        page.fill(QtCore.Qt.GlobalColor.white)
+        with QtGui.QPainter(page) as painter:
+            painter.fillRect(0, 0, 12, 24, QtCore.Qt.GlobalColor.black)
+        viewer.set_pixmap(page, "page")
+
+        def edge_values() -> set[int]:
+            image = viewer.viewport().grab().toImage()
+            center = viewer.mapFromScene(12, 12) * image.devicePixelRatioF()
+            return {image.pixelColor(center.x() + dx, center.y()).red() for dx in range(-5, 6)}
+
+        self.assertEqual(edge_values(), {0, 255})  # Fit enlarges this small image.
+        for zoom in (150, 200, 775, 199):
+            with self.subTest(zoom=zoom):
+                viewer.set_zoom(zoom)
+                if zoom >= 200:
+                    self.assertEqual(edge_values(), {0, 255})
+                else:
+                    self.assertGreater(edge_values(), {0, 255})
 
     def test_preview_context_menu_outputs_in_all_five_tools(self) -> None:
         """Drive real viewport menus and check the content of each output format."""
@@ -441,7 +512,7 @@ class TaskControlTests(unittest.TestCase):
                     output = self.folder / "profile-page.pdf"
                     window.open_saved_preview.setChecked(False)
                     with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(output), "")), \
-                            patch("personal_pdf_tools.binarize.app.show_pdf_output") as completed:
+                            patch("personal_pdf_tools.binarizer.app.show_pdf_output") as completed:
                         select_preview_action(viewer, wanted_labels[-1])
                         wait_for(lambda: self.idle(window) and output.exists())
                         completed.assert_called_once()

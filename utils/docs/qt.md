@@ -21,6 +21,19 @@ Implementations: [qt_widgets.py](../qt_widgets.py) and [qt_images.py](../qt_imag
 | Use a monospaced UI font | `monospace_ui_font() -> QFont` uses the configured application size on macOS and the system fixed-font size on Windows and Linux. It prefers Consolas, then the platform fixed family, Menlo and DejaVu Sans Mono, with the shared regional glyph fallbacks. |
 | Qt inputs without wheel edits | Explicitly import `NoWheelComboBox`, `NoWheelSpinBox`, `NoWheelDoubleSpinBox`, `install_no_wheel_controls` from `utils.qt_widgets`; subclasses ignore wheel edits even with focus; idempotent `install_no_wheel_controls(application)` also protects native dialog editors without blocking popup-list scrolling |
 
+## Taskbar progress
+
+Call `TaskbarProgress.for_window(window)` from `utils.qt_taskbar` on the GUI thread
+before showing a top-level window. Rebinding controls reuses the same instance.
+Use `set_progress(done, total, paused=False)` for measured work, `set_progress()`
+for an unknown total and `clear()` on every terminal path. The application owns
+the unit of work, its in-window progress bar and any completion notifications.
+
+On Windows, the helper uses `WindowSubclass` to wait for `TaskbarButtonCreated`
+and sends whole percentages to `ITaskbarList3`. Explorer can recreate the button
+during a job. The latest state is replayed when that happens. Other platforms
+and offscreen Qt sessions skip native calls.
+
 ## Button icons
 
 Import `ButtonIcon` from [qt_button_icons.py](../qt_button_icons.py) and bind

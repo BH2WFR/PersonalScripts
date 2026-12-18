@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 runpy.run_path(str(ROOT / "tools/document-processing/pdf-font-replacer.py"))["load_app"]("common.range_input")
 from utils import *
 from personal_pdf_tools.common.range_input import PageRangeDialog, RangeInput
-from personal_pdf_tools.font_replace.panel import RulePanel
+from personal_pdf_tools.font_replacer.panel import RulePanel
 
 
 class RangeInputTests(unittest.TestCase):

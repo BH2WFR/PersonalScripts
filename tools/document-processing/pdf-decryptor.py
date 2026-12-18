@@ -2,13 +2,13 @@
 """Launch the batch decryptor, its private worker or the single-file console tool."""
 
 import argparse
-import importlib
 from pathlib import Path
 import sys
 
 ENTRY = Path(__file__).resolve()
-sys.path.insert(0, str(ENTRY.parents[2]))
+sys.path[:0] = [str(ENTRY.parents[2]), str(ENTRY.parent)]
 from utils import *  # noqa: E402
+from _pdf_tools import run_pdf_module  # noqa: E402
 
 
 HELP = """PDF DECRYPTOR
@@ -39,27 +39,14 @@ def main() -> int:
     parser.add_argument("--cli", action="store_true")
     parser.add_argument("--pdf-tools-worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    console = args.cli or args.output is not None
-    if console and len(args.sources) > 1:
-        parser.error("Console mode accepts one input PDF.")
-    if console:
-        module = "decrypt.cli"
-    else:
-        module = "decrypt.worker" if args.pdf_tools_worker else "decrypt.app"
-    try:
-        importlib.import_module("pymupdf")
-        if not console and not args.pdf_tools_worker:
-            importlib.import_module("yaml")
-        if "personal_pdf_tools" in sys.modules or getattr(sys, "frozen", False) or "__compiled__" in globals():
-            app = importlib.import_module(f"personal_pdf_tools.{module}")
-        else:
-            app = importlib.import_module("pdf-ocr").load_app(module)
-        if console:
-            return app.main(str(args.sources[0]) if args.sources else None, args.output)
-        return app.main() if args.pdf_tools_worker else app.main(ENTRY, args.sources)
-    except ImportError as exc:
-        print(f"{FLRed}Missing dependency: {exc.name}. Install the packages listed in --help.{CRst}")
-        return 1
+    if args.cli or args.output is not None:
+        if len(args.sources) > 1:
+            parser.error("Console mode accepts one input PDF.")
+        source = str(args.sources[0]) if args.sources else None
+        return run_pdf_module("decryptor.cli", source, args.output, dependencies=("pymupdf",))
+    if args.pdf_tools_worker:
+        return run_pdf_module("decryptor.worker", dependencies=("pymupdf",))
+    return run_pdf_module("decryptor.app", ENTRY, args.sources, dependencies=("pymupdf", "yaml"))
 
 
 if __name__ == "__main__":

@@ -35,8 +35,8 @@ def load_script(name: str) -> ModuleType:
     return module
 
 
-bookmarks = load_script("pdf-bookmark-editor").load_app("bookmarks.model")
-bookmark_worker = load_script("pdf-bookmark-editor").load_app("bookmarks.worker")
+bookmarks = load_script("pdf-bookmark-editor").load_app("bookmark_editor.model")
+bookmark_worker = load_script("pdf-bookmark-editor").load_app("bookmark_editor.worker")
 decrypt = load_script("pdf-decryptor")
 compress = load_script("ghostscript-pdf-compressor")
 

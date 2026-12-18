@@ -22,9 +22,11 @@ class ImageOcrTests(unittest.TestCase):
     def test_cold_start_uses_only_pyside(self) -> None:
         # The other GUI tests preload PySide6 and cannot reproduce binding-order failures.
         script = """
-import importlib
+from pathlib import Path
 import sys
-app = importlib.import_module("pdf-ocr").load_app("ocr.image_app")
+sys.path.insert(0, str(Path.cwd().parents[1]))
+from _pdf_tools import load_pdf_module
+app = load_pdf_module("ocr.image_app")
 from PySide6 import QtCore, QtWidgets
 application = QtWidgets.QApplication([])
 assert not any(name.startswith("PyQt6.") for name in sys.modules)

@@ -1,6 +1,5 @@
 """Exercise PDF protection inspection, password retries and batch publication through Qt."""
 
-import importlib
 import os
 from pathlib import Path
 import sys
@@ -17,10 +16,11 @@ from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools/document-processing"
 sys.path[:0] = [str(TOOLS), str(ROOT)]
-load_app = importlib.import_module("pdf-ocr").load_app
-decrypt = load_app("decrypt.app")
-FileColumn = load_app("common.batch_window").Column
-ConflictAction = load_app("common.batch_destinations").ConflictAction
+from _pdf_tools import load_pdf_module
+
+decrypt = load_pdf_module("decryptor.app")
+FileColumn = load_pdf_module("common.batch_window").Column
+ConflictAction = load_pdf_module("common.batch_destinations").ConflictAction
 Column = decrypt.Column
 from utils import Pdf
 from utils.qt_styles import set_window_theme_palette, theme_text_color
@@ -35,6 +35,7 @@ class DecryptorGuiTests(unittest.TestCase):
         self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         assert isinstance(self.app, QtWidgets.QApplication)
         configure_qt_application(self.app)
+        self.completion = self.enterContext(patch.object(QtWidgets.QMessageBox, "information"))
         self.window = decrypt.DecryptorWindow(TOOLS / "pdf-decryptor.py")
         self.window.show()
         self.addCleanup(self.window.close)
@@ -79,7 +80,10 @@ class DecryptorGuiTests(unittest.TestCase):
         self.assertEqual(insertions, [(0, len(originals) - 1)])
         self.assertEqual([tree.topLevelItem(i).text(FileColumn.FILE) for i in range(len(originals))],
                          [path.name for path in originals])
-        self.assertFalse(w.ui.settingsToolbar.isVisible() or w.ui.optionsToolbar.isVisible() or w.ui.scan.isVisible())
+        self.assertFalse(w.ui.options_slot.isVisible() or w.ui.scan.isVisible())
+        self.assertEqual(w.ui.export_selected.text(), "Decrypt selected")
+        self.assertEqual(w.ui.export_all.text(), "Decrypt all")
+        self.assertEqual(w.ui.files.headerItem().text(w.status_column), "Status")
 
         def state(path: Path) -> list[str]:
             return [w.rows[path].text(c) for c in (Column.PDFA, Column.PROTECTED, Column.PASSWORD)]
@@ -97,11 +101,17 @@ class DecryptorGuiTests(unittest.TestCase):
             self.app.processEvents()
             self.assertEqual(w.rows[owner].foreground(Column.PROTECTED).color(), theme_text_color("green", w.ui.files))
             self.assertEqual(w.rows[owner].foreground(Column.PASSWORD).color(), theme_text_color("red", w.ui.files))
-            self.assertEqual(w.rows[plain].foreground(Column.STATUS).color(), theme_text_color("gray", w.ui.files))
+            self.assertEqual(w.rows[plain].foreground(w.status_column).color(), theme_text_color("gray", w.ui.files))
         w.rows[plain].setCheckState(FileColumn.FILE, QtCore.Qt.CheckState.Checked)
+        self.completion.assert_not_called()
+        alert.assert_not_called()
         with patch.object(QtWidgets.QFileDialog, "getSaveFileName") as save:
             w.ui.export_selected.click()
             save.assert_not_called()
+        self.completion.assert_called_once_with(w, "Decryption complete", "Saved: 0\nUnchanged: 1\nSkipped: 0\nFailed: 0")
+        alert.assert_called_once_with(w)
+        alert.reset_mock()
+        self.completion.reset_mock()
 
         with (patch.object(QtWidgets.QFileDialog, "getExistingDirectory", return_value=str(self.folder)),
               patch.object(QtWidgets.QInputDialog, "getText", side_effect=[
@@ -109,19 +119,20 @@ class DecryptorGuiTests(unittest.TestCase):
             w.ui.export_all.click()
             self.wait_idle()
         alert.assert_called_once_with(w)
+        self.completion.assert_called_once_with(w, "Decryption complete", "Saved: 3\nUnchanged: 1\nSkipped: 1\nFailed: 0")
         self.assertEqual(prompt.call_count, 3)
         self.assertIn("Incorrect password", prompt.call_args.args[2])
         self.assertTrue(all(c.args[3] == QtWidgets.QLineEdit.EchoMode.Password for c in prompt.call_args_list))
         self.assertEqual(state(secure), ["Yes", "Yes", "Yes"])
-        self.assertEqual(w.rows[locked].text(Column.STATUS), "Skipped")
-        self.assertEqual(w.rows[locked].foreground(Column.STATUS).color(), theme_text_color("gray", w.ui.files))
+        self.assertEqual(w.rows[locked].text(w.status_column), "Skipped")
+        self.assertEqual(w.rows[locked].foreground(w.status_column).color(), theme_text_color("gray", w.ui.files))
         self.assertFalse((self.folder / "取消_decrypted.pdf").exists())
         self.assertFalse((self.folder / "plain_decrypted.pdf").exists())
         self.assertEqual(w._selected(), [plain])
         for source in (secure, owner, marked):
             row = w.rows[source]
-            self.assertEqual(row.text(Column.STATUS), "Saved", row.toolTip(Column.STATUS))
-            self.assertEqual(row.foreground(Column.STATUS).color(), theme_text_color("green", w.ui.files))
+            self.assertEqual(row.text(w.status_column), "Saved", row.toolTip(w.status_column))
+            self.assertEqual(row.foreground(w.status_column).color(), theme_text_color("green", w.ui.files))
             target = Path(row.toolTip(FileColumn.OUTPUT))
             self.assertEqual(target, source.with_stem(source.stem + "_decrypted"))
             with Pdf.open_document(target, interactive=False) as (doc, _):
@@ -132,6 +143,25 @@ class DecryptorGuiTests(unittest.TestCase):
                 if source != owner:
                     self.assertIn('other="keep"', doc.get_xml_metadata())
         self.assertTrue(all(p.read_bytes() == data for p, data in originals.items()))
+
+    def test_stop_after_first_file_does_not_report_a_finished_batch(self) -> None:
+        w = self.window
+        inputs = [self.make_source(f"protected-{index}.pdf", "") for index in range(3)]
+        w.add_paths(inputs)
+        self.wait_idle()
+        with patch.object(QtWidgets.QApplication, "alert") as alert, \
+                patch.object(QtWidgets.QFileDialog, "getExistingDirectory", return_value=str(self.folder)), \
+                patch.object(w.runner, "start") as start:
+            w.ui.export_all.click()
+            w._completed({"kind": "exported", "output": str(self.folder / "first.pdf"), "output_size": 128})
+            self.assertEqual(start.call_count, 2)
+            self.assertEqual(w.ui.controls.taskbar._percent, 33)
+            w._completed({"kind": "cancelled"})
+            self.assertIsNone(w.current)
+            self.assertFalse(w.queue)
+            self.assertIsNone(w.ui.controls.taskbar._percent)
+            self.completion.assert_not_called()
+            alert.assert_not_called()
 
     def test_single_rename_offers_editable_numbered_name(self) -> None:
         w = self.window
@@ -172,18 +202,21 @@ class DecryptorGuiTests(unittest.TestCase):
         src = self.make_source("source.pdf")
         w.add_path(src)
         self.wait_idle()
-        self.assertEqual(w.rows[src].text(Column.STATUS), "No changes needed")
+        self.assertEqual(w.rows[src].text(w.status_column), "No changes needed")
         src.write_bytes(b"Invalid PDF")
-        with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(self.folder / "out.pdf"), "")):
+        with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(self.folder / "out.pdf"), "")), \
+                patch.object(QtWidgets.QMessageBox, "warning") as warning:
             w.ui.export_all.click()
             self.wait_idle()
-        self.assertEqual(w.rows[src].text(Column.STATUS), "Failed")
-        self.assertEqual(w.rows[src].foreground(Column.STATUS).color(), theme_text_color("red", w.ui.files))
+        warning.assert_called_once()
+        self.assertIn("Failed: 1", warning.call_args.args[2])
+        self.assertEqual(w.rows[src].text(w.status_column), "Failed")
+        self.assertEqual(w.rows[src].foreground(w.status_column).color(), theme_text_color("red", w.ui.files))
         self.make_source("replacement.pdf", "").replace(src)
         output = self.folder / "out.pdf"
         with patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=(str(output), "")):
             w.ui.export_all.click()
             self.wait_idle()
         self.assertEqual(w.rows[src].text(Column.PROTECTED), "Yes")
-        self.assertEqual(w.rows[src].text(Column.STATUS), "Saved")
+        self.assertEqual(w.rows[src].text(w.status_column), "Saved")
         self.assertTrue(output.exists())

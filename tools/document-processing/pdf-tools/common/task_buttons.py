@@ -3,6 +3,7 @@
 from collections.abc import Callable
 
 from PySide6 import QtWidgets
+from utils.qt_taskbar import TaskbarProgress
 from .jobs import JobRunner
 from .protocol import Json
 
@@ -16,6 +17,10 @@ class TaskControls(QtWidgets.QWidget):
                     external_stop: Callable[[], None] | None = None) -> None:
         """Initialize the controls once the window's worker is available."""
         self.runner = runner
+        owner = runner.parent()
+        assert isinstance(owner, QtWidgets.QWidget)
+        self.taskbar = TaskbarProgress.for_window(owner)
+        self._queue_progress: tuple[int, int, bool] | None = None
         self._external_pause = external_pause
         self._external_stop = external_stop
         self._external_active = self._external_pausable = self._external_pause_requested = False
@@ -85,8 +90,26 @@ class TaskControls(QtWidgets.QWidget):
             self.progress_bar.setRange(0, 0)
         if isinstance(done, int):
             self.progress_bar.setValue(done)
+        self._sync_taskbar()
+
+    def set_queue_progress(self, done: int = 0, total: int = 0, *, paused: bool = False) -> None:
+        """Keep progress across worker requests. A zero total returns control to the current job."""
+        self._queue_progress = (done, total, paused) if total else None
+        self._sync_taskbar()
+
+    def _sync_taskbar(self) -> None:
+        if self._queue_progress:
+            done, total, paused = self._queue_progress
+            self.taskbar.set_progress(done, total, paused=paused or self.runner.paused)
+        elif self.runner.busy and self.runner.controllable:
+            bar = self.progress_bar
+            self.taskbar.set_progress(bar.value() if bar else 0, bar.maximum() if bar else 0,
+                                      paused=self.runner.paused)
+        else:
+            self.taskbar.clear()
 
     def refresh(self, *_args: object) -> None:
+        self._sync_taskbar()
         active = self.runner.busy and self.runner.controllable
         external = self._use_external
         resume = self._external_pause_requested if external else self.runner.pause_requested

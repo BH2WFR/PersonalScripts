@@ -1,6 +1,5 @@
 """Round-trip metadata, output security and a real worker-backed Qt export."""
 
-import importlib
 import os
 from pathlib import Path
 import sys
@@ -16,8 +15,10 @@ from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools/document-processing"
 sys.path[:0] = [str(TOOLS), str(ROOT)]
-app = importlib.import_module("pdf-ocr").load_app("metadata.app")
-from personal_pdf_tools.metadata import engine, worker, xmp
+from _pdf_tools import load_pdf_module
+
+app = load_pdf_module("metadata_editor.app")
+from personal_pdf_tools.metadata_editor import engine, worker, xmp
 from utils.qt_styles import theme_tint
 from utils import Pdf, PdfProtection
 
@@ -101,6 +102,8 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), original)
 
     def test_gui_worker_export_and_repeat(self) -> None:
+        alert = self.enterContext(patch.object(QtWidgets.QApplication, "alert"))
+        completed = self.enterContext(patch.object(QtWidgets.QMessageBox, "exec", return_value=0))
         application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         application.setStyle("Fusion")
         self.enterContext(patch.object(app, "remember_directory"))
@@ -149,6 +152,8 @@ class MetadataTests(unittest.TestCase):
                 window._save()
                 settle()
             self.assertEqual(window.password, "reader")
+            self.assertEqual(alert.call_count, 3)
+            self.assertEqual(completed.call_count, 3)
             self.assertEqual(window.initial["Title"], "Updated")
             with Pdf.open_document(self.source, password="reader", interactive=False) as (doc, _):
                 self.assertEqual(doc.metadata["title"], "Updated")
@@ -291,6 +296,7 @@ class MetadataTests(unittest.TestCase):
                 xmp.Packet(xml).titles()
 
     def test_multilingual_title_dialog_through_export(self) -> None:
+        self.enterContext(patch.object(app, "show_pdf_output"))
         application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         self.enterContext(patch.object(app, "remember_directory"))
         warnings = self.enterContext(patch.object(QtWidgets.QMessageBox, "warning"))

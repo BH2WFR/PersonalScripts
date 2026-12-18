@@ -9,13 +9,14 @@ from utils import *
 from utils.qt_button_icons import ButtonIcon
 from utils.qt_styles import set_button_style, set_text_style
 from utils.qt_widgets import configure_qt_application
-from ..common.file_actions import choose_pdf_output, show_pdf_output
+from ..common.file_actions import (ask_pdf_password, choose_pdf_output, configure_pdf_buttons, confirm_discard,
+                                   show_pdf_completion, show_pdf_output)
 from utils.qt_file_drops import FileDropFilter
-from ..common.jobs import JobRunner
+from ..common.jobs import EditorJobs
 from ..common.page_toolbar import set_preview_tab_order
 from ..common.navigation import PAGE_ROLE
 from ..common.page_cache import PageCache, pixmap_bytes
-from ..common.preferences import choose_open_file, read_preferences, save_preferences, remember_directory
+from ..common.preferences import choose_pdf_input, read_preferences, save_preferences, remember_directory
 from ..common.preview_buffer import PreviewBuffer
 from ..common.protocol import Json
 from ..common.range_input import PageRangeDialog
@@ -44,15 +45,10 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self.ignored: set[int] = set()
         self.layer_policy: str | None = None
         self._normal_tab = 0
-        self._cursor_busy = False
         self._request: dict[str, Json] = {}
         self.model_dialog: ModelDialog | None = None
-        self.runner = JobRunner(entry, self)
-        self.runner.completed.connect(self._completed)
-        self.runner.progress.connect(self._progress)
-        self.runner.busyChanged.connect(self._enabled)
-        self.runner.controlChanged.connect(self._enabled)
-        self.runner.controlStatus.connect(lambda text: self.status.setText(text))
+        self.runner = EditorJobs(entry, self, refresh=self._enabled, completed=self._completed,
+                                 progress=self._progress)
         self.preview_buffer = PreviewBuffer()
         self.cache = PageCache[tuple[QtGui.QPixmap, QtCore.QSizeF, tuple, dict[str, Json]]](
             lambda frame: pixmap_bytes(frame[0]))
@@ -80,10 +76,9 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
 
     def _build(self) -> None:
         self.setupUi(self)
-        ButtonIcon.OPEN.apply_to(self.open_button)
-        ButtonIcon.CLOSE.apply_to(self.close_button)
+        self.runner.controlStatus.connect(self.status.setText)
+        configure_pdf_buttons(self.open_button, self.export_button, self.close_button)
         ButtonIcon.CLEAR.apply_to(self.clear_ocr_button)
-        ButtonIcon.SAVE_AS.apply_to(self.export_button)
         self.open_button.clicked.connect(self._open_dialog)
         self.close_button.clicked.connect(self._close_pdf)
         self.panel.configure(self.settings)
@@ -100,7 +95,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self.rotate_button.clicked.connect(lambda: self._edit("rotate"))
         self.panel.normalize_rotation.clicked.connect(lambda: self._edit("normalize"))
         self.clear_ocr_button.clicked.connect(lambda: self._edit("clear"))
-        self.toolbar.bind_viewer(self.viewer, editable_zoom=False)
+        self.toolbar.bind_viewer(self.viewer)
         self.viewer.bind_source_replacement(self.runner, self.open_path,
                                             timer=self.timer, ready=lambda: self.draft is None)
         self.toolbar.stepRequested.connect(lambda step: self.go_page(self.current_page + step))
@@ -123,7 +118,6 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self.status.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.task_buttons.bind_runner(self.runner, with_progress=True)
         self.export_button.clicked.connect(self._export)
-        set_button_style(self.export_button, "blue")
         set_button_style(self.ocr_button, "blue")
         set_button_style(self.rotate_button, "yellow", tone="light")
         set_button_style(self.panel.normalize_rotation, "yellow", tone="light")
@@ -163,13 +157,6 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self.navigation.setEnabled(loaded and editable)
         self.original.setEnabled(loaded and editable)
         self.toolbar.set_navigation_enabled(loaded and editable, self.current_page, self.page_count)
-        working = self.runner.blocks_editing and not self.runner.paused
-        if working and not self._cursor_busy:
-            QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.BusyCursor)
-            self._cursor_busy = True
-        elif not working and self._cursor_busy:
-            QtWidgets.QApplication.restoreOverrideCursor()
-            self._cursor_busy = False
 
     def _preferences(self) -> None:
         save_preferences(self, "ocr", {"settings": self.settings.to_data(),
@@ -296,9 +283,8 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
 
     def _open_dialog(self) -> None:
         self.timer.stop()
-        selected = choose_open_file(self, "Open PDF", "PDF files (*.pdf)")
-        if selected:
-            self.open_path(Path(selected))
+        if path := choose_pdf_input(self):
+            self.open_path(path)
         elif self.source is not None:
             self.timer.start()
 
@@ -308,9 +294,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             self._start({"operation": "inspect", "path": str(path), "password": ""})
 
     def _can_discard(self) -> bool:
-        buttons = QtWidgets.QMessageBox.StandardButton
-        return not self.dirty or QtWidgets.QMessageBox.question(self, "Unsaved PDF",
-            "Discard the unsaved changes to this PDF?", buttons.Discard | buttons.Cancel, buttons.Cancel) == buttons.Discard
+        return not self.dirty or confirm_discard(self, "the unsaved changes to this PDF")
 
     def _reset(self) -> None:
         self.timer.stop()
@@ -542,29 +526,36 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             self._update_statuses()
             self.go_page(self.current_page)
             if action == "clear":
-                self.status.setText("OCR cleared. Save the PDF or run OCR again.")
+                title = "OCR layer cleared"
+                summary = "The hidden text was removed. You can run OCR again."
             elif action == "normalize":
-                self.status.setText(f"Set page rotation to 0° on {message['normalized']} pages. Ready to save.")
+                title = "Rotation normalized"
+                summary = f"Set page rotation to 0° on {message['normalized']} pages."
+            elif action == "rotate":
+                title = "Deskew complete"
+                summary = f"Deskewed {message['corrected']} of {message['pages']} included pages."
             else:
-                summary = f"Placed {message['count']} text anchors. " if action == "ocr" else ""
-                if action == "rotate" or self.settings.deskew:
-                    summary += f"Deskewed {message['corrected']} of {message['pages']} included pages. "
-                self.status.setText(summary + "Ready to save.")
-            QtWidgets.QApplication.alert(self)
+                title = "OCR complete"
+                summary = f"Processed {message['pages']} pages. Placed {message['count']} text anchors."
+                if self.settings.deskew:
+                    summary += f" Deskewed {message['corrected']} pages."
+            self.status.setText(f"{summary} Ready to save.")
+            self._enabled()
+            show_pdf_completion(self, title, f"{summary}\n\nSelect Save PDF… to choose a destination.")
         elif kind == "exported":
             self.dirty = False
             if self.source:
                 self.setWindowTitle(f"PDF OCR - {self.source.name}")
             self._show_cached()
             self.status.setText(f"Saved: {message['path']}")
-            show_pdf_output(self, "PDF saved", str(message["path"]), Path(str(message["path"])))
+            show_pdf_output(self, Path(str(message["path"])))
             if message.get("source_replaced"):
                 self.open_path(Path(str(message["path"])))
         elif kind == "unchanged":
             if not self._show_cached():
                 self.timer.start()
             self.status.setText(str(message["message"]))
-            QtWidgets.QApplication.alert(self)
+            show_pdf_completion(self, "No changes needed", str(message["message"]))
         elif kind == "cancelled":
             self._show_cached()
             self.status.setText("Stopped. Completed OCR results remain available.")
@@ -572,8 +563,8 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             text = str(message.get("message", "Operation failed."))
             self.status.setText(text)
             if message.get("code") == "password" and self._request.get("operation") == "inspect":
-                password, accepted = QtWidgets.QInputDialog.getText(self, "PDF password", "Password:", QtWidgets.QLineEdit.EchoMode.Password)
-                if accepted:
+                password = ask_pdf_password(self, retry=bool(self._request.get("password")))
+                if password is not None:
                     self._start({**self._request, "password": password})
             else:
                 QtWidgets.QMessageBox.warning(self, "PDF OCR", text)

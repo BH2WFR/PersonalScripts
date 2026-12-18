@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import tempfile
+from typing import cast
 
 from PIL import Image
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -15,6 +16,7 @@ from utils.qt_widgets import configure_qt_application
 from ..common.llm_window import LlmWindow
 from .vision import OUTPUTS, SYSTEM_PROMPT, VisionTask, batch_results, document_source, vision_request
 from ..common.jobs import JobRunner
+from ..common.protocol import Json
 from ..common.preferences import read_preferences, save_preferences, choose_save_file, dialog_directory, remember_directory
 from ..common.viewer import install_preview_menu
 from .image_batch import FORMATS, SUFFIXES, image_rgb, read_image
@@ -24,7 +26,7 @@ from .model_dialog import ModelDialog
 from .ui_image_mainwindow import Ui_ImageWindow
 
 
-class ImageWindow(LlmWindow, Ui_ImageWindow):
+class ImageWindow(LlmWindow[JobRunner], Ui_ImageWindow):
     """Apply one recognition profile to the queue and retain text for each source."""
 
     def __init__(self, entry: Path) -> None:
@@ -392,7 +394,7 @@ class ImageWindow(LlmWindow, Ui_ImageWindow):
             self.stopping = False
             self._next_image()
         else:
-            self.runner.start({"operation": "scan", "images": paths, "settings": self.settings.to_data(),
+            self.runner.start({"operation": "scan", "images": cast(list[Json], paths), "settings": self.settings.to_data(),
                                "local_formula": self.mode.currentIndex() == 3, "brackets": self.delimiter.currentIndex() == 1})
         self._enabled()
 

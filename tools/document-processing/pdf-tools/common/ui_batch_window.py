@@ -15,13 +15,12 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QFrame,
-    QHBoxLayout, QHeaderView, QLabel, QProgressBar,
-    QPushButton, QSizePolicy, QSpacerItem, QToolBar,
-    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QHBoxLayout,
+    QHeaderView, QLabel, QProgressBar, QPushButton,
+    QSizePolicy, QSpacerItem, QTreeWidget, QTreeWidgetItem,
+    QVBoxLayout, QWidget)
 
 from personal_pdf_tools.common.task_buttons import TaskControls
-from utils.qt_widgets import NoWheelSpinBox
 
 class Ui_BatchWindow(object):
     def setupUi(self, BatchWindow):
@@ -84,80 +83,10 @@ class Ui_BatchWindow(object):
 
         self.mainLayout.addWidget(self.files)
 
-        self.toolbarRow = QHBoxLayout()
-        self.toolbarRow.setObjectName(u"toolbarRow")
-        self.settingsToolbar = QToolBar(BatchWindow)
-        self.settingsToolbar.setObjectName(u"settingsToolbar")
-        sizePolicy = QSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-        sizePolicy.setHorizontalStretch(0)
-        sizePolicy.setVerticalStretch(0)
-        sizePolicy.setHeightForWidth(self.settingsToolbar.sizePolicy().hasHeightForWidth())
-        self.settingsToolbar.setSizePolicy(sizePolicy)
-        self.settingsPanel = QWidget(self.settingsToolbar)
-        self.settingsPanel.setObjectName(u"settingsPanel")
-        self.settings = QHBoxLayout(self.settingsPanel)
-        self.settings.setObjectName(u"settings")
-        self.settings.setContentsMargins(0, 0, 0, 0)
-        self.dpiLabel = QLabel(self.settingsPanel)
-        self.dpiLabel.setObjectName(u"dpiLabel")
+        self.options_slot = QWidget(BatchWindow)
+        self.options_slot.setObjectName(u"options_slot")
 
-        self.settings.addWidget(self.dpiLabel)
-
-        self.dpi = NoWheelSpinBox(self.settingsPanel)
-        self.dpi.setObjectName(u"dpi")
-
-        self.settings.addWidget(self.dpi)
-
-        self.qualityLabel = QLabel(self.settingsPanel)
-        self.qualityLabel.setObjectName(u"qualityLabel")
-
-        self.settings.addWidget(self.qualityLabel)
-
-        self.quality = NoWheelSpinBox(self.settingsPanel)
-        self.quality.setObjectName(u"quality")
-
-        self.settings.addWidget(self.quality)
-
-        self.settingsToolbar.addWidget(self.settingsPanel)
-
-        self.toolbarRow.addWidget(self.settingsToolbar)
-
-        self.optionsToolbar = QToolBar(BatchWindow)
-        self.optionsToolbar.setObjectName(u"optionsToolbar")
-        sizePolicy.setHeightForWidth(self.optionsToolbar.sizePolicy().hasHeightForWidth())
-        self.optionsToolbar.setSizePolicy(sizePolicy)
-        self.optionsPanel = QWidget(self.optionsToolbar)
-        self.optionsPanel.setObjectName(u"optionsPanel")
-        self.compressionOptions = QHBoxLayout(self.optionsPanel)
-        self.compressionOptions.setObjectName(u"compressionOptions")
-        self.compressionOptions.setContentsMargins(0, 0, 0, 0)
-        self.jpeg_for_lossless = QCheckBox(self.optionsPanel)
-        self.jpeg_for_lossless.setObjectName(u"jpeg_for_lossless")
-        self.jpeg_for_lossless.setChecked(True)
-
-        self.compressionOptions.addWidget(self.jpeg_for_lossless)
-
-        self.compress_non_images = QCheckBox(self.optionsPanel)
-        self.compress_non_images.setObjectName(u"compress_non_images")
-        self.compress_non_images.setChecked(True)
-
-        self.compressionOptions.addWidget(self.compress_non_images)
-
-        self.deduplicate = QCheckBox(self.optionsPanel)
-        self.deduplicate.setObjectName(u"deduplicate")
-
-        self.compressionOptions.addWidget(self.deduplicate)
-
-        self.optionsToolbar.addWidget(self.optionsPanel)
-
-        self.toolbarRow.addWidget(self.optionsToolbar)
-
-        self.optionsSpacer = QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-
-        self.toolbarRow.addItem(self.optionsSpacer)
-
-
-        self.mainLayout.addLayout(self.toolbarRow)
+        self.mainLayout.addWidget(self.options_slot)
 
         self.footer = QHBoxLayout()
         self.footer.setObjectName(u"footer")
@@ -198,7 +127,7 @@ class Ui_BatchWindow(object):
     # setupUi
 
     def retranslateUi(self, BatchWindow):
-        BatchWindow.setWindowTitle(QCoreApplication.translate("BatchWindow", u"PDF Compressor", None))
+        BatchWindow.setWindowTitle(QCoreApplication.translate("BatchWindow", u"PDF batch", None))
         self.add.setText(QCoreApplication.translate("BatchWindow", u"Add PDFs\u2026", None))
 #if QT_CONFIG(tooltip)
         self.add.setToolTip(QCoreApplication.translate("BatchWindow", u"Open one or more PDF files. You can also drop files into the list.", None))
@@ -213,50 +142,23 @@ class Ui_BatchWindow(object):
 #endif // QT_CONFIG(tooltip)
         self.select_all.setText(QCoreApplication.translate("BatchWindow", u"Select all", None))
         self.deselect_all.setText(QCoreApplication.translate("BatchWindow", u"Deselect all", None))
-        self.scan.setText(QCoreApplication.translate("BatchWindow", u"Detect max DPI", None))
+        self.scan.setText(QCoreApplication.translate("BatchWindow", u"Scan", None))
 #if QT_CONFIG(tooltip)
         self.scan.setToolTip(QCoreApplication.translate("BatchWindow", u"Scan the selected files, or all files if none are selected.", None))
 #endif // QT_CONFIG(tooltip)
         ___qtreewidgetitem = self.files.headerItem()
-        ___qtreewidgetitem.setText(5, QCoreApplication.translate("BatchWindow", u"Status", None));
-        ___qtreewidgetitem.setText(4, QCoreApplication.translate("BatchWindow", u"Max DPI", None));
-        ___qtreewidgetitem.setText(3, QCoreApplication.translate("BatchWindow", u"Compression ratio", None));
-        ___qtreewidgetitem.setText(2, QCoreApplication.translate("BatchWindow", u"Compressed size", None));
+        ___qtreewidgetitem.setText(3, QCoreApplication.translate("BatchWindow", u"Status", None));
+        ___qtreewidgetitem.setText(2, QCoreApplication.translate("BatchWindow", u"Output size", None));
         ___qtreewidgetitem.setText(1, QCoreApplication.translate("BatchWindow", u"Original size", None));
         ___qtreewidgetitem.setText(0, QCoreApplication.translate("BatchWindow", u"File", None));
-#if QT_CONFIG(tooltip)
-        ___qtreewidgetitem.setToolTip(3, QCoreApplication.translate("BatchWindow", u"Compressed size divided by original size, as a percentage.", None));
-#endif // QT_CONFIG(tooltip)
-        self.settingsToolbar.setWindowTitle(QCoreApplication.translate("BatchWindow", u"Image settings", None))
-        self.dpiLabel.setText(QCoreApplication.translate("BatchWindow", u"Target DPI", None))
-#if QT_CONFIG(tooltip)
-        self.dpi.setToolTip(QCoreApplication.translate("BatchWindow", u"Downsample higher-resolution images. Images below this DPI keep their pixel dimensions.", None))
-#endif // QT_CONFIG(tooltip)
-        self.qualityLabel.setText(QCoreApplication.translate("BatchWindow", u"JPEG quality", None))
-#if QT_CONFIG(tooltip)
-        self.quality.setToolTip(QCoreApplication.translate("BatchWindow", u"JPEG quality for photos and other images with many colors or gray levels. Use 100 to keep lossless images losslessly encoded.", None))
-#endif // QT_CONFIG(tooltip)
-        self.optionsToolbar.setWindowTitle(QCoreApplication.translate("BatchWindow", u"Compression options", None))
-        self.jpeg_for_lossless.setText(QCoreApplication.translate("BatchWindow", u"Allow JPEG for lossless images", None))
-#if QT_CONFIG(tooltip)
-        self.jpeg_for_lossless.setToolTip(QCoreApplication.translate("BatchWindow", u"Try JPEG on lossless images with many colors when it saves space. Target DPI applies with either setting.", None))
-#endif // QT_CONFIG(tooltip)
-        self.compress_non_images.setText(QCoreApplication.translate("BatchWindow", u"Compress non-image data", None))
-#if QT_CONFIG(tooltip)
-        self.compress_non_images.setToolTip(QCoreApplication.translate("BatchWindow", u"Losslessly compress eligible PDF streams, including page content and object-level XML metadata.", None))
-#endif // QT_CONFIG(tooltip)
-        self.deduplicate.setText(QCoreApplication.translate("BatchWindow", u"Merge identical images", None))
-#if QT_CONFIG(tooltip)
-        self.deduplicate.setToolTip(QCoreApplication.translate("BatchWindow", u"Share matching images within each PDF while retaining their placements.", None))
-#endif // QT_CONFIG(tooltip)
         self.activity.setText("")
 #if QT_CONFIG(tooltip)
         self.progress.setToolTip(QCoreApplication.translate("BatchWindow", u"Progress of the current PDF processing stage.", None))
 #endif // QT_CONFIG(tooltip)
-        self.export_selected.setText(QCoreApplication.translate("BatchWindow", u"Compress selected", None))
-        self.export_all.setText(QCoreApplication.translate("BatchWindow", u"Compress all", None))
+        self.export_selected.setText(QCoreApplication.translate("BatchWindow", u"Process selected", None))
+        self.export_all.setText(QCoreApplication.translate("BatchWindow", u"Process all", None))
 #if QT_CONFIG(tooltip)
-        self.export_all.setToolTip(QCoreApplication.translate("BatchWindow", u"Choose a destination and compress every listed PDF.", None))
+        self.export_all.setToolTip(QCoreApplication.translate("BatchWindow", u"Choose a destination and process every listed PDF.", None))
 #endif // QT_CONFIG(tooltip)
     # retranslateUi
 

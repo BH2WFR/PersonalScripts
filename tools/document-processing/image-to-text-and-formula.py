@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Launch batch image OCR or its private serial worker."""
 
-import importlib
+import argparse
 from importlib.util import find_spec
 from pathlib import Path
 import sys
 
 ENTRY = Path(__file__).resolve()
-sys.path.insert(0, str(ENTRY.parents[2]))
-from utils import *
+sys.path[:0] = [str(ENTRY.parents[2]), str(ENTRY.parent)]
+from utils import *  # noqa: E402
+from _pdf_tools import run_pdf_module  # noqa: E402
 
 HELP = """IMAGE TO TEXT AND FORMULA
 
@@ -29,27 +30,17 @@ Usage:
 
 def main() -> int:
     Console.initialize_ansi_output()
-    if "-h" in sys.argv or "--help" in sys.argv:
-        print(HELP)
-        return 0
-    worker = "--pdf-tools-worker" in sys.argv
-    module = "ocr.worker" if worker else "ocr.image_app"
-    if not worker:
-        missing = [name for name in ("litellm", "openai", "httpx", "truststore") if find_spec(name) is None]
-        if find_spec("markdown_it") is None:
-            missing.append("markdown-it-py")
-        if missing:
-            print("Missing required Python packages. Install with: python -m pip install " + " ".join(missing))
-            return 1
-    try:
-        if getattr(sys, "frozen", False) or "__compiled__" in globals():
-            app = importlib.import_module(f"personal_pdf_tools.{module}")
-        else:
-            app = importlib.import_module("pdf-ocr").load_app(module)
-        return app.main() if worker else app.main(ENTRY)
-    except ImportError as exc:
-        print(f"Missing dependency: {exc.name}. Install the packages listed in --help.")
+    parser = Console.argument_parser(HELP)
+    parser.add_argument("--pdf-tools-worker", action="store_true", help=argparse.SUPPRESS)
+    if parser.parse_args().pdf_tools_worker:
+        return run_pdf_module("ocr.worker")
+    missing = [name for name in ("litellm", "openai", "httpx", "truststore") if find_spec(name) is None]
+    if find_spec("markdown_it") is None:
+        missing.append("markdown-it-py")
+    if missing:
+        print("Missing required Python packages. Install with: python -m pip install " + " ".join(missing))
         return 1
+    return run_pdf_module("ocr.image_app", ENTRY)
 
 
 if __name__ == "__main__":

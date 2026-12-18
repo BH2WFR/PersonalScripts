@@ -16,10 +16,11 @@ from utils import *
 
 
 entry = load_script("pdf-page-splitter")
-splitter = entry.load_app("split_pages.engine")
-from personal_pdf_tools.split_pages.model import Axis, Box, PageOverride, Settings
-from personal_pdf_tools.split_pages.engine import _Piece
-from personal_pdf_tools.split_pages.worker import Worker
+splitter = entry.load_app("page_splitter.engine")
+from personal_pdf_tools.common.annotations import transform_appearance
+from personal_pdf_tools.page_splitter.model import Axis, Box, PageOverride, Settings
+from personal_pdf_tools.page_splitter.engine import _Piece
+from personal_pdf_tools.page_splitter.worker import Worker
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -183,6 +184,19 @@ class PdfSplitTests(unittest.TestCase):
                             clipped.x0 - piece.clip.x0, clipped.y0 - piece.clip.y0,
                             clipped.x1 - piece.clip.x0, clipped.y1 - piece.clip.y0,
                         ))
+
+    def test_transform_indirect_appearance_states_without_touching_shared_forms(self) -> None:
+        with pymupdf.open() as document:
+            stream = Pdf.new_object(document, "<< /Subtype /Form /BBox [0 0 20 20] >>", b"0 0 20 20 re f")
+            states = Pdf.new_object(document, f"<< /On {stream} 0 R /Off {stream} 0 R >>")
+            appearance = Pdf.new_object(document, f"<< /N {states} 0 R /D {stream} 0 R >>")
+            field = Pdf.new_object(document, f"<< /AP {appearance} 0 R >>")
+            transform_appearance(document, field, pymupdf.Rect(0, 0, 20, 20), pymupdf.Rect(0, 0, 10, 20))
+            self.assertEqual(document.xref_get_key(appearance, "N"), ("xref", f"{states} 0 R"))
+            for state in ("N/On", "N/Off", "D"):
+                wrapped = int(document.xref_get_key(field, f"AP/{state}")[1].split()[0])
+                self.assertNotEqual(wrapped, stream)
+                self.assertEqual(document.xref_get_key(wrapped, "Resources/XObject/Original")[1], f"{stream} 0 R")
 
     def test_page_annotations_remain_visible_in_cropped_halves(self) -> None:
         with self.make_document(90, True) as source, pymupdf.open() as output:

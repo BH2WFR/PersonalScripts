@@ -1,17 +1,13 @@
-"""One persistent subprocess with one outstanding request and no task queue.
+"""Asynchronous JSON transport and task control for a persistent PDF worker."""
 
-Uses Qt's asynchronous process I/O. The worker owns all MuPDF calls; the GUI
-receives JSON messages; preview pixels use a separate shared-memory slot.
-No PDF object crosses a thread boundary.
-"""
-
+from collections.abc import Callable
 import json
 from pathlib import Path
 import sys
 import tempfile
 from typing import cast
 
-from PySide6 import QtCore
+from PySide6 import QtCore, QtGui
 from .protocol import Json
 
 WORKER_ARGUMENT = "--pdf-tools-worker"
@@ -198,3 +194,46 @@ class JobRunner(QtCore.QObject):
         if not self.process.waitForFinished(1000):
             self.process.kill()
             self.process.waitForFinished(1000)
+
+
+class EditorJobs(JobRunner):
+    """Bind a single-document editor to its worker for the window's lifetime.
+
+    Connect the current status label to controlStatus when building the form.
+    Rebuilding that form must not add another cursor or completion handler.
+    """
+
+    def __init__(self, entry: Path, parent: QtCore.QObject, *, refresh: Callable[[], None],
+                 completed: Callable[[dict[str, Json]], None],
+                 progress: Callable[[dict[str, Json]], None] | None = None) -> None:
+        super().__init__(entry, parent)
+        self._external_busy = False
+        self._cursor_busy = False
+        self.completed.connect(completed)
+        self.progress.connect(progress or self._report_stage)
+        for signal in (self.busyChanged, self.controlChanged):
+            signal.connect(self._sync_cursor)
+            signal.connect(refresh)
+
+    def _report_stage(self, message: dict[str, Json]) -> None:
+        self.controlStatus.emit(str(message.get("stage", "Processing…")))
+
+    def set_external_busy(self, active: bool) -> None:
+        """Include an editor-owned network request in the busy indication."""
+        self._external_busy = active
+        self._sync_cursor()
+
+    def _sync_cursor(self) -> None:
+        active = self._external_busy or (self.blocks_editing and not self.paused)
+        if active == self._cursor_busy:
+            return
+        if active:
+            QtGui.QGuiApplication.setOverrideCursor(QtCore.Qt.CursorShape.BusyCursor)
+        else:
+            QtGui.QGuiApplication.restoreOverrideCursor()
+        self._cursor_busy = active
+
+    def shutdown(self) -> None:
+        """Release the cursor when closing the editor or replacing its document."""
+        super().shutdown()
+        self.set_external_busy(False)

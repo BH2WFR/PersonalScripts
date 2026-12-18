@@ -71,6 +71,7 @@ ignore-list:
         - "dist/"
         - "BUILD/"
         - "INSTALL/"
+        - "document-processing/_pdf_tools.py"
         - "document-processing/pdf-tools/"
         - "filesystem/link-utils/"
         - "filesystem/filesystem_widgets/"

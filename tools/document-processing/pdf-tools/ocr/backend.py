@@ -14,15 +14,17 @@ class Recognizer:
     """Own at most the active preset's models; return anchors without retaining pixels."""
 
     def __init__(self, settings: Settings, checkpoint: Callable[[], None] = lambda: None) -> None:
-        from rapidocr import ModelType, OCRVersion
-        from .orientation import OrientedRapidOCR
-
         self.settings = settings
         registry = catalog()
         control = TaskControl()
         control.checkpoint = checkpoint
-        keys = ["detector", "classifier", *settings.recognition_models()]
+        languages = settings.recognition_models()
+        keys = ["detector", "classifier", *languages]
         paths = {key: verify(registry[key], control) for key in keys}
+
+        from rapidocr import ModelType, OCRVersion
+        from .orientation import OrientedRapidOCR
+
         params: dict[str, Any] = {
             "Global.model_root_dir": str(cache_directory()),
             "Global.log_level": "warning", "Global.text_score": settings.score,
@@ -40,7 +42,7 @@ class Recognizer:
         params["Det.model_path"] = str(paths["detector"])
         params["Cls.model_path"] = str(paths["classifier"])
         self.engines: list[Any] = []
-        for language in settings.recognition_models():
+        for language in languages:
             current = dict(params)
             current["Rec.model_path"] = str(paths[language])
             if language in EXTENSIONS:

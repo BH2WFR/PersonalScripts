@@ -12,8 +12,8 @@ import pymupdf
 from pymupdf import mupdf
 from pypdf.generic import DictionaryObject, IndirectObject, NameObject
 from utils import Pdf
-from ..binarize.objects import _entries, _graft, _parse, _resources, _serialize
-from ..split_pages.engine import _array, _clipped_appearance, _numbers
+from ..common.annotations import array_value, numbers, rect_array, transform_appearance
+from ..common.content_stream import parse_content, resource_entries, serialize
 from .engine import pdf_to_display
 from .model import Settings
 
@@ -33,9 +33,10 @@ class _HiddenTextFilter(mupdf.PdfSanitizeFilterOptions2):
         super().__init__()
         self.use_virtual_text_filter()
 
-    def text_filter(self, ctx: object, unicode_buffer: object, length: int,
-                    text_matrix: object, ctm: object, bbox: object,
-                    mode: int, fill_alpha: float, stroke_alpha: float) -> int:
+    def text_filter(self, arg_0: object, arg_2: object, arg_3: int, arg_4: object, arg_5: object,
+                    arg_6: object, arg_7: int, arg_8: float, arg_9: float) -> int:
+        """Match MuPDF's callback signature and drop only invisible, non-clipping glyphs."""
+        mode, fill_alpha, stroke_alpha = arg_7, arg_8, arg_9
         # Modes 4–7 contribute glyph outlines to the clipping path.
         return int(mode == 3 or mode == 0 and fill_alpha == 0 or mode == 1 and stroke_alpha == 0
                    or mode == 2 and fill_alpha == stroke_alpha == 0)
@@ -46,6 +47,8 @@ def clear_hidden_text(page: pymupdf.Page) -> None:
     if not has_hidden_text(page):
         return
     native = pymupdf._as_pdf_page(page.this)
+    if native is None:
+        raise ValueError("Cannot remove hidden text from a non-PDF page.")
     options = pymupdf._make_PdfFilterOptions(instance_forms=1, sanitize=1, sopts=_HiddenTextFilter())
     mupdf.pdf_filter_page_contents(native.doc(), native, options)
 
@@ -54,9 +57,9 @@ def _without_images(doc: pymupdf.Document, resources: str, data: bytes, *,
                   ancestors: tuple[int, ...] = ()) -> tuple[int, bytes]:
     """Privately rewrite page/Form resources, including nested/shared PDF24 overlays."""
     resource = Pdf.new_object(doc, resources)
-    objects = _entries(doc, resource, "XObject")
+    objects = resource_entries(doc, resource, "XObject")
     kept = DictionaryObject()
-    stream = _parse(data)
+    stream = parse_content(data)
     operations = []
     for args, op in stream.operations:
         if op == b"INLINE IMAGE":
@@ -76,14 +79,16 @@ def _without_images(doc: pymupdf.Document, resources: str, data: bytes, *,
                         raise ValueError("Invalid recursive PDF Form.")
                     own = (resources if doc.xref_get_key(ref.idnum, "Resources")[0] == "null"
                            else Pdf.read_dictionary(doc, ref.idnum, "Resources"))
-                    child, body = _without_images(doc, own, doc.xref_stream(ref.idnum),
-                                                  ancestors=(*ancestors, ref.idnum))
+                    content = doc.xref_stream(ref.idnum)
+                    if content is None:
+                        raise ValueError("Missing PDF Form content stream.")
+                    child, body = _without_images(doc, own, content, ancestors=(*ancestors, ref.idnum))
                     clone = Pdf.new_object(doc, doc.xref_object(ref.idnum), body)
                     doc.xref_set_key(clone, "Resources", f"{child} 0 R")
                     kept[name] = IndirectObject(clone, 0, ref.pdf)
         operations.append((args, op))
     stream.operations = operations
-    doc.xref_set_key(resource, "XObject", _serialize(kept))
+    doc.xref_set_key(resource, "XObject", serialize(kept))
     return resource, stream.get_data()
 
 
@@ -112,7 +117,7 @@ def _scan_image(page: pymupdf.Page, transform: pymupdf.Matrix, binary: bool) -> 
         with BytesIO() as buffer, Image.fromarray(bw).convert("1", dither=Image.Dither.NONE) as image:
             image.save(buffer, format="PDF")
             with pymupdf.open(stream=buffer.getvalue(), filetype="pdf") as encoded:
-                return _graft(doc, encoded, encoded[0].get_images()[0][0])
+                return Pdf.graft_object(doc, encoded, encoded[0].get_images()[0][0])
     gray = np.array_equal(small[:, :, 0], small[:, :, 1]) and np.array_equal(small[:, :, 0], small[:, :, 2])
     return Pdf.new_object(doc, f"<< /Type /XObject /Subtype /Image /Width {small.shape[1]} "
                           f"/Height {small.shape[0]} /BitsPerComponent 8 "
@@ -124,11 +129,7 @@ def _move_annotations(page: pymupdf.Page, matrix: pymupdf.Matrix, *, normalize_r
     doc = page.parent
     assert doc is not None
     for ref, _, _ in page.annot_xrefs():
-        def array_value(key: str) -> str:
-            kind, value = doc.xref_get_key(ref, key)
-            return doc.xref_object(int(value.split()[0])) if kind == "xref" else value
-
-        coords = _numbers(array_value("Rect"))
+        coords = numbers(array_value(doc, ref, "Rect"))
         if len(coords) != 4:
             continue
         old = pymupdf.Rect(coords).normalize()
@@ -142,30 +143,16 @@ def _move_annotations(page: pymupdf.Page, matrix: pymupdf.Matrix, *, normalize_r
                 placement = pymupdf.Matrix(1, 0, 0, 1, delta.x, delta.y)
         new = old * placement
         rotates = (placement.a, placement.b, placement.c, placement.d) != (1, 0, 0, 1)
-        if rotates and not old.is_empty and doc.xref_get_key(ref, "AP")[0] != "null":
-            ap = Pdf.new_object(doc, Pdf.read_dictionary(doc, ref, "AP"))
-            for state in ("N", "R", "D"):
-                kind, value = doc.xref_get_key(ap, state)
-                if kind == "xref":
-                    target = int(value.split()[0])
-                    if doc.xref_is_stream(target):
-                        wrapped = _clipped_appearance(doc, target, old, new, placement)
-                        doc.xref_set_key(ap, state, f"{wrapped} 0 R")
-                        continue
-                    kind, value = "dict", doc.xref_object(target)
-                if kind == "dict":
-                    wrapped_states = re.sub(r"(/[^\s<>\[\]()/]+)\s+(\d+)\s+\d+\s+R",
-                        lambda m: f"{m[1]} {_clipped_appearance(doc, int(m[2]), old, new, placement)} 0 R", value)
-                    doc.xref_set_key(ap, state, wrapped_states)
-            doc.xref_set_key(ref, "AP", f"{ap} 0 R")
-        doc.xref_set_key(ref, "Rect", _array(new))
+        if rotates and not old.is_empty:
+            transform_appearance(doc, ref, old, new, placement)
+        doc.xref_set_key(ref, "Rect", rect_array(new))
         for key in ("QuadPoints", "Vertices", "InkList", "L", "CL"):
-            value = array_value(key)
+            value = array_value(doc, ref, key)
             if value.startswith("["):
                 def move(match: re.Match[str]) -> str:
-                    numbers = _numbers(match[0])
+                    points = numbers(match[0])
                     return "[" + " ".join(_operands(pymupdf.Point(x, y) * placement)
-                                          for x, y in zip(numbers[::2], numbers[1::2])) + "]"
+                                          for x, y in zip(points[::2], points[1::2])) + "]"
                 doc.xref_set_key(ref, key, re.sub(r"\[[^\[\]]*\]", move, value))
 
 
@@ -184,7 +171,7 @@ def normalize_page_rotation(page: pymupdf.Page) -> pymupdf.Matrix | None:
         box = (mupdf.pdf_dict_gets_inheritable(obj, key) if key in ("MediaBox", "CropBox")
                else mupdf.pdf_dict_gets(obj, key))
         if mupdf.pdf_array_len(box) == 4:
-            doc.xref_set_key(page.xref, key, _array(pymupdf.Rect(mupdf.pdf_to_rect(box)) * matrix))
+            doc.xref_set_key(page.xref, key, rect_array(pymupdf.Rect(mupdf.pdf_to_rect(box)) * matrix))
     if page.get_contents():
         page.wrap_contents()
         content = page.get_contents()
@@ -221,7 +208,7 @@ def remap_rotation_destinations(document: pymupdf.Document, matrices: dict[int, 
         mode = mupdf.pdf_to_name(mupdf.pdf_array_get(obj, 1))
         if mode == "FitR" and size >= 6:
             rect = pymupdf.Rect(*(mupdf.pdf_to_real(mupdf.pdf_array_get(obj, i)) for i in range(2, 6))) * matrix
-            for index, coordinate in enumerate(rect, 2):
+            for index, coordinate in enumerate((rect.x0, rect.y0, rect.x1, rect.y1), 2):
                 mupdf.pdf_array_put_real(obj, index, coordinate)
         elif mode == "XYZ" and size >= 4:
             x, y = (mupdf.pdf_array_get(obj, index) for index in (2, 3))
@@ -298,7 +285,7 @@ def apply_page(page: pymupdf.Page, matrix: pymupdf.Matrix, settings: Settings) -
     image = _scan_image(page, matrix, settings.deskew_binary) if settings.deskew_method == "raster" else 0
     content = page.get_contents()
     if image:
-        resource, body = _without_images(doc, _resources(doc, page), page.read_contents())
+        resource, body = _without_images(doc, Pdf.page_resources(page), page.read_contents())
         content = [Pdf.new_object(doc, data=body)]
     else:
         resource = 0
@@ -310,7 +297,7 @@ def apply_page(page: pymupdf.Page, matrix: pymupdf.Matrix, settings: Settings) -
     if image:
         # Put the opaque rebuilt page over the original text operators to preserve exact Unicode,
         # text metrics and order even with visible native fonts and complicated nested Forms.
-        objects = _entries(doc, resource, "XObject")
+        objects = resource_entries(doc, resource, "XObject")
         name = "DeskewScan"
         while NameObject("/" + name) in objects:
             name += "_"

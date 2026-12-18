@@ -21,10 +21,10 @@ import pymupdf
 
 from test_pdf_font_replace import ROOT, make_font
 from utils import *
-from personal_pdf_tools.font_replace.app import FontReplaceWindow
-from personal_pdf_tools.font_replace.model import ReplacementRule
-from personal_pdf_tools.font_replace.engine import _Embedding, _font_name, _page_font_aliases
-from personal_pdf_tools.font_replace.worker import Worker, _font_details
+from personal_pdf_tools.font_replacer.app import FontReplaceWindow
+from personal_pdf_tools.font_replacer.model import ReplacementRule
+from personal_pdf_tools.font_replacer.engine import _Embedding, _font_name, _page_font_aliases
+from personal_pdf_tools.font_replacer.worker import Worker, _font_details
 from personal_pdf_tools.common.protocol import Json
 
 ENTRY = ROOT / "tools/document-processing/pdf-font-replacer.py"
@@ -351,6 +351,20 @@ class FontGuiTests(unittest.TestCase):
         self.assertIn("No matching fonts", panel.target_status.text())
         self.assertEqual(panel.read_rule().faces[FontStyle.REGULAR], self.face)
 
+    def test_scan_all_reports_once_and_current_page_stays_inline(self) -> None:
+        window = self.window()
+        with patch.object(QtWidgets.QMessageBox, "information") as info, \
+                patch.object(QtWidgets.QApplication, "alert") as alert:
+            window.panel.scan_current.click()
+            self.settled(window)
+            info.assert_not_called()
+            alert.assert_not_called()
+            window.panel.scan_all.click()
+            self.settled(window)
+            info.assert_called_once()
+            self.assertEqual(info.call_args.args[1], "Font scan complete")
+            alert.assert_called_once_with(window)
+
     def test_source_details_preserve_exact_rule_font_name(self) -> None:
         window = self.window()
         window.panel.scan_current.click()
@@ -550,8 +564,8 @@ class FontGuiTests(unittest.TestCase):
         window._commit_rule(True)
         self.settled(window)
         output = self.folder / "gui-output.pdf"
-        with patch("personal_pdf_tools.font_replace.app.choose_pdf_output", return_value=(output, False)), \
-                patch("personal_pdf_tools.font_replace.app.show_pdf_output") as information:
+        with patch("personal_pdf_tools.font_replacer.app.choose_pdf_output", return_value=(output, False)), \
+                patch("personal_pdf_tools.font_replacer.app.show_pdf_output") as information:
             window._export()
             self.settled(window)
         information.assert_called_once()
@@ -594,8 +608,8 @@ class FontGuiTests(unittest.TestCase):
         rule = ReplacementRule(pages="2", source_colors="#000", color="#F00", color_only=True)
         output = self.folder / "recolored.pdf"
         with closing(Worker()) as worker, patch(
-                "personal_pdf_tools.font_replace.engine._embed", side_effect=AssertionError("Must not embed")), patch(
-                "personal_pdf_tools.font_replace.engine._source_font", side_effect=AssertionError("Must not decode Unicode")):
+                "personal_pdf_tools.font_replacer.engine._embed", side_effect=AssertionError("Must not embed")), patch(
+                "personal_pdf_tools.font_replacer.engine._source_font", side_effect=AssertionError("Must not decode Unicode")):
             skipped = worker.run(self.request("preview", page=1, rules=[rule.to_data()]))
             raw = worker.run(self.request("preview", page=1, raw=True))
             self.assertEqual(skipped["png"], raw["png"])

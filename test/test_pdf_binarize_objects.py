@@ -15,6 +15,7 @@ import pymupdf
 
 from test_pdf_binarize import ROOT, engine_settings, objects, raster, workflow
 from test_rclone_integration import launcher, utility
+from utils import Pdf
 
 
 def image_bytes(alpha: bool = False) -> bytes:
@@ -107,7 +108,7 @@ class ObjectPipelineTests(unittest.TestCase):
                     target = engine._image(xref, pymupdf.Matrix(width, 0, 0, height, 0, 0))
                     engine._finish()
                     document.xref_set_key(page.xref, "Resources", f"<< /XObject << /Result {target} 0 R >> >>")
-                    page.set_contents(objects._object(document, data=b"/Result Do"))
+                    page.set_contents(Pdf.new_object(document, data=b"/Result Do"))
                     self.assertEqual(page.get_images()[0][2:4], expected)
                 finally:
                     engine.close()
@@ -147,7 +148,7 @@ class ObjectPipelineTests(unittest.TestCase):
         with pymupdf.open() as document:
             page = document.new_page(width=100, height=100)
             page.insert_font(fontname="helv")
-            page.set_contents(objects._object(document, data=(
+            page.set_contents(Pdf.new_object(document, data=(
                 b"1 0 0 rg 10 10 30 30 re W f BT /helv 10 Tf 12 20 Td (RED) Tj ET "
                 b"0 0 1 rg 0 0 100 100 re f")))
             document.save(self.source)
@@ -174,7 +175,7 @@ class ObjectPipelineTests(unittest.TestCase):
         with pymupdf.open() as document:
             page = document.new_page(width=100, height=100)
             page.insert_font(fontname="helv")
-            page.set_contents(objects._object(document, data=(
+            page.set_contents(Pdf.new_object(document, data=(
                 b"q 80 0 0 40 10 20 cm BI /W 2 /H 1 /BPC 8 /CS /G ID "
                 b"\x80\xff EI Q BT /helv 10 Tf 10 80 Td (INLINE) Tj ET")))
             document.save(self.source)
@@ -231,17 +232,17 @@ class ObjectPipelineTests(unittest.TestCase):
         with pymupdf.open() as document:
             page = document.new_page(width=100, height=100)
             page.insert_font(fontname="helv")
-            function = objects._object(document,
+            function = Pdf.new_object(document,
                 "<< /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0.5 0.5 0.5] /N 1 >>")
-            shading = objects._object(document, f"<< /ShadingType 2 /ColorSpace /DeviceRGB "
+            shading = Pdf.new_object(document, f"<< /ShadingType 2 /ColorSpace /DeviceRGB "
                 f"/Coords [0 0 100 0] /Function {function} 0 R /Extend [true true] >>")
-            pattern = objects._object(document,
+            pattern = Pdf.new_object(document,
                 "<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] "
                 "/XStep 10 /YStep 10 /Resources <<>> >>", b"1 0 0 rg 0 0 5 10 re f 1 g 5 0 5 10 re f")
             resource = int(document.xref_get_key(page.xref, "Resources")[1].split()[0])
             document.xref_set_key(resource, "Shading", f"<< /S {shading} 0 R >>")
             document.xref_set_key(resource, "Pattern", f"<< /P {pattern} 0 R >>")
-            page.set_contents(objects._object(document, data=(
+            page.set_contents(Pdf.new_object(document, data=(
                 b"q 0 50 100 50 re W n /S sh Q "
                 b"/Pattern cs /P scn 0 0 100 40 re f "
                 b"0 0 1 rg BT /helv 10 Tf 10 45 Td (Native) Tj ET")))
@@ -267,12 +268,12 @@ class ObjectPipelineTests(unittest.TestCase):
         with pymupdf.open() as document:
             page = document.new_page(width=80, height=60)
             image = page.insert_image(page.rect, stream=image_bytes())
-            pattern = objects._object(document,
+            pattern = Pdf.new_object(document,
                 f"<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 80 60] "
                 f"/XStep 80 /YStep 60 /Resources << /XObject << /I {image} 0 R >> >> >>",
                 b"q 80 0 0 60 0 0 cm /I Do Q")
             document.xref_set_key(page.xref, "Resources", f"<< /Pattern << /P {pattern} 0 R >> >>")
-            page.set_contents(objects._object(document, data=b"/Pattern cs /P scn 0 0 80 60 re f"))
+            page.set_contents(Pdf.new_object(document, data=b"/Pattern cs /P scn 0 0 80 60 re f"))
             document.save(self.source)
         self.convert(vectors=False)
         with pymupdf.open(self.target) as document:
@@ -283,8 +284,8 @@ class ObjectPipelineTests(unittest.TestCase):
             page = document.new_page(width=80, height=60)
             image = page.insert_image(page.rect, stream=image_bytes())
             document.new_page(width=80, height=60)
-            resource = objects._object(document, f"<< /XObject << /Image#2FName {image} 0 R >> >>")
-            stream = objects._object(document, data=b"q 80 0 0 60 0 0 cm /Image#2FName Do Q")
+            resource = Pdf.new_object(document, f"<< /XObject << /Image#2FName {image} 0 R >> >>")
+            stream = Pdf.new_object(document, data=b"q 80 0 0 60 0 0 cm /Image#2FName Do Q")
             for page in document:
                 document.xref_set_key(page.xref, "Resources", f"{resource} 0 R")
                 page.set_contents(stream)

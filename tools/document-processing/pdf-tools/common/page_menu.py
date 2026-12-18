@@ -121,7 +121,7 @@ def show_page_menu(parent: QtWidgets.QWidget, position: QtCore.QPoint, page: Dis
                 return None
             if overwrite == REPLACE_SOURCE and output.resolve() == page.source.resolve():
                 reload_source(page.source)
-        show_pdf_output(parent.window(), "Page saved", f"Saved:\n{output}", output)
+        show_pdf_output(parent.window(), output, title="Page saved")
     except (OSError, ValueError) as exc:
         QtWidgets.QMessageBox.warning(parent, "Cannot save page", str(exc))
     finally:

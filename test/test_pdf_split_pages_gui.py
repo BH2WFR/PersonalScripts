@@ -16,10 +16,10 @@ import pymupdf
 
 import test_pdf_split_pages as engine_tests
 from test_pdf_split_pages import ROOT
-from personal_pdf_tools.split_pages.app import SplitWindow, STATUS_WHOLE, STATUS_CUSTOM
-from personal_pdf_tools.split_pages.engine import build_plan, _split_document
-from personal_pdf_tools.split_pages.model import Axis, Box, PageOverride, Settings, page_boxes, move_divider
-from personal_pdf_tools.split_pages.worker import Worker
+from personal_pdf_tools.page_splitter.app import SplitWindow, STATUS_WHOLE, STATUS_CUSTOM
+from personal_pdf_tools.page_splitter.engine import build_plan, _split_document
+from personal_pdf_tools.page_splitter.model import Axis, Box, PageOverride, Settings, page_boxes, move_divider
+from personal_pdf_tools.page_splitter.worker import Worker
 
 ENTRY = ROOT / "tools/document-processing/pdf-page-splitter.py"
 
@@ -198,12 +198,25 @@ class SplitGuiTests(unittest.TestCase):
                 data = output.tobytes()
             with pymupdf.open(stream=data, filetype="pdf") as result:
                 fields = result.xref_get_key(result.pdf_catalog(), "AcroForm/Fields")[1]
+                seen = set()
                 for page in result:
                     widgets = list(page.widgets())
                     self.assertEqual(len(widgets), 0 if outside else 1)
                     for widget in widgets:
-                        self.assertIn(f"{widget.xref} 0 R", fields)
+                        self.assertNotIn(widget.xref, seen)
+                        seen.add(widget.xref)
+                        self.assertEqual(result.xref_get_key(widget.xref, "P"), ("xref", f"{page.xref} 0 R"))
+                        # A terminal field may be merged with its widget or own it through Kids.
+                        kind, parent = result.xref_get_key(widget.xref, "Parent")
+                        reference = f"{widget.xref} 0 R"
+                        if kind == "xref":
+                            self.assertIn(parent, fields)
+                            self.assertIn(reference, result.xref_get_key(int(parent.split()[0]), "Kids")[1])
+                        else:
+                            self.assertIn(reference, fields)
                         self.assertEqual(widget.field_value, "retained")
+                if outside:
+                    self.assertEqual(fields, "[]")
 
     def test_page_overrides_markers_cache_and_keyboard_navigation(self) -> None:
         window = self.window()
@@ -315,8 +328,8 @@ class SplitGuiTests(unittest.TestCase):
         self.settled(window)
         window.panel.keep.setChecked(True)
         target = self.folder / "result.pdf"
-        with patch("personal_pdf_tools.split_pages.app.choose_pdf_output", return_value=(target, False)), \
-                patch("personal_pdf_tools.split_pages.app.show_pdf_output") as complete:
+        with patch("personal_pdf_tools.page_splitter.app.choose_pdf_output", return_value=(target, False)), \
+                patch("personal_pdf_tools.page_splitter.app.show_pdf_output") as complete:
             window._export()
             self.assertTrue(window.runner.busy)
             window.go_page(3)

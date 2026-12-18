@@ -1,8 +1,9 @@
 """Shared file list, destination dialogs and sequential jobs for PDF batch tools."""
 
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Iterable
 from enum import IntEnum
+from functools import partial
 import os
 from pathlib import Path
 from stat import S_ISREG
@@ -15,10 +16,10 @@ from utils.gui_colors import TextColor
 from utils.qt_styles import on_theme_change, set_button_style, theme_text_color
 from utils.qt_widgets import configure_qt_application
 from .batch_destinations import ConflictAction, ask_conflict, choose_destinations, renamed_output
-from .file_actions import select_pdf_path
+from .file_actions import ask_pdf_password, select_pdf_path, show_pdf_completion
 from utils.qt_file_drops import FileDropFilter
 from .jobs import JobRunner
-from .preferences import dialog_directory, remember_directory
+from .preferences import PDF_FILTER, dialog_directory, remember_directory
 from .protocol import Json, Overwrite, REPLACE_SOURCE
 from .ui_batch_window import Ui_BatchWindow
 
@@ -29,13 +30,23 @@ class Column(IntEnum):
     OUTPUT = 2
 
 
+class FileRow(QtWidgets.QTreeWidgetItem):
+    """Keep the source identity independent of displayed filenames and tooltips."""
+
+    def __init__(self, source: Path, size: int, status_column: int) -> None:
+        super().__init__([source.name, Console.format_size(size)])
+        self.source = source
+        self.setText(status_column, "Ready")
+        self.setCheckState(Column.FILE, QtCore.Qt.CheckState.Unchecked)
+        self.setToolTip(Column.FILE, str(source))
+
+
 class BatchWindow(QtWidgets.QWidget):
     """Own common batch actions. Subclasses bind tool-specific columns and worker results."""
 
-    verb: str
+    completion_title: str
+    scan_title = "Scan complete"
     suffix: str
-    working: str
-    status_column: int
     extra_output_columns: tuple[int, ...] = ()
     inspect_on_add = False
 
@@ -47,26 +58,31 @@ class BatchWindow(QtWidgets.QWidget):
         ButtonIcon.REMOVE.apply_to(ui.remove, ui.remove_all)
         ButtonIcon.SELECT_ALL.apply_to(ui.select_all)
         self.runner = JobRunner(entry, self)
-        self.rows: dict[Path, QtWidgets.QTreeWidgetItem] = {}
+        self.rows: dict[Path, FileRow] = {}
+        self._checked: set[Path] = set()
         self.pending_items: list[QtWidgets.QTreeWidgetItem] = []
         self.queue: deque[Path] = deque()
         self.destinations: dict[Path, Path] = {}
         self.conflict_action: ConflictAction | None = None
         self.overwrite: Overwrite = False
-        self._processed_output = False
+        self._outcomes: Counter[str] = Counter()
+        self._total = 0
+        self._notify = False
         self.current: Path | None = None
         self.operation = ""
         self.passwords: dict[Path, str] = {}
         self.last_directory: Path | None = None
-        self.text_colors: dict[int, dict[str, TextColor]] = {
-            self.status_column: {"Saved": "green", "Scanned": "green", "Failed": "red", "Skipped": "gray",
-                                 "No changes needed": "gray", "No size reduction": "gray"},
-        }
+        self.text_colors: dict[int, dict[str, TextColor]] = {}
         self._configure()
+        self.status_column = ui.files.columnCount() - 1
+        self.text_colors[self.status_column] = {
+            "Saved": "green", "Scanned": "green", "Failed": "red", "Skipped": "gray",
+            "No changes needed": "gray", "No size reduction": "gray",
+        }
         on_theme_change(ui.files, self._refresh_text_colors)
         set_button_style(ui.export_selected, "blue", tone="dark")
         ui.controls.bind_runner(self.runner, progress_bar=ui.progress)
-        ui.controls.stop_button.clicked.connect(lambda: self.queue.clear())
+        ui.controls.stop_button.clicked.connect(self._stop_batch)
         self.runner.progress.connect(self._progress)
         self.runner.controlStatus.connect(ui.activity.setText)
         self.runner.completed.connect(self._completed)
@@ -79,19 +95,26 @@ class BatchWindow(QtWidgets.QWidget):
         header.installEventFilter(self)
         header.sectionResized.connect(self._keep_file_widest)
         ui.files.itemChanged.connect(self._item_changed)
-        ui.files.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
-        ui.files.customContextMenuRequested.connect(self._context_menu)
         ui.add.clicked.connect(self._choose)
         ui.select_all.clicked.connect(lambda: self._check_all(QtCore.Qt.CheckState.Checked))
         ui.deselect_all.clicked.connect(lambda: self._check_all(QtCore.Qt.CheckState.Unchecked))
         ui.remove.clicked.connect(lambda: self._remove(self._selected()))
-        ui.remove_all.clicked.connect(lambda: self._remove(list(self.rows)))
+        ui.remove_all.clicked.connect(self._clear_files)
         ui.scan.clicked.connect(lambda: self._start("scan"))
         ui.export_selected.clicked.connect(lambda: self._start("export", self._selected()))
         ui.export_all.clicked.connect(lambda: self._start("export"))
         self.drop_filter = FileDropFilter(self, self.add_path, lambda: self.current is None,
                                           suffixes=(".pdf",), open_batch=self.add_paths)
         self._refresh()
+
+    def _setup_file_list(self, action: str, *details: str) -> None:
+        """Insert tool-specific details before the shared status column."""
+        ui = self.ui
+        ui.files.setHeaderLabels(["File", "Original size", f"{self.suffix.capitalize()} size", *details, "Status"])
+        ui.export_selected.setText(f"{action} selected")
+        ui.export_all.setText(f"{action} all")
+        ui.files.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
+        ui.files.customContextMenuRequested.connect(partial(self._context_menu, f"{action} this"))
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
         """Give the File column the remaining width when the list grows or shrinks."""
@@ -109,8 +132,7 @@ class BatchWindow(QtWidgets.QWidget):
             header.resizeSection(Column.FILE, widest + 1)
 
     def _choose(self) -> None:
-        files, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "Add PDFs", dialog_directory(self, "open-pdf"),
-                                                         "PDF files (*.pdf *.PDF)")
+        files, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "Add PDFs", dialog_directory(self, "open-pdf"), PDF_FILTER)
         self.add_paths(Path(name) for name in files)
 
     def add_path(self, path: Path) -> None:
@@ -134,10 +156,7 @@ class BatchWindow(QtWidgets.QWidget):
             except (OSError, ValueError) as exc:
                 errors.append(str(exc))
                 continue
-            row = QtWidgets.QTreeWidgetItem([path.name, Console.format_size(stat.st_size)])
-            row.setText(self.status_column, "Ready")
-            row.setCheckState(Column.FILE, QtCore.Qt.CheckState.Unchecked)
-            row.setToolTip(Column.FILE, str(path))
+            row = FileRow(path, stat.st_size, self.status_column)
             self._initialize_row(row)
             self.rows[path] = row
             self.pending_items.append(row)
@@ -164,11 +183,21 @@ class BatchWindow(QtWidgets.QWidget):
             self.pending_items.clear()
 
     def _selected(self) -> list[Path]:
-        return [path for path, row in self.rows.items() if row.checkState(Column.FILE) == QtCore.Qt.CheckState.Checked]
+        """Return checked sources in file order only when an action needs them."""
+        if len(self._checked) < 2:
+            return list(self._checked)
+        if len(self._checked) == len(self.rows):
+            return list(self.rows)
+        return [path for path in self.rows if path in self._checked]
 
-    def _item_changed(self, _item: QtWidgets.QTreeWidgetItem, column: int) -> None:
-        if column == Column.FILE:
-            self._refresh()
+    def _item_changed(self, item: QtWidgets.QTreeWidgetItem, column: int) -> None:
+        if column != Column.FILE or not isinstance(item, FileRow):
+            return
+        if item.checkState(column) == QtCore.Qt.CheckState.Checked:
+            self._checked.add(item.source)
+        else:
+            self._checked.discard(item.source)
+        self._refresh()
 
     def _apply_text_color(self, row: QtWidgets.QTreeWidgetItem, column: int) -> None:
         color = self.text_colors[column].get(row.text(column))
@@ -187,29 +216,47 @@ class BatchWindow(QtWidgets.QWidget):
 
     def _check_all(self, state: QtCore.Qt.CheckState) -> None:
         with QtCore.QSignalBlocker(self.ui.files):
-            for row in self.rows.values():
-                row.setCheckState(Column.FILE, state)
+            if state == QtCore.Qt.CheckState.Checked:
+                for path, row in self.rows.items():
+                    if path not in self._checked:
+                        row.setCheckState(Column.FILE, state)
+                        self._checked.add(path)
+            else:
+                for path in self._checked:
+                    self.rows[path].setCheckState(Column.FILE, state)
+                self._checked.clear()
+        self._refresh()
+
+    def _clear_files(self) -> None:
+        self._checked.clear()
+        self.passwords.clear()
+        self.rows.clear()
+        self.ui.files.clear()
         self._refresh()
 
     def _remove(self, paths: list[Path]) -> None:
-        for path in paths:
+        if len(paths) == len(self.rows):
+            self._clear_files()
+            return
+        for path in reversed(paths):
             item = self.rows.pop(path)
+            self._checked.discard(path)
             self.passwords.pop(path, None)
             self.ui.files.takeTopLevelItem(self.ui.files.indexOfTopLevelItem(item))
         self._refresh()
 
-    def _context_menu(self, point: QtCore.QPoint) -> None:
+    def _context_menu(self, single_action: str, point: QtCore.QPoint) -> None:
         if self.current is not None or not self.rows:
             return
         files = self.ui.files
         item = files.itemAt(point)
-        source = next((path for path, row in self.rows.items() if row is item), None)
+        source = item.source if isinstance(item, FileRow) else None
         output = item.toolTip(Column.OUTPUT) if item is not None else ""
         selected = self._selected()
         targets = selected or ([source] if source is not None else [])
         menu = QtWidgets.QMenu(self)
         this_file = len(targets) == 1 and self.rows[targets[0]] is item
-        process = menu.addAction(f"{self.verb} this" if this_file else f"{self.verb} selected")
+        process = menu.addAction(single_action if this_file else self.ui.export_selected.text())
         remove = menu.addAction("Remove")
         remove_all = menu.addAction("Remove all")
         menu.addSeparator()
@@ -233,7 +280,7 @@ class BatchWindow(QtWidgets.QWidget):
         elif action is remove:
             self._remove(selected)
         elif action is remove_all:
-            self._remove(list(self.rows))
+            self._clear_files()
         elif action is copy_original:
             QtWidgets.QApplication.clipboard().setText("\n".join(map(str, targets)))
         elif action is copy_saved:
@@ -247,7 +294,7 @@ class BatchWindow(QtWidgets.QWidget):
         idle = self.current is None
         ui = self.ui
         ui.add.setEnabled(idle)
-        selected_count = len(self._selected()) if idle else 0
+        selected_count = len(self._checked)
         has_selection = idle and selected_count > 0
         ui.select_all.setEnabled(idle and selected_count < len(self.rows))
         ui.deselect_all.setEnabled(has_selection)
@@ -255,8 +302,7 @@ class BatchWindow(QtWidgets.QWidget):
         ui.export_selected.setEnabled(has_selection)
         for widget in (ui.scan, ui.export_all, ui.remove_all):
             widget.setEnabled(idle and bool(self.rows))
-        ui.settingsToolbar.setEnabled(idle)
-        ui.optionsToolbar.setEnabled(idle)
+        ui.options_slot.setEnabled(idle)
 
     def _start(self, operation: str, paths: list[Path] | None = None) -> None:
         if self.current is not None:
@@ -266,16 +312,35 @@ class BatchWindow(QtWidgets.QWidget):
         if not paths:
             return
         pending = self._export_paths(paths) if operation == "export" else paths
-        if not pending:
-            return
-        self.destinations = choose_destinations(self, paths, self.suffix) if operation == "export" else {}
-        if operation == "export" and not self.destinations:
+        self.destinations = choose_destinations(self, paths, self.suffix) if operation == "export" and pending else {}
+        if operation == "export" and pending and not self.destinations:
             return
         self.conflict_action = None
-        self._processed_output = False
+        self._outcomes.clear()
+        self._outcomes["unchanged"] = len(paths) - len(pending)
+        self._notify = not self.pending_items  # Automatic inspection on drop is silent.
+        self._total = len(paths)
         self.operation = operation
         self.queue = deque(pending)
         self._next()
+
+    def _stop_batch(self) -> None:
+        self._notify = False
+        self.queue.clear()
+
+    def _report_batch(self) -> None:
+        """Summarize only this run, including files skipped before worker submission."""
+        counts = self._outcomes
+        if self.operation == "scan":
+            title = self.scan_title
+            summary = f"Scanned: {counts['scanned']}"
+        else:
+            title = self.completion_title
+            summary = f"Saved: {counts['exported']}\nUnchanged: {counts['unchanged']}"
+        summary += f"\nSkipped: {counts['skipped']}\nFailed: {counts['failed']}"
+        if counts["failed"]:
+            summary += "\n\nHover over a failed status to see the error."
+        show_pdf_completion(self, title, summary, warning=bool(counts["failed"]))
 
     def _prepare_output(self, path: Path) -> bool:
         output = self.destinations[path]
@@ -315,6 +380,8 @@ class BatchWindow(QtWidgets.QWidget):
         starting = self.current is None
         while self.queue:
             self.current = path = self.queue.popleft()
+            if self._notify and self._total > 1:
+                self.ui.controls.set_queue_progress(self._total - len(self.queue) - 1, self._total)
             if starting:
                 self._refresh()
                 starting = False
@@ -323,27 +390,34 @@ class BatchWindow(QtWidgets.QWidget):
                 row.setToolTip(self.status_column, "")
                 try:
                     if not self._prepare_output(path):
+                        self._outcomes["skipped"] += 1
+                        if len(self.destinations) == 1:
+                            self._notify = False  # Cancel in the single-file save dialog.
                         self._set_cell_text(row, self.status_column, "Skipped")
                         continue
                 except (OSError, ValueError) as exc:
+                    self._outcomes["failed"] += 1
                     self._set_cell_text(row, self.status_column, "Failed")
                     row.setToolTip(self.status_column, str(exc))
                     continue
             self._submit()
             return
         self.current = None
+        self.ui.controls.set_queue_progress()
         self._insert_pending_items()
         self._refresh()
         self.ui.activity.clear()
-        if self._processed_output:
-            QtWidgets.QApplication.alert(self)
+        if self._notify:
+            self._notify = False
+            self._report_batch()
 
     def _submit(self) -> None:
         path = self.current
         if path is None:
             return
-        self._set_cell_text(self.rows[path], self.status_column, "Checking…" if self.operation == "scan" else self.working)
-        self.rows[path].setToolTip(self.status_column, "")
+        row = self.rows[path]
+        self._set_cell_text(row, self.status_column, "Checking…" if self.operation == "scan" else "Processing…")
+        row.setToolTip(self.status_column, "")
         if self.pending_items:
             total = len(self.pending_items)
             self.ui.activity.setText(f"Checking PDFs… {total - len(self.queue)}/{total}")
@@ -365,8 +439,6 @@ class BatchWindow(QtWidgets.QWidget):
             return
         row = self.rows[path]
         kind = reply["kind"]
-        if kind in ("exported", "unchanged"):
-            self._processed_output = True
         self._update_details(row, reply)
         size = reply.get("size")
         if isinstance(size, int):
@@ -376,18 +448,19 @@ class BatchWindow(QtWidgets.QWidget):
             self._next()
             return
         if kind == "password":
-            prompt = "Incorrect password. Re-enter the opening password" if path in self.passwords else "Opening password"
-            password, accepted = QtWidgets.QInputDialog.getText(self, "Protected PDF", f"{prompt} for {path.name}",
-                                                                 QtWidgets.QLineEdit.EchoMode.Password)
-            if accepted:
+            password = ask_pdf_password(self, retry=path in self.passwords, filename=path.name)
+            if password is not None:
                 self.passwords[path] = password
                 self._submit()
                 return
             self.passwords.pop(path, None)
+            self._outcomes["skipped"] += 1
             status = "Skipped"
         elif kind == "scanned":
+            self._outcomes["scanned"] += 1
             status = self._scan_status(reply)
         elif kind == "exported":
+            self._outcomes["exported"] += 1
             output_size = reply["output_size"]
             assert isinstance(output_size, int)
             output = str(reply["output"])
@@ -405,12 +478,13 @@ class BatchWindow(QtWidgets.QWidget):
             status = "Saved"
             row.setToolTip(self.status_column, self._output_tip(reply))
         elif kind == "unchanged":
+            self._outcomes["unchanged"] += 1
             status = str(reply["reason"])
         elif kind == "cancelled":
-            self._processed_output = False
-            self.queue.clear()
+            self._stop_batch()
             status = "Stopped"
         else:
+            self._outcomes["failed"] += 1
             status = "Failed"
             row.setToolTip(self.status_column, str(reply.get("message", "Unknown error")))
         self._set_cell_text(row, self.status_column, status)

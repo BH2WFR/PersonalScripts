@@ -6,6 +6,7 @@ from PySide6 import QtGui, QtWidgets
 from utils import *
 
 PDF_CONFIG = "config-pdf-tools.yaml"
+PDF_FILTER = "PDF files (*.pdf *.PDF)"
 
 
 def report_config_error(parent: QtWidgets.QWidget | None, error: Exception) -> None:
@@ -48,10 +49,16 @@ def remember_directory(parent: QtWidgets.QWidget, kind: str, path: Path) -> bool
     return save_preferences(parent, "directories", {kind: str(path.absolute().parent)})
 
 
+def choose_pdf_input(parent: QtWidgets.QWidget) -> Path | None:
+    """Let the editor record the directory only after it has opened the PDF."""
+    selected = choose_open_file(parent, "Open PDF", PDF_FILTER, remember=False)
+    return Path(selected) if selected else None
+
+
 def choose_open_file(parent: QtWidgets.QWidget, title: str, filters: str, *, kind: str = "open-pdf",
-                     fallback: Path | None = None) -> str:
+                     fallback: Path | None = None, remember: bool = True) -> str:
     selected, _ = QtWidgets.QFileDialog.getOpenFileName(parent, title, dialog_directory(parent, kind, fallback), filters)
-    if selected:
+    if selected and remember:
         remember_directory(parent, kind, Path(selected))
     return selected
 

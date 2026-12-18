@@ -11,6 +11,7 @@ from .jobs import JobRunner
 MIN_SCALE = .025
 MAX_SCALE = 16.0
 ZOOM_STEP = 1.2
+PIXELATED_SCALE = 2.0
 
 
 def install_preview_menu(widget: QtWidgets.QWidget, *, reset: Callable[[], None],
@@ -63,7 +64,6 @@ class PageViewer(QtWidgets.QGraphicsView):
         self._scene = QtWidgets.QGraphicsScene(self)
         self.setScene(self._scene)
         self._item = QtWidgets.QGraphicsPixmapItem()
-        self._item.setTransformationMode(QtCore.Qt.TransformationMode.SmoothTransformation)
         self._scene.addItem(self._item)
         self._original = QtGui.QPixmap()
         self._bounds = QtCore.QRectF()
@@ -83,7 +83,6 @@ class PageViewer(QtWidgets.QGraphicsView):
         self.setDragMode(QtWidgets.QGraphicsView.DragMode.ScrollHandDrag)
         self.setTransformationAnchor(QtWidgets.QGraphicsView.ViewportAnchor.NoAnchor)
         self.setResizeAnchor(QtWidgets.QGraphicsView.ViewportAnchor.AnchorViewCenter)
-        self.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
         self.setMinimumSize(180, 180)
         self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
         self.setToolTip("Click the page to focus. PgUp / Left / Up: previous page; PgDn / Right / Down: next page.")
@@ -244,11 +243,12 @@ class PageViewer(QtWidgets.QGraphicsView):
         self._report()
 
     def _report(self) -> None:
-        self._update_mipmap()
-        self.zoomChanged.emit(self.transform().m11() * 100)
+        scale = self.transform().m11()
+        self._update_mipmap(scale)
+        self.zoomChanged.emit(scale * 100)
 
-    def _update_mipmap(self) -> None:
-        """Area-downsample dense scan text before the final view transform.
+    def _update_mipmap(self, scale: float) -> None:
+        """Preserve thin strokes when fitting a page and pixel edges at high zoom.
 
         Bilinear scene scaling alone can drop thin black strokes when fitting a
         high-DPI binary scan to a small window. A small image pyramid preserves
@@ -256,7 +256,11 @@ class PageViewer(QtWidgets.QGraphicsView):
         """
         if self._original.isNull():
             return
-        level = min(6, max(0, int(math.floor(-math.log2(max(MIN_SCALE, self.transform().m11()))))))
+        # Both sides of the pixel inspection threshold use the original raster.
+        mode = QtCore.Qt.TransformationMode
+        self._item.setTransformationMode(mode.FastTransformation if scale >= PIXELATED_SCALE
+                                         else mode.SmoothTransformation)
+        level = min(6, max(0, math.floor(-math.log2(max(MIN_SCALE, scale)))))
         if level == self._level:
             return
         if level not in self._mipmaps:

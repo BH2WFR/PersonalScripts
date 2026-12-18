@@ -22,11 +22,11 @@ from PIL import Image, ImageDraw
 
 from test_pdf_binarize import ROOT, make_source, page_image, workflow
 from utils.qt_styles import text_stylesheet
-from personal_pdf_tools.binarize.app import ADMIN_DROP_HINT, BinarizeWindow
-from personal_pdf_tools.binarize.panel import SettingsPanel
-from personal_pdf_tools.binarize.preview_cache import PreviewCache, PreviewFrame, PreviewState
-from personal_pdf_tools.binarize.project import Config, DEFAULT_ID, Project, SKIP_ID
-from personal_pdf_tools.binarize.worker import Cancelled, Worker, export_project
+from personal_pdf_tools.binarizer.app import ADMIN_DROP_HINT, BinarizeWindow
+from personal_pdf_tools.binarizer.panel import SettingsPanel
+from personal_pdf_tools.binarizer.preview_cache import PreviewCache, PreviewFrame, PreviewState
+from personal_pdf_tools.binarizer.project import Config, DEFAULT_ID, Project, SKIP_ID
+from personal_pdf_tools.binarizer.worker import Cancelled, Worker, export_project
 from personal_pdf_tools.common.jobs import JobRunner
 from personal_pdf_tools.common.pdf_images import inspect_images
 from personal_pdf_tools.common.preview_buffer import PreviewBuffer
@@ -249,7 +249,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(Config.from_values(config.values()), config)
         target = self.folder / "existing.pdf"
         target.write_bytes(b"retain old output")
-        with patch("personal_pdf_tools.binarize.worker._publish", side_effect=OSError("Failed publish")):
+        with patch("personal_pdf_tools.binarizer.worker._publish", side_effect=OSError("Failed publish")):
             with self.assertRaises(OSError):
                 export_project(self.project, target, overwrite=True)
         self.assertEqual(target.read_bytes(), b"retain old output")
@@ -295,7 +295,7 @@ class GuiTests(unittest.TestCase):
 
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory(prefix="pdf-gui-ui-", dir=ROOT / "tmp")
-        self.notice = self.enterContext(patch("personal_pdf_tools.binarize.app.show_pdf_output", return_value=False))
+        self.notice = self.enterContext(patch("personal_pdf_tools.binarizer.app.show_pdf_output", return_value=False))
         self.summary = self.enterContext(patch.object(QtWidgets.QMessageBox, "information"))
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
@@ -304,7 +304,7 @@ class GuiTests(unittest.TestCase):
         make_source(self.source)
         self.window = BinarizeWindow(ENTRY)
         self.window.project = Project.create(self.source, 3)
-        self.window.page_number.setRange(1, 3)
+        self.window.toolbar.page_number.setRange(1, 3)
         self.window.labels = ["1", "2", "3"]
         self.window.navigation.load(self.window.labels, [(1, "First", 1), (2, "Last", 3)])
         self.window._load_profiles()
@@ -463,14 +463,14 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(start.call_count, 1)
             self.assertEqual(start.call_args.args[0]["project"]["view"]["page"], 3)
         self.window.runner.busy = True
-        self.window._busy_changed(True)
+        self.window.runner.busyChanged.emit(True)
         self.window.go_page(0)
         self.assertEqual(self.window.project.current_page, 2)
         self.assertFalse(self.window.navigation.isEnabled())
         self.assertFalse(self.window.runner.start({"operation": "inspect"}))
         self.assertIsNotNone(QtWidgets.QApplication.overrideCursor())
         self.window.runner.busy = False
-        self.window._busy_changed(False)
+        self.window.runner.busyChanged.emit(False)
         self.assertIsNone(QtWidgets.QApplication.overrideCursor())
 
     def test_profile_selection_assignment_navigation_and_original_warning(self) -> None:
@@ -540,7 +540,7 @@ class GuiTests(unittest.TestCase):
             alert.assert_not_called()
             self.summary.assert_not_called()
             self.window.binarize_button.click()
-            self.assertFalse(self.window.next_button.isEnabled())
+            self.assertFalse(self.window.toolbar.next.isEnabled())
             wait_for(lambda: not self.window.runner.busy)
             alert.assert_called_once_with(self.window)
             save.assert_not_called()
@@ -569,38 +569,39 @@ class GuiTests(unittest.TestCase):
 
     def test_real_worker_pause_resume_stop_and_edit_again(self) -> None:
         window = self.window
+        controls = window.task_buttons
         window.preview_timer.stop()
         window._preview_requested = False
         for stop in (False, True):
             previous = window.draft
             window.binarize_button.click()
             # Request pause before pumping events / allowing the worker to start.
-            window.pause_button.click()
+            controls.pause_button.click()
             pause, cancel = window.runner.pause_marker, window.runner.cancel_marker
             self.assertTrue(pause.exists())
             wait_for(lambda: window.runner.paused)
             self.assertTrue(window.runner.busy)
-            self.assertFalse(window._cursor_busy)
-            self.assertEqual(window.pause_button.text(), "Resume")
-            self.assertTrue(window.cancel_button.isEnabled())
+            self.assertIsNone(QtWidgets.QApplication.overrideCursor())
+            self.assertEqual(controls.pause_button.text(), "Resume")
+            self.assertTrue(controls.stop_button.isEnabled())
             self.assertFalse(window.settings.isEnabled())
-            value = window.task_buttons.progress_bar.value()
+            value = controls.progress_bar.value()
             QtTest.QTest.qWait(180)
-            self.assertEqual(window.task_buttons.progress_bar.value(), value)
+            self.assertEqual(controls.progress_bar.value(), value)
             self.assertEqual(window.draft, previous)
             if stop:
-                window.cancel_button.click()
+                controls.stop_button.click()
             else:
-                window.pause_button.click()
+                controls.pause_button.click()
             wait_for(lambda: not window.runner.busy)
             self.assertFalse(pause.exists())
             self.assertFalse(cancel.exists())
             self.assertFalse(window.runner.paused)
-            self.assertFalse(window._cursor_busy)
+            self.assertIsNone(QtWidgets.QApplication.overrideCursor())
             self.assertTrue(window.settings.isEnabled())
             self.assertTrue(window.export_button.isEnabled())
-            self.assertTrue(window.pause_button.isVisible())
-            self.assertFalse(window.pause_button.isEnabled())
+            self.assertTrue(controls.pause_button.isVisible())
+            self.assertFalse(controls.pause_button.isEnabled())
             self.assertTrue(window.draft.is_file())
             self.summary.assert_called_once()
             if stop:
@@ -727,35 +728,37 @@ class GuiTests(unittest.TestCase):
 
     def test_compact_layout_and_page_jump_on_enter_or_focus_loss(self) -> None:
         window = self.window
+        toolbar = window.toolbar
+        controls = window.task_buttons
         self.assertTrue(window.left.isAncestorOf(window.open_pdf_button))
-        self.assertEqual(window.previous_button.text(), "")
-        self.assertEqual(window.next_button.text(), "")
-        self.assertGreaterEqual(window.next_button.width(), window.next_button.sizeHint().width())
-        self.assertGreaterEqual(window.page_number.width(), window.page_number.sizeHint().width())
-        self.assertEqual(window.page_total.text(), "/ 3")
-        self.assertEqual(sum(action.isSeparator() for action in window.view_toolbar.actions()), 1)
+        self.assertEqual(toolbar.previous.text(), "")
+        self.assertEqual(toolbar.next.text(), "")
+        self.assertGreaterEqual(toolbar.next.width(), toolbar.next.sizeHint().width())
+        self.assertGreaterEqual(toolbar.page_number.width(), toolbar.page_number.sizeHint().width())
+        self.assertEqual(toolbar.page_total.text(), "/ 3")
+        self.assertEqual(sum(action.isSeparator() for action in toolbar.actions()), 1)
         self.assertTrue(window.tool_toolbar.isAncestorOf(window.original))
         self.assertTrue(window.tool_toolbar.isAncestorOf(window.show_regions))
         self.assertGreater(window.profile_list.height(), 80)
-        toolbar_bottom = window.view_toolbar.mapTo(window, window.view_toolbar.rect().bottomLeft()).y()
+        toolbar_bottom = toolbar.mapTo(window, toolbar.rect().bottomLeft()).y()
         self.assertLessEqual(window.viewer.mapTo(window, QtCore.QPoint()).y(), toolbar_bottom + 8)
-        self.assertFalse(window.task_buttons.progress_bar.isEnabled())
-        self.assertTrue(window.cancel_button.isVisible())
-        self.assertFalse(window.cancel_button.isEnabled())
+        self.assertFalse(controls.progress_bar.isEnabled())
+        self.assertTrue(controls.stop_button.isVisible())
+        self.assertFalse(controls.stop_button.isEnabled())
         self.assertFalse(window.left.isAncestorOf(window.task_buttons))
-        self.assertFalse(window.pause_button.icon().isNull())
-        self.assertFalse(window.cancel_button.icon().isNull())
-        window.page_number.setFocus()
+        self.assertFalse(controls.pause_button.icon().isNull())
+        self.assertFalse(controls.stop_button.icon().isNull())
+        toolbar.page_number.setFocus()
         self.application.processEvents()
-        QtTest.QTest.keyClick(window.page_number, QtCore.Qt.Key.Key_A, QtCore.Qt.KeyboardModifier.ControlModifier)
-        QtTest.QTest.keyClicks(window.page_number, "3")
+        QtTest.QTest.keyClick(toolbar.page_number, QtCore.Qt.Key.Key_A, QtCore.Qt.KeyboardModifier.ControlModifier)
+        QtTest.QTest.keyClicks(toolbar.page_number, "3")
         self.assertEqual(window.project.current_page, 0)
-        QtTest.QTest.keyClick(window.page_number, QtCore.Qt.Key.Key_Return)
+        QtTest.QTest.keyClick(toolbar.page_number, QtCore.Qt.Key.Key_Return)
         self.assertEqual(window.project.current_page, 2)
         window.preview_timer.stop()
 
-        QtTest.QTest.keyClick(window.page_number, QtCore.Qt.Key.Key_A, QtCore.Qt.KeyboardModifier.ControlModifier)
-        QtTest.QTest.keyClicks(window.page_number, "1")
+        QtTest.QTest.keyClick(toolbar.page_number, QtCore.Qt.Key.Key_A, QtCore.Qt.KeyboardModifier.ControlModifier)
+        QtTest.QTest.keyClicks(toolbar.page_number, "1")
         window.original.setFocus()
         self.application.processEvents()
         self.assertEqual(window.project.current_page, 0)
@@ -808,13 +811,13 @@ class GuiTests(unittest.TestCase):
         pixmap = QtGui.QPixmap(900, 1200)
         pixmap.fill(QtCore.Qt.GlobalColor.white)
         window.viewer.set_pixmap(pixmap, ("book", 0))
-        window.zoom.setValue(37.5)
-        window.zoom.editingFinished.emit()
+        window.toolbar.zoom.setValue(37.5)
+        window.toolbar.zoom.editingFinished.emit()
         self.assertAlmostEqual(window.viewer.transform().m11(), .375)
-        self.assertEqual(window.zoom.suffix(), " %")
+        self.assertEqual(window.toolbar.zoom.suffix(), " %")
         window.viewer.set_pixmap(pixmap, ("book", 1))
         self.assertEqual(window.viewer.mode, ViewMode.PAGE)
-        window.auto_fit.setChecked(False)
+        window.toolbar.auto_fit.setChecked(False)
         window.viewer.set_zoom(75)
         window.viewer.set_pixmap(pixmap, ("book", 2))
         self.assertAlmostEqual(window.viewer.transform().m11(), .75)
@@ -943,7 +946,7 @@ class GuiTests(unittest.TestCase):
             project = window.project
             project.show_original = True
             request = {"operation": "preview", "project": project.to_data(), "pixel_buffer": buffer.name}
-            with patch("personal_pdf_tools.binarize.worker.Pdf.open_document", wraps=workflow.Pdf.open_document) as opened:
+            with patch("personal_pdf_tools.binarizer.worker.Pdf.open_document", wraps=workflow.Pdf.open_document) as opened:
                 first = worker.run(request, lambda message: None)
                 copied = buffer.read(first["width"], first["height"]).toImage()
                 project.current_page = 1

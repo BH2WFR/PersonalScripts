@@ -29,11 +29,11 @@ sys.path.insert(0, str(ROOT))
 from utils import *
 from utils.qt_styles import theme_text_color
 ENTRY = ROOT / "tools/document-processing/pdf-bookmark-editor.py"
-runpy.run_path(str(ENTRY))["load_app"]("bookmarks.model")
-from personal_pdf_tools.bookmarks.model import Bookmark, BookSession, ConversationTurn, NeedsInformation, Status, TocPage, parse_draft
-from personal_pdf_tools.bookmarks.recognition import build_request
-from personal_pdf_tools.bookmarks.app import BookmarksWindow
-from personal_pdf_tools.bookmarks.worker import Worker, export_project
+runpy.run_path(str(ENTRY))["load_app"]("bookmark_editor.model")
+from personal_pdf_tools.bookmark_editor.model import Bookmark, BookSession, ConversationTurn, NeedsInformation, Status, TocPage, parse_draft
+from personal_pdf_tools.bookmark_editor.recognition import build_request
+from personal_pdf_tools.bookmark_editor.app import BookmarksWindow
+from personal_pdf_tools.bookmark_editor.worker import Worker, export_project
 from personal_pdf_tools.common.bookmark_editor import BookmarkEditor, OutlineRow, _DeletionChoice
 
 
@@ -54,8 +54,8 @@ class BookmarksTests(unittest.TestCase):
         cls.application.setStyle("Fusion")
 
     def setUp(self) -> None:
-        self.enterContext(patch.object(QtWidgets.QMessageBox, "information"))
-        notice = patch("personal_pdf_tools.bookmarks.app.show_pdf_output", return_value=False)
+        self.completion = self.enterContext(patch.object(QtWidgets.QMessageBox, "information"))
+        notice = patch("personal_pdf_tools.bookmark_editor.app.show_pdf_output", return_value=False)
         self.notice = notice.start()
         self.addCleanup(notice.stop)
         self.real_warning = BookmarksWindow._show_recognition_warning
@@ -193,7 +193,7 @@ class BookmarksTests(unittest.TestCase):
         self.assertEqual(requests, [{"method": "GET", "path": "/v1/user/balance", "authorization": "Bearer test-key"}])
         self.assertEqual(window.balance_status.text(), "API account balance: CNY 12.3456")
         self.assertIsNone(window.session)
-        self.assertFalse(window._cursor_busy)
+        self.assertIsNone(QtWidgets.QApplication.overrideCursor())
         window.api_key.setText("different-key")
         self.assertNotIn("12.3456", window.balance_status.text())
         window.api_url.setEditText("https://api.siliconflow.cn/v1")
@@ -282,13 +282,13 @@ class BookmarksTests(unittest.TestCase):
         self.assertEqual(requests, [])  # Configuration changes never send a request.
         window.fetch_button.click()
         self.assertFalse(window.fetch_button.isEnabled())
-        self.assertTrue(window.stop_button.isEnabled())
+        self.assertTrue(window.task_buttons.stop_button.isEnabled())
         wait_for(lambda: not window._fetching)
         self.assertEqual(requests, [{"method": "GET", "path": "/v1/models", "authorization": "Bearer test-key"}])
         self.assertEqual([window.api_model.itemText(i) for i in range(window.api_model.count())], ["vision-a", "vision-z"])
         self.assertEqual(window.api_model.currentText(), "manual-vision")
         self.assertIn("2 models", window.models_status.text())
-        self.assertFalse(window._cursor_busy)
+        self.assertIsNone(QtWidgets.QApplication.overrideCursor())
         window.api_url.setEditText("http://[")  # Partial URL edits must not raise in a Qt slot.
         self.assertEqual(window.api_model.count(), 0)
         window.api_url.setEditText(endpoint)
@@ -420,7 +420,7 @@ class BookmarksTests(unittest.TestCase):
             self.assertIn("timed out" if timeout else "stopped", window.models_status.text())
             self.assertIsNone(window.client.reply)
             self.assertEqual(window.session.to_data(), before)
-            self.assertFalse(window._cursor_busy)
+            self.assertIsNone(QtWidgets.QApplication.overrideCursor())
 
     def test_current_page_buttons_fill_toc_bounds_and_remap_body(self) -> None:
         window = self.window()
@@ -689,7 +689,7 @@ class BookmarksTests(unittest.TestCase):
         self.assertEqual(window.progress_bar.value(), 0)
         self.assertEqual(window.progress_bar.maximum(), 2)
         self.assertTrue(window.progress_bar.isVisible())
-        self.assertFalse(window._cursor_busy)
+        self.assertIsNone(QtWidgets.QApplication.overrideCursor())
         self.warning.assert_called_once()
         self.assertIs(window.result_tabs.currentWidget(), window.information_tab)
         self.assertTrue(window.information_input.hasFocus())
@@ -770,7 +770,7 @@ class BookmarksTests(unittest.TestCase):
             self.assertEqual(window.session.current_page, 5)
             self.assertFalse(window.information_input.isEnabled())
             self.assertEqual(list(window._queue), [2, 3])
-            window.pause_button.click()
+            window.task_buttons.pause_button.click()
             wait_for(lambda: window._recognition_paused)
             self.assertEqual(pages, [1, 2, 2])
             self.assertEqual(list(window._queue), [2, 3])
@@ -808,10 +808,10 @@ class BookmarksTests(unittest.TestCase):
                     self.application.processEvents()
                     self.assertEqual(send.call_count, 1)
                     if stop:
-                        window.stop_button.click()
+                        window.task_buttons.stop_button.click()
                         window.information_retry.click()  # Explicit new single-page retry after Stop.
                     else:
-                        window.pause_button.click()
+                        window.task_buttons.pause_button.click()
                     wait_for(lambda: send.call_count == 2)
                     window._client_completed("[]", 10, "")
                     wait_for(lambda: not window._running)
@@ -979,7 +979,7 @@ class BookmarksTests(unittest.TestCase):
         self.assertEqual(window.session.source_pages, [1, 3, 4, 6])
         self.assertEqual(window.pages.topLevelItemCount(), 4)
         self.assertFalse(window._undo)
-        self.assertEqual(window.page_number.maximum(), 4)
+        self.assertEqual(window.toolbar.page_number.maximum(), 4)
         self.assertEqual(window.toc_last.maximum(), 4)
         window.go_page(2)
         wait_for(lambda: not window.runner.busy and window._shown == (2, 0))
@@ -1234,6 +1234,8 @@ class BookmarksTests(unittest.TestCase):
             window._run_all()
             wait_for(lambda: not window._running and not window.runner.busy)
             alert.assert_called_once_with(window)
+            self.completion.assert_called_once()
+            self.assertIn("2 of 2", self.completion.call_args.args[2])
         refresh_balance.assert_not_called()
         self.assertEqual(window.session.labels, original_labels)
         self.assertEqual(len(requests), 2)
@@ -1252,6 +1254,8 @@ class BookmarksTests(unittest.TestCase):
             window._retry()
             wait_for(lambda: not window._running and not window.runner.busy)
             alert.assert_called_once_with(window)
+            self.assertEqual(self.completion.call_count, 2)
+            self.assertIn("1 of 1", self.completion.call_args.args[2])
         refresh_balance.assert_called_once_with()
         self.assertEqual(window.session.labels, ["C1", "C2", "1", "2", "3", "4"])
         self.assertEqual(len(requests), 3)
@@ -1295,9 +1299,9 @@ class BookmarksTests(unittest.TestCase):
         wait_for(lambda: not window.runner.busy)
         window.api_url.setEditText("http://localhost:1234/v1")
         window.api_model.setCurrentText("test-vision")
-        window.page_number.setFocus()
+        window.toolbar.page_number.setFocus()
         self.application.processEvents()
-        window.page_number.setValue(2)
+        window.toolbar.page_number.setValue(2)
         self.assertEqual(window.session.current_page, 1)
         with patch.object(window.client, "send") as send:
             QtTest.QTest.mouseClick(window.retry_button, QtCore.Qt.MouseButton.LeftButton)
@@ -1323,8 +1327,8 @@ class BookmarksTests(unittest.TestCase):
             self.assertIsNotNone(pending)
             window._request_recognition(window._retry)
             self.assertIs(window._pending_recognition, pending)
-            self.assertTrue(window.stop_button.isEnabled())
-            QtTest.QTest.mouseClick(window.stop_button, QtCore.Qt.MouseButton.LeftButton)
+            self.assertTrue(window.task_buttons.stop_button.isEnabled())
+            QtTest.QTest.mouseClick(window.task_buttons.stop_button, QtCore.Qt.MouseButton.LeftButton)
             wait_for(lambda: not window.runner.busy)
             self.assertIsNone(window._pending_recognition)
             self.assertFalse(window._running)
@@ -1531,11 +1535,10 @@ class BookmarksTests(unittest.TestCase):
                 self.addCleanup(gate.set)
                 endpoint, requests = self.api_server(gate=gate)
                 window = self.window()
-                self.assertIs(window.pause_button, window.task_buttons.pause_button)
-                self.assertIs(window.stop_button, window.task_buttons.stop_button)
-                self.assertFalse(window.left.isAncestorOf(window.pause_button))
-                self.assertTrue(window.pause_button.isVisible())
-                self.assertFalse(window.pause_button.isEnabled())
+                controls = window.task_buttons
+                self.assertFalse(window.left.isAncestorOf(controls.pause_button))
+                self.assertTrue(controls.pause_button.isVisible())
+                self.assertFalse(controls.pause_button.isEnabled())
                 window.toc_last.setValue(2)
                 window._mark_toc()
                 wait_for(lambda: not window.runner.busy)
@@ -1545,22 +1548,22 @@ class BookmarksTests(unittest.TestCase):
                 initial_labels = window.session.labels.copy()
                 window._run_all()
                 wait_for(lambda: len(requests) == 1)
-                window.pause_button.click()
+                controls.pause_button.click()
                 self.assertFalse(window._recognition_paused)
-                self.assertTrue(window._cursor_busy)
-                window.pause_button.click()  # Withdraw a pending pause without starting another request.
+                self.assertIsNotNone(QtWidgets.QApplication.overrideCursor())
+                controls.pause_button.click()  # Withdraw a pending pause without starting another request.
                 self.assertFalse(window._queue_pause_requested)
                 self.assertEqual(len(requests), 1)
-                window.pause_button.click()
+                controls.pause_button.click()
                 gate.set()
                 wait_for(lambda: window._recognition_paused)
-                self.assertFalse(window._cursor_busy)
+                self.assertIsNone(QtWidgets.QApplication.overrideCursor())
                 self.assertTrue(window.progress_bar.isVisible())
-                self.assertTrue(window.pause_button.isVisible())
+                self.assertTrue(controls.pause_button.isVisible())
                 self.assertLess(window.progress_bar.mapTo(window, QtCore.QPoint()).x(),
-                                window.pause_button.mapTo(window, QtCore.QPoint()).x())
+                                controls.pause_button.mapTo(window, QtCore.QPoint()).x())
                 self.assertLess(abs(window.progress_bar.mapTo(window, QtCore.QPoint()).y()
-                                    - window.pause_button.mapTo(window, QtCore.QPoint()).y()), 8)
+                                    - controls.pause_button.mapTo(window, QtCore.QPoint()).y()), 8)
                 self.assertEqual((window.progress_bar.value(), window.progress_bar.maximum()), (1, 2))
                 self.assertEqual(window.status.text(), "Paused")
                 self.assertEqual(window.session.toc[1].status, Status.DONE)
@@ -1607,7 +1610,7 @@ class BookmarksTests(unittest.TestCase):
                 wait_for(lambda: not window.runner.busy)
                 self.assertEqual(window.session.current_page, before[0].page)
                 self.assertEqual(len(requests), 1)
-                (window.stop_button if stop else window.pause_button).click()
+                (controls.stop_button if stop else controls.pause_button).click()
                 wait_for(lambda: not window._running and not window.runner.busy)
                 self.assertEqual(window.session.toc[1].status, Status.DONE)
                 self.assertEqual(window.session.toc[2].status, Status.PENDING if stop else Status.DONE)
@@ -2116,13 +2119,13 @@ class BookmarksTests(unittest.TestCase):
 
     def test_export_overwrite_shows_completion(self) -> None:
         window = self.window()
-        self.assertEqual(window.export_button.text(), "Save As")
+        self.assertEqual(window.export_button.text(), "Save PDF…")
         target = self.folder / "existing.pdf"
         target.write_bytes(b"Old output")
-        with patch("personal_pdf_tools.bookmarks.app.choose_pdf_output", return_value=(target, True)):
+        with patch("personal_pdf_tools.bookmark_editor.app.choose_pdf_output", return_value=(target, True)):
             window.export_button.click()
         wait_for(lambda: not window.runner.busy)
-        self.assertIn(str(target), self.notice.call_args.args[2])
+        self.assertEqual(self.notice.call_args.args[1], target)
         with pymupdf.open(target) as document:
             self.assertEqual(document.page_count, 6)
 

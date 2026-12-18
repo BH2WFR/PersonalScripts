@@ -1,8 +1,4 @@
-"""Window-scoped Qt tooltips with a strict 250 logical-pixel width limit.
-
-Requires PySide6. Install one TooltipFilter on a tool window; widget/action and
-tree-cell tooltip strings remain plain text and retain their original contents.
-"""
+"""Wrap plain-text hints for widgets, actions and tree cells within one window."""
 
 import math
 from PySide6 import QtCore, QtGui, QtWidgets

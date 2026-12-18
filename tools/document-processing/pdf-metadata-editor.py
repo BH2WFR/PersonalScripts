@@ -2,13 +2,13 @@
 """Launch the metadata editor and its isolated PDF worker."""
 
 import argparse
-import importlib
 from pathlib import Path
 import sys
 
 ENTRY = Path(__file__).resolve()
-sys.path.insert(0, str(ENTRY.parents[2]))
+sys.path[:0] = [str(ENTRY.parents[2]), str(ENTRY.parent)]
 from utils import *  # noqa: E402
+from _pdf_tools import run_pdf_module  # noqa: E402
 
 HELP = """PDF METADATA EDITOR
 
@@ -31,18 +31,9 @@ def main() -> int:
     parser.add_argument("source", nargs="?", type=Path)
     parser.add_argument("--pdf-tools-worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    module = "metadata.worker" if args.pdf_tools_worker else "metadata.app"
-    try:
-        if not args.pdf_tools_worker:
-            importlib.import_module("yaml")
-        if getattr(sys, "frozen", False) or "__compiled__" in globals():
-            app = importlib.import_module(f"personal_pdf_tools.{module}")
-        else:
-            app = importlib.import_module("pdf-ocr").load_app(module)
-        return app.main() if args.pdf_tools_worker else app.main(ENTRY, args.source)
-    except ImportError as exc:
-        print(f"{FLRed}Missing dependency: {exc.name}. Install the packages listed in --help.{CRst}")
-        return 1
+    if args.pdf_tools_worker:
+        return run_pdf_module("metadata_editor.worker")
+    return run_pdf_module("metadata_editor.app", ENTRY, args.source, dependencies=("yaml",))
 
 
 if __name__ == "__main__":

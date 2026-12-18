@@ -1,4 +1,4 @@
-"""JSON value type shared by project files and isolated worker messages."""
+"""Worker message types, overwrite permissions and preview buffer limits."""
 
 import os
 from typing import Literal

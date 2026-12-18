@@ -457,6 +457,40 @@ class Pdf:
         raise ValueError(f"Expected a dictionary for object {xref}/{key}.")
 
     @staticmethod
+    def page_resources(page: "pymupdf.Page") -> str:
+        """Read the nearest Resources dictionary without changing the page tree.
+
+        An absent dictionary or a cyclic parent chain yields an empty dictionary.
+        References inside the result belong to the page's original document.
+        """
+        document = page.parent
+        if document is None:
+            raise ValueError("The PDF page is detached from its document.")
+        owner = page.xref
+        seen: set[int] = set()
+        while document.xref_get_key(owner, "Resources")[0] == "null":
+            kind, parent = document.xref_get_key(owner, "Parent")
+            if kind != "xref" or owner in seen:
+                return "<< >>"
+            seen.add(owner)
+            owner = int(parent.split()[0])
+        return Pdf.read_dictionary(document, owner, "Resources")
+
+    @staticmethod
+    def graft_object(target: "pymupdf.Document", source: "pymupdf.Document", xref: int) -> int:
+        """Copy an object and its dependencies into another PDF and return its new xref.
+
+        Both documents must remain open during the copy. The target owns the
+        copied graph and can be used after the source is closed.
+        """
+        import pymupdf.mupdf as mupdf
+
+        original = mupdf.pdf_document_from_fz_document(source.this)
+        destination = mupdf.pdf_document_from_fz_document(target.this)
+        reference = mupdf.pdf_new_indirect(original, xref, 0)
+        return mupdf.pdf_to_num(mupdf.pdf_graft_object(destination, reference))
+
+    @staticmethod
     def is_protected(document: "pymupdf.Document") -> bool:
         """Detect source encryption, including permission-only protection, after opening."""
         # is_encrypted is cleared on authentication, but the trailer retains Encrypt.

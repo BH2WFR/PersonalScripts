@@ -27,9 +27,9 @@ assert SPEC is not None and SPEC.loader is not None
 entry = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = entry
 SPEC.loader.exec_module(entry)
-engine_settings = entry.load_app("binarize.settings")
+engine_settings = entry.load_app("binarizer.settings")
 from utils import *
-from personal_pdf_tools.binarize import objects, raster, workflow
+from personal_pdf_tools.binarizer import objects, raster, workflow
 
 
 

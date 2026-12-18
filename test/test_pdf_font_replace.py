@@ -26,7 +26,7 @@ assert spec and spec.loader
 app = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = app
 spec.loader.exec_module(app)
-app = app.load_app("font_replace.engine")
+app = app.load_app("font_replacer.engine")
 
 
 def make_font(path: Path, *, bold: bool = False, italic: bool = False, cff: bool = False,
@@ -213,7 +213,7 @@ class FontReplaceTests(unittest.TestCase):
                 content = (setup + b" q .1 g .2 G Q BT /helv 12 Tf 2 Tr 15 TL 1 0 0 1 30 250 Tm "
                            b"(A) Tj [(B) -30 (C)] TJ (D) ' 2 1 (E F) \" "
                            b"/tiro 12 Tf (Keep) Tj ET 20 20 30 30 re B")
-                stream = app._object(document, "<< >>", content)
+                stream = Pdf.new_object(document, "<< >>", content)
                 document.xref_set_key(document[0].xref, "Contents", f"{stream} 0 R")
                 before = document[0].get_texttrace()
                 drawings = document[0].get_drawings()
@@ -248,7 +248,7 @@ class FontReplaceTests(unittest.TestCase):
             content = (b".4 g .7 G BT /helv 12 Tf 2 Tr 15 TL 1 0 0 1 30 250 Tm "
                        b"(A) Tj [(B) -30 (C)] TJ (D) ' 2 1 (E F) \" "
                        b"/tiro 12 Tf (Keep) Tj ET 20 20 30 30 re B")
-            stream = app._object(document, "<< >>", content)
+            stream = Pdf.new_object(document, "<< >>", content)
             document.xref_set_key(document[0].xref, "Contents", f"{stream} 0 R")
             before = document[0].get_texttrace()
             drawings = document[0].get_drawings()
@@ -284,7 +284,7 @@ class FontReplaceTests(unittest.TestCase):
                     content.extend(shows[index % len(shows)])
                     content.extend(b"\n")
                 content.extend(b"/tiro 6 Tf 1 0 0 1 10 20 Tm(Keep)Tj ET 20 5 30 5 re B")
-                stream = app._object(document, "<< >>", bytes(content))
+                stream = Pdf.new_object(document, "<< >>", bytes(content))
                 document.xref_set_key(document[0].xref, "Contents", f"{stream} 0 R")
                 page = document.reload_page(document[0])
                 before = page.get_texttrace()
@@ -328,7 +328,7 @@ class FontReplaceTests(unittest.TestCase):
             page = document[0]
             content = (b"BT /helv 12 Tf 30 250 Td 1 0 0 rg (A) Tj 0 0 1 rg (B) Tj "
                        b"1 0 0 rg /helv 18 Tf (C) Tj /tiro 12 Tf (D) Tj ET")
-            stream = app._object(document, "<< >>", content)
+            stream = Pdf.new_object(document, "<< >>", content)
             document.xref_set_key(page.xref, "Contents", f"{stream} 0 R")
             before = [(char[0], char[2]) for span in page.get_texttrace() for char in span["chars"]]
             rules = (
@@ -357,7 +357,7 @@ class FontReplaceTests(unittest.TestCase):
                                       "<< /Original [/CalRGB << /WhitePoint [1 1 1] >>] "
                                       "/DefaultRGB [/CalRGB << /WhitePoint [1 1 1] /Gamma [2 2 2] >>] >>")
                 content = color + b" BT /helv 12 Tf 30 250 Td (A) Tj 0 1 0 rg (B) Tj ET"
-                stream = app._object(document, "<< >>", content)
+                stream = Pdf.new_object(document, "<< >>", content)
                 document.xref_set_key(page.xref, "Contents", f"{stream} 0 R")
                 original = page.get_texttrace()
                 rule = app._Rule({"Helvetica"}, (), (1,), self.faces, app._Embedding.SUBSET,
@@ -374,7 +374,7 @@ class FontReplaceTests(unittest.TestCase):
         with Pdf.open_document(self.source) as (document, _):
             content = (b"0 1 0 rg 0 0 1 RG BT /helv 12 Tf 30 250 Td 2 Tr (A) Tj "
                        b"0 Tr (B) Tj 3 Tr (C) Tj ET")
-            stream = app._object(document, "<< >>", content)
+            stream = Pdf.new_object(document, "<< >>", content)
             document.xref_set_key(document[0].xref, "Contents", f"{stream} 0 R")
             rule = app._Rule({"Helvetica"}, (), (1,), self.faces, app._Embedding.SUBSET,
                              source_colors=frozenset((0x0000FF,)))
@@ -399,13 +399,13 @@ class FontReplaceTests(unittest.TestCase):
         with Pdf.open_document(self.source) as (document, _):
             page = document[0]
             resources = app._reference(document, page.xref, "Resources")
-            fonts = app._dictionary(document, resources, "Font")
+            fonts = Pdf.read_dictionary(document, resources, "Font")
             document.xref_set_key(resources, "ColorSpace", "<< /Original [/CalRGB << /WhitePoint [1 1 1] >>] >>")
-            form = app._object(document, f"<< /Type /XObject /Subtype /Form /BBox [0 0 300 300] "
+            form = Pdf.new_object(document, f"<< /Type /XObject /Subtype /Form /BBox [0 0 300 300] "
                                f"/Resources << /Font {fonts} >> >>",
                                b"BT /helv 12 Tf 30 250 Td (A) Tj /tiro 12 Tf (B) Tj ET 20 20 30 30 re f")
             document.xref_set_key(resources, "XObject", f"<< /Fixture {form} 0 R >>")
-            stream = app._object(document, "<< >>", b"/Original cs .2 .5 .8 scn /Fixture Do")
+            stream = Pdf.new_object(document, "<< >>", b"/Original cs .2 .5 .8 scn /Fixture Do")
             document.xref_set_key(page.xref, "Contents", f"{stream} 0 R")
             before = page.get_texttrace()
             drawings = page.get_drawings()
@@ -425,16 +425,16 @@ class FontReplaceTests(unittest.TestCase):
         with Pdf.open_document(self.source) as (document, _):
             page = document[0]
             resources = app._reference(document, page.xref, "Resources")
-            fonts = app._dictionary(document, resources, "Font")
-            pattern = app._object(document, "<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 "
+            fonts = Pdf.read_dictionary(document, resources, "Font")
+            pattern = Pdf.new_object(document, "<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 "
                                   "/BBox [0 0 5 5] /XStep 5 /YStep 5 /Resources << >> >>",
                                   b"0 0 1 rg 0 0 3 3 re f")
             document.xref_set_key(resources, "Pattern", f"<< /Original {pattern} 0 R >>")
-            form = app._object(document, f"<< /Type /XObject /Subtype /Form /BBox [0 0 300 300] "
+            form = Pdf.new_object(document, f"<< /Type /XObject /Subtype /Form /BBox [0 0 300 300] "
                                f"/Resources << /Font {fonts} >> >>",
                                b"BT /helv 12 Tf 30 250 Td (A) Tj /tiro 12 Tf (B) Tj ET 20 20 30 30 re f")
             document.xref_set_key(resources, "XObject", f"<< /Fixture {form} 0 R >>")
-            stream = app._object(document, "<< >>",
+            stream = Pdf.new_object(document, "<< >>",
                                  b"q 0 g BT /helv 12 Tf 60 200 Td (Trigger) Tj ET Q "
                                  b"/Pattern cs /Original scn /Fixture Do")
             document.xref_set_key(page.xref, "Contents", f"{stream} 0 R")
@@ -515,7 +515,7 @@ class FontReplaceTests(unittest.TestCase):
     def test_cleanup_copies_descriptors_shared_with_another_font(self) -> None:
         font_xref, program = self.embedded_source()
         with Pdf.open_document(self.source) as (document, _), contextlib.redirect_stdout(io.StringIO()):
-            other = app._object(document, document.xref_object(font_xref))
+            other = Pdf.new_object(document, document.xref_object(font_xref))
             resources = app._reference(document, document[0].xref, "Resources")
             document.xref_set_key(resources, "Font/Other", f"{other} 0 R")
             rule = app._Rule({"Fixture-Regular"}, (), (), self.faces, app._Embedding.SUBSET, True)
@@ -584,7 +584,7 @@ class FontReplaceTests(unittest.TestCase):
 
     def test_scaled_text_uses_effective_size(self) -> None:
         with pymupdf.open(self.source) as document:
-            stream = app._object(document, "<< >>", b"q BT /helv 240 Tf .05 0 0 .05 30 250 Tm (ABC) Tj ET Q")
+            stream = Pdf.new_object(document, "<< >>", b"q BT /helv 240 Tf .05 0 0 .05 30 250 Tm (ABC) Tj ET Q")
             document.xref_set_key(document[0].xref, "Contents", f"{stream} 0 R")
             document.save(self.folder / "scaled.pdf")
         self.source = self.folder / "scaled.pdf"
@@ -593,7 +593,7 @@ class FontReplaceTests(unittest.TestCase):
     def test_horizontal_scaling_and_word_spacing_keep_origins(self) -> None:
         with pymupdf.open(self.source) as document:
             content = b"q BT /helv 12 Tf 50 Tz 3 Tw 1 Tc 1 0 0 1 30 250 Tm [(A B) -35 ( C)] TJ ET Q"
-            stream = app._object(document, "<< >>", content)
+            stream = Pdf.new_object(document, "<< >>", content)
             document.xref_set_key(document[0].xref, "Contents", f"{stream} 0 R")
             document.save(self.folder / "horizontal.pdf")
         self.source = self.folder / "horizontal.pdf"

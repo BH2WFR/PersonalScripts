@@ -38,6 +38,24 @@ class PdfUtilityTests(unittest.TestCase):
                              root / "book_splitted_2.pdf")
             self.assertEqual(Paths.fit_filename("文😀字", "_2.pdf", byte_limit=10, encoding="utf-8"), "文_2.pdf")
 
+    def test_inherited_resources_and_independent_graft(self) -> None:
+        with pymupdf.open() as target:
+            with pymupdf.open() as source:
+                page = source.new_page()
+                parent = int(source.xref_get_key(page.xref, "Parent")[1].split()[0])
+                child = Pdf.new_object(source, data=b"independent bytes")
+                resources = Pdf.new_object(source, f"<< /XObject << /Original {child} 0 R >> >>")
+                source.xref_set_key(parent, "Resources", f"{resources} 0 R")
+                source.xref_set_key(page.xref, "Resources", "null")
+                self.assertEqual(Pdf.page_resources(page), source.xref_object(resources))
+                self.assertEqual(source.xref_get_key(page.xref, "Resources")[0], "null")
+                source.xref_set_key(page.xref, "Resources", "<< /Local true >>")
+                self.assertIn("/Local", Pdf.page_resources(page))
+                copied = Pdf.graft_object(target, source, resources)
+                source.update_stream(child, b"changed in source")
+            child_copy = int(target.xref_get_key(copied, "XObject/Original")[1].split()[0])
+            self.assertEqual(target.xref_stream(child_copy), b"independent bytes")
+
     def test_rotation_keeps_canvas_center_scale_metadata_and_white_edges(self) -> None:
         with pymupdf.open() as document:
             page = document.new_page(width=201, height=301)

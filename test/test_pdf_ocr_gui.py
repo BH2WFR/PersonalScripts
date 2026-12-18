@@ -85,6 +85,7 @@ class OcrGuiTests(unittest.TestCase):
                 page.insert_image(page.rect, stream=png)
             doc.set_toc([[1, "First", 1], [2, "Third", 3]])
             Pdf.save_new(doc, self.source)
+        self.completion = self.enterContext(patch.object(QtWidgets.QMessageBox, "information"))
         self.window = OcrWindow(ENTRY)
         self.window.show()
 
@@ -335,6 +336,16 @@ class OcrGuiTests(unittest.TestCase):
                 finally:
                     reader.close()
 
+    def test_normalize_reports_no_changes_without_creating_a_draft(self) -> None:
+        with patch.object(QtWidgets.QApplication, "alert") as alert:
+            self.window.panel.normalize_rotation.click()
+            self.settled()
+            alert.assert_called_once_with(self.window)
+        self.completion.assert_called_once()
+        self.assertEqual(self.completion.call_args.args[1], "No changes needed")
+        self.assertIsNone(self.window.draft)
+        self.assertFalse(self.window.export_button.isEnabled())
+
     def test_real_process_recognition_and_blocked_navigation(self) -> None:
         window = self.window
         window._scan()
@@ -350,6 +361,7 @@ class OcrGuiTests(unittest.TestCase):
         window._scan()
         self.settled()
         self.assertGreater(len(window.results[1].tokens), word_count)
+        self.completion.assert_not_called()
         output = self.folder / "ocr.pdf"
         with patch("personal_pdf_tools.ocr.app.show_pdf_output"), patch(
                 "personal_pdf_tools.ocr.app.choose_pdf_output", return_value=(output, False)):
@@ -357,6 +369,8 @@ class OcrGuiTests(unittest.TestCase):
             window.ocr_button.click()
             self.settled()
             self.assertFalse(output.exists())
+            self.completion.assert_called_once()
+            self.assertEqual(self.completion.call_args.args[1], "OCR complete")
             self.assertTrue(window.dirty)
             self.assertEqual(window.export_button.styleSheet(), button_stylesheet("blue", window.export_button))
             # Changing Layout after an edit keeps the preview on the PDF that Save will publish.
@@ -389,6 +403,8 @@ class OcrGuiTests(unittest.TestCase):
         window._set_ignored([1], True)
         window.clear_ocr_button.click()
         self.settled()
+        self.completion.assert_called_once()
+        self.assertEqual(self.completion.call_args.args[1], "OCR layer cleared")
         self.assertTrue(window.ocr_button.isEnabled())
         self.assertTrue(window.export_button.isEnabled())
         with patch("personal_pdf_tools.ocr.app.show_pdf_output"), patch(
