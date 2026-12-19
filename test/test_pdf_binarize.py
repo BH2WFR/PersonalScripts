@@ -415,6 +415,62 @@ class PdfBinarizeTests(unittest.TestCase):
             with Image.new("L", (1, 1), color) as gray, raster._sauvola(gray, 31, 0.2) as result:
                 self.assertEqual(result.getpixel((0, 0)), color)
 
+    def test_sauvola_preserves_solid_rules_connectors_and_real_gaps(self) -> None:
+        pixels = np.full((230, 390), 250, np.uint8)
+        rng = np.random.default_rng(322)
+        for x, y, width, height in ((34, 40, 110, 32), (170, 40, 110, 32), (34, 148, 246, 32),
+                                    (322, 35, 32, 150)):
+            pixels[y:y + height, x:x + width] = rng.normal(145, 10, (height, width)).clip(112, 178)
+        pixels[55:57, :34] = 100
+        pixels[157:171, 140:155] = 255
+        with Image.fromarray(pixels) as source:
+            for scale in (1, 2, 4):
+                processing = engine_settings._Processing(mode=engine_settings._BinarizeMode.SAUVOLA,
+                    upscale=scale, levels=scale > 1, black_point=50, white_point=240, sharpen=scale == 4)
+                with self.subTest(scale=scale), raster._threshold_image(source, 180, processing) as output:
+                    self.assertEqual(output.mode, "1")
+                    white = np.asarray(output)
+                    for x, y in ((90, 55), (208, 55), (80, 163), (230, 163), (338, 84)):
+                        center = white[(y - 7) * scale:(y + 7) * scale, (x - 7) * scale:(x + 7) * scale]
+                        self.assertFalse(center.any(), (x, y))
+                    self.assertTrue(white[40 * scale:72 * scale, 148 * scale:166 * scale].all())
+                    self.assertTrue(white[159 * scale:169 * scale, 142 * scale:153 * scale].all())
+                    self.assertFalse(white[55 * scale, 20 * scale])
+
+    def test_sauvola_restores_faded_rules_by_contrast_with_the_paper(self) -> None:
+        pixels = np.full((170, 240), 252, np.uint8)
+        rng = np.random.default_rng(129)
+        for x, tone in ((25, 185), (110, 120)):
+            pixels[34:58, x:x + 70] = rng.normal(tone, 9, (24, 70)).clip(tone - 25, tone + 25)
+        pixels[90:150] = 211
+        pixels[108:132, 25:180] = 185
+        processing = engine_settings._Processing(mode=engine_settings._BinarizeMode.SAUVOLA)
+        with (Image.fromarray(pixels) as source, raster._threshold_image(source, 180, processing) as result,
+              raster._sauvola(source, 31, .2) as baseline):
+            white = np.asarray(result)
+            self.assertFalse(white[39:53, 31:89].any())
+            self.assertFalse(white[39:53, 116:174].any())
+            self.assertTrue(white[34:58, 97:108].all())
+            np.testing.assert_array_equal(white[90:], np.asarray(baseline)[90:])
+
+    def test_rule_repair_leaves_lettering_shading_and_fixed_threshold_alone(self) -> None:
+        with Image.new("L", (380, 330), 255) as source:
+            draw = ImageDraw.Draw(source)
+            draw.rectangle((20, 30, 360, 75), fill=145)
+            draw.rectangle((180, 42, 190, 60), fill=40)
+            draw.rectangle((20, 100, 360, 140), fill=215)
+            draw.rectangle((20, 165, 360, 222), outline=105, width=3)
+            draw.rectangle((20, 250, 360, 295), fill=130)
+            for x in range(135, 255, 35):
+                draw.rectangle((x, 265, x + 16, 270), fill=240)
+            processing = engine_settings._Processing(mode=engine_settings._BinarizeMode.SAUVOLA)
+            with (raster._sauvola(source, 31, .2) as baseline,
+                  raster._threshold_image(source, 180, processing) as result):
+                self.assertEqual(result.tobytes(), baseline.tobytes())
+            draw.rectangle((20, 30, 360, 75), fill=145)
+            with raster._threshold_image(source, 120, engine_settings.DEFAULT_PROCESSING) as fixed:
+                self.assertEqual(fixed.getpixel((90, 55)), 255)
+
     def test_sharpening_is_off_by_default_and_can_retain_a_faint_stroke(self) -> None:
         with Image.new("L", (21, 21), 255) as gray:
             ImageDraw.Draw(gray).line((10, 2, 10, 18), fill=190)

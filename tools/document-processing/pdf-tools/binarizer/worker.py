@@ -35,8 +35,9 @@ def _processing(project: Project, config: Config) -> _Processing:
 
 
 def _preview_document(project: Project, password: str,
-                      source: pymupdf.Document | None = None) -> tuple[pymupdf.Document, tuple[regions._Region, ...]]:
-    """Extract clean input, then apply the selected profile once; caller closes it."""
+                      source: pymupdf.Document | None = None, *,
+                      optimize_crops: bool = True) -> tuple[pymupdf.Document, tuple[regions._Region, ...]]:
+    """Process one isolated page. Single-page saves keep full crop compression."""
     index = project.current_page
     profile = project.profiles[project.assignments[index]]
     preview = pymupdf.open()
@@ -51,7 +52,8 @@ def _preview_document(project: Project, password: str,
         if not project.show_original and profile.id != SKIP_ID:
             config = profile.config
             overrides = _overrides(project, config)
-            with closing(objects._Engine(preview, config.dpi, config.threshold, _processing(project, config), 1)) as engine:
+            with closing(objects._Engine(preview, config.dpi, config.threshold, _processing(project, config), 1,
+                                         optimize_crops=optimize_crops)) as engine:
                 boxes = engine.page(0, overrides.get(index))
         return preview, boxes
     except BaseException:
@@ -59,25 +61,29 @@ def _preview_document(project: Project, password: str,
         raise
 
 
-def _preview(project: Project, password: str, source: pymupdf.Document, raw: bool = False) -> tuple[dict[str, Json], bytes]:
+def _preview(project: Project, password: str, source: pymupdf.Document, request: dict[str, Json]) -> dict[str, Json]:
     """Render originals directly; only processed results need a copied page."""
     original = project.show_original or project.assignments[project.current_page] == SKIP_ID
     boxes: tuple[regions._Region, ...] = ()
     with ExitStack() as documents:
         page = source[project.current_page]
-        if not original or project.show_regions and project.assignments[project.current_page] != SKIP_ID:
-            document, boxes = _preview_document(replace(project, show_original=False), password, source)
+        if not original or project.region_boxes_active:
+            document, boxes = _preview_document(replace(project, show_original=False), password, source,
+                                                optimize_crops=False)
             documents.enter_context(document)
             if not original:
                 page = document[0]
-        pixmap = Pdf.render_page(page, dpi=DISPLAY_DPI, max_pixels=MAX_DISPLAY_PIXELS)
         images = inspect_images(page)
-        metadata: dict[str, Json] = {"kind": "preview", "page": project.current_page, "width": pixmap.width, "height": pixmap.height,
+        metadata: dict[str, Json] = {"page": project.current_page,
                 "page_size": [page.rect.width, page.rect.height],
                 "regions": [list(box.rect) for box in boxes],
+                "region_styles": [[box.outline, box.description, box.uncertain] for box in boxes],
                 "images": [image.to_data() for image in images],
                 "regions_available": not original or project.show_regions}
-        return metadata, pixmap.samples if raw else pixmap.pil_tobytes(format="PNG", compress_level=1)
+        if not original and request.get("pixel_buffer"):
+            metadata["original_images"] = [image.to_data() for image in inspect_images(source[project.current_page])]
+        return preview_reply(page, request, metadata, dpi=DISPLAY_DPI, max_pixels=MAX_DISPLAY_PIXELS,
+                             original=None if original else source[project.current_page])
 
 
 def export_project(project: Project, output: Path, password: str = "", *,
@@ -264,9 +270,7 @@ class Worker:
             document = self._source(project.source, password)
             if document.page_count != project.page_count:
                 raise ValueError("The PDF page count changed. Reopen the PDF.")
-            raw = bool(request.get("pixel_buffer"))
-            result, pixels = _preview(project, password, document, raw)
-            return preview_reply(result, pixels, request)
+            return _preview(project, password, document, request)
         if operation not in ("binarize", "export-page"):
             raise ValueError(f"Unknown operation: {operation}")
         output = Path(text_value(request.get("output"), "Output PDF"))

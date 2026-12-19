@@ -142,6 +142,16 @@ class Worker:
             return save_draft(request, self.control)
         path = Path(str(request["path"]))
         password = str(request.get("password", ""))
+        if operation == "preview" and request.get("input_only"):
+            # Comparing with the unedited input must not switch the worker
+            # away from the draft or discard recognition cached for it.
+            number = int(cast(int, request["page"]))
+            with Pdf.open_document(path, password=password, interactive=False) as (original, _):
+                if not 1 <= number <= original.page_count:
+                    raise ValueError("Page number is outside the original PDF.")
+                page = original[number - 1]
+                return preview_reply(page, request, {"page": number, "page_width": page.rect.width,
+                                                     "page_height": page.rect.height})
         stat = path.stat()
         identity = (str(path.resolve()), stat.st_mtime_ns, stat.st_size, password)
         if self.identity != identity:
@@ -193,19 +203,17 @@ class Worker:
                     geometrical["excluded"] = cast(Json, analysis.excluded)
                     if analysis.estimated_angle is not None:
                         geometrical["estimated_angle"] = analysis.estimated_angle
+            metadata: dict[str, Json] = {"page": number, **geometrical,
+                                         "page_width": page.rect.width, "page_height": page.rect.height}
             if matrix != pymupdf.Identity:
                 with pymupdf.open() as preview:
                     preview.insert_pdf(source, from_page=number-1, to_page=number-1)
                     output_page = preview[0]
-                    apply_page(output_page, matrix, settings)
-                    pixmap = Pdf.render_page(output_page)
-            else:
-                pixmap = Pdf.render_page(page)
-            return preview_reply({"kind": "preview", "page": number,
-                **geometrical,
-                "page_width": page.rect.width, "page_height": page.rect.height,
-                "width": pixmap.width, "height": pixmap.height},
-                pixmap.samples if request.get("pixel_buffer") else pixmap.tobytes("png"), request)
+                    rebuilt = apply_page(output_page, matrix, settings)
+                    if settings.deskew_method == "raster":
+                        metadata["rebuilt"] = rebuilt
+                    return preview_reply(output_page, request, metadata, original=page)
+            return preview_reply(page, request, metadata)
         if operation == "scan":
             if policy:
                 raise ValueError("This document uses its existing text layer. Recognition is disabled.")
@@ -240,6 +248,7 @@ class Worker:
             count = 0
             deskew = action == "rotate" or (action == "ocr" and settings.deskew)
             transforms: dict[str, Json] = {}
+            rebuilt_pages = 0
             normalized: dict[int, pymupdf.Matrix] = {}
             with Pdf.open_document(path, password=self.password, interactive=False) as (document, _):
                 # A changed input must never receive stale recognition coordinates.
@@ -262,18 +271,21 @@ class Worker:
                         angle, matrix, _ = self._rotation(index, existing_only=bool(policy), allow_ocr=True,
                                                           manual=manual.get(index))
                         if angle:
-                            apply_page(page, matrix, settings)
+                            rebuilt_pages += int(apply_page(page, matrix, settings))
                             transforms[str(index + 1)] = list(matrix[:])
                     if action != "ocr" or deskew:
                         self.progress({"kind": "progress", "stage": f"Processed page {index+1} ({done}/{len(pages)})",
                                        "done": done, "total": len(pages)})
                 remap_rotation_destinations(document, normalized, self.control.checkpoint)
-                self.control.save(document, output, path, compact=bool(action == "clear" or
-                    (deskew and settings.deskew_method == "raster")), overwrite=request.get("overwrite") is True)
+                # Preserve unfiltered source images too. New content streams are
+                # already compressed by Pdf.new_object when compression helps.
+                self.control.save(document, output, path, compact=action == "clear" or bool(rebuilt_pages),
+                                  deflate=False, overwrite=request.get("overwrite") is True)
             if "action" in request:
                 self.close()  # The GUI can now release the previous working copy on Windows.
             return {"kind": "exported", "path": str(output), "count": count, "pages": len(pages),
-                    "corrected": len(transforms), "transforms": transforms, "normalized": len(normalized)}
+                    "corrected": len(transforms), "transforms": transforms, "normalized": len(normalized),
+                    "object_fallbacks": len(transforms) - rebuilt_pages if settings.deskew_method == "raster" else 0}
         raise ValueError(f"Unknown operation: {operation}")
 
 

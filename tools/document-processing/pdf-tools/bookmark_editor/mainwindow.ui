@@ -218,7 +218,14 @@
            </layout>
           </item>
           <item row="7" column="0" colspan="2">
-           <widget class="NoWheelComboBox" name="requirement_scope" />
+           <widget class="QLabel" name="requirements_label">
+            <property name="text">
+             <string>Recognition prompt</string>
+            </property>
+            <property name="buddy">
+             <cstring>requirements</cstring>
+            </property>
+           </widget>
           </item>
           <item row="8" column="0" colspan="2">
            <widget class="QPlainTextEdit" name="requirements">
@@ -259,11 +266,35 @@
            </widget>
           </item>
           <item row="13" column="0" colspan="2">
+           <layout class="QHBoxLayout" name="root_options">
+            <item>
+             <widget class="QCheckBox" name="include_cover">
+              <property name="text">
+               <string>Add Cover</string>
+              </property>
+              <property name="checked">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QCheckBox" name="include_toc">
+              <property name="text">
+               <string>Add Table of Contents</string>
+              </property>
+              <property name="checked">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item row="14" column="0" colspan="2">
            <layout class="QHBoxLayout" name="outline_actions">
             <item>
              <widget class="QPushButton" name="add_roots">
               <property name="text">
-               <string>Add Cover + TOC</string>
+               <string>Add now</string>
               </property>
              </widget>
             </item>
@@ -414,34 +445,35 @@
         </attribute>
        </widget>
        <widget class="QWidget" name="information_tab">
-        <layout class="QVBoxLayout" name="information_layout" stretch="0,1,0,0,0">
+        <layout class="QVBoxLayout" name="information_layout" stretch="0,2,1,0">
          <item>
-          <widget class="QLabel" name="information_status">
-           <property name="text">
-            <string>No page selected.</string>
-           </property>
-           <property name="wordWrap">
-            <bool>true</bool>
-           </property>
-          </widget>
+          <layout class="QHBoxLayout" name="information_heading" stretch="1,0">
+           <item>
+            <widget class="QLabel" name="information_status">
+             <property name="text">
+              <string>No page selected.</string>
+             </property>
+             <property name="wordWrap">
+              <bool>true</bool>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QPushButton" name="go_to_task">
+             <property name="text">
+              <string>Go to page</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
          </item>
          <item>
           <widget class="QPlainTextEdit" name="information" />
          </item>
          <item>
-          <widget class="QLabel" name="instructions_label">
-           <property name="text">
-            <string>Additional instructions for this page</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QPlainTextEdit" name="information_input">
-           <property name="maximumSize">
-            <size>
-             <width>16777215</width>
-             <height>100</height>
-            </size>
+          <widget class="QPlainTextEdit" name="page_reply">
+           <property name="placeholderText">
+            <string>Reply to the model for this page only. Retry requests the complete page again.</string>
            </property>
           </widget>
          </item>
@@ -500,7 +532,7 @@
         <item>
          <widget class="QPushButton" name="supplement_button">
           <property name="text">
-           <string>Add page information</string>
+           <string>Edit prompt</string>
           </property>
          </widget>
         </item>
@@ -671,11 +703,6 @@
    <class>CropViewer</class>
    <extends>QGraphicsView</extends>
    <header>..common.crop_viewer</header>
-  </customwidget>
-  <customwidget>
-   <class>NoWheelComboBox</class>
-   <extends>QComboBox</extends>
-   <header>utils.qt_widgets</header>
   </customwidget>
   <customwidget>
    <class>NoWheelDoubleSpinBox</class>

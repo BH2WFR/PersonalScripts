@@ -16,7 +16,7 @@ from personal_pdf_tools.ocr.app import OcrWindow
 from personal_pdf_tools.common.navigation import PAGE_ROLE
 from personal_pdf_tools.common.page_toolbar import PageToolbar
 from utils.qt_styles import button_stylesheet
-from utils import Pdf
+from utils import Pdf, PdfProtection
 
 ENTRY = ROOT / "tools/document-processing/pdf-ocr.py"
 
@@ -342,6 +342,7 @@ class OcrGuiTests(unittest.TestCase):
 
     def test_manual_deskew_page_scope_preview_and_apply(self) -> None:
         window, panel = self.window, self.window.panel
+        source_image = window.viewer._original.toImage()
         panel.deskew.setChecked(True)
         panel.manual_override.click()
         panel.manual_angle.setValue(1.25)
@@ -349,6 +350,23 @@ class OcrGuiTests(unittest.TestCase):
         first = window.cache.get(1)[3]
         self.assertEqual(first["manual"], 1.25)
         self.assertGreater(first["matrix"][1], 0)
+        corrected = window.viewer._original
+        self.assertEqual(corrected.angle, 0)
+        self.assertEqual(corrected.reference,
+                         Pdf.render_size(pymupdf.Rect(0, 0, 400, 200), dpi=window.settings.dpi, max_pixels=24_000_000))
+        self.assertTrue(corrected.original)
+        with patch.object(window.runner, "start", wraps=window.runner.start) as start:
+            window.original.setChecked(True)
+            self.assertEqual(window.viewer._original.pdf, corrected.original)
+            QtTest.QTest.keyPress(window.viewer, QtCore.Qt.Key.Key_Space)
+            self.assertIs(window.viewer._original.pdf, corrected.pdf)
+            self.assertTrue(window.original.isChecked())
+            QtTest.QTest.keyRelease(window.viewer, QtCore.Qt.Key.Key_Space)
+            self.assertEqual(window.viewer._original.pdf, corrected.original)
+            window.original.setChecked(False)
+            self.assertIs(window.viewer._original.pdf, corrected.pdf)
+            self.assertFalse(window.timer.isActive())
+            start.assert_not_called()
         window.go_page(2)
         self.assertFalse(panel.manual_override.isChecked())
         panel.manual_override.click()  # Zero deliberately skips this page.
@@ -361,14 +379,41 @@ class OcrGuiTests(unittest.TestCase):
         self.settled()
         window.rotate_button.click()
         self.settled()
+        window.dirty = False
         self.assertEqual(window.applied_transforms, {"1": first["matrix"]})
         self.assertFalse(window.manual_angles)
         self.assertFalse(panel.manual_override.isChecked())
         self.assertEqual(window._preview_key(), ())
+        # Once applied, the working PDF itself contains the turn. Comparing
+        # must still show the input, including when Space is used to peek.
+        applied = window.viewer._original
+        self.assertNotEqual(applied.toImage(), source_image)
+        window.viewer.set_zoom(165)
+        zoom = window.viewer.transform()
+        window.original.setChecked(True)
+        self.settled()
+        self.assertEqual(window.viewer._original.toImage(), source_image)
+        self.assertEqual(window.viewer._pdf_page.source, window.draft)
+        self.assertEqual(window.viewer._pdf_page.pixels.toImage(), applied.toImage())
+        self.assertEqual(window.viewer.transform(), zoom)
+        QtTest.QTest.keyPress(window.viewer, QtCore.Qt.Key.Key_Space)
+        self.settled()
+        self.assertEqual(window.viewer._original.toImage(), applied.toImage())
+        QtTest.QTest.keyRelease(window.viewer, QtCore.Qt.Key.Key_Space)
+        self.settled()
+        self.assertEqual(window.viewer._original.toImage(), source_image)
+        window.original.setChecked(False)
+        self.settled()
+        self.assertEqual(window.viewer._pdf_page.source, window.draft)
+        self.assertEqual(window.viewer._original.toImage(), applied.toImage())
         panel.manual_override.click()
         panel.manual_angle.setValue(-.4)
         self.settled()
         self.assertLess(window.cache.get(1)[3]["matrix"][1], 0)
+        window.original.setChecked(True)
+        self.settled()
+        self.assertEqual(window.viewer._original.toImage(), source_image)
+        window.original.setChecked(False)
         panel.reset_deskew.click()
         self.assertEqual(window.manual_angles, {})
         panel.manual_override.click()
@@ -377,6 +422,83 @@ class OcrGuiTests(unittest.TestCase):
         window._close_pdf()
         self.assertFalse(window.manual_angles)
         self.assertFalse(panel.manual_override.isEnabled())
+
+    def test_original_after_automatic_deskew_and_clear_on_a_protected_scan(self) -> None:
+        window = self.window
+        protected = self.folder / "protected.pdf"
+        with Pdf.open_document(self.source, interactive=False) as (doc, _):
+            page = doc[1]
+            for y in (120, 137, 154, 171):
+                anchor = pymupdf.Point(45, y)
+                page.insert_text(anchor, "Hidden body text with a consistent tilt", fontsize=12,
+                                 morph=(anchor, pymupdf.Matrix(-2)), render_mode=3)
+            page.insert_text((210, 40), "Second page")
+            Pdf.save_new(doc, protected, protection=PdfProtection("owner", "reader"))
+        with (patch.object(window, "_choose_layer", return_value="keep"),
+              patch("personal_pdf_tools.ocr.app.ask_pdf_password", return_value="reader")):
+            window.open_path(protected)
+            self.settled()
+        window.go_page(2)
+        self.settled()
+        original = window.viewer._original.toImage()
+        window.panel.deskew.setChecked(True)
+        window.rotate_button.click()
+        self.settled()
+        window.dirty = False
+        self.assertIn("2", window.applied_transforms)
+        corrected = window.viewer._original.toImage()
+        self.assertNotEqual(original, corrected)
+        # Another edit clears the latest transformation metadata.
+        window.clear_ocr_button.click()
+        self.settled()
+        window.dirty = False
+        self.assertFalse(window.applied_transforms)
+        window.panel.deskew.setChecked(False)
+        self.settled()
+        self.assertEqual(window.viewer._original.toImage(), corrected)
+        window.cache.clear()
+        QtTest.QTest.keyPress(window.viewer, QtCore.Qt.Key.Key_Space)
+        self.settled()
+        self.assertEqual(window.viewer._original.toImage(), original)
+        self.assertEqual(window.viewer._pdf_page.password, "")
+        self.assertEqual(window.viewer._pdf_page.source, window.draft)
+        QtTest.QTest.keyRelease(window.viewer, QtCore.Qt.Key.Key_Space)
+        self.settled()
+        self.assertEqual(window.viewer._original.toImage(), corrected)
+        with patch.object(window.runner, "start", wraps=window.runner.start) as start:
+            window.original.click()
+            self.assertEqual(window.viewer._original.toImage(), original)
+            window.original.click()
+            self.assertEqual(window.viewer._original.toImage(), corrected)
+            start.assert_not_called()
+        # A late reply for the working copy must not overwrite the input.
+        window.go_page(1)
+        window._render()
+        self.assertTrue(window.runner.busy)
+        window.original.click()
+        self.settled()
+        self.assertEqual(window.viewer._pdf_page.source, window.draft)
+        self.assertNotEqual(window.viewer._original.toImage(), original)
+        window.go_page(2)
+        self.settled()
+        self.assertEqual(window.viewer._original.toImage(), original)
+
+    def test_rebuild_is_session_only_even_for_legacy_preferences(self) -> None:
+        app = entry.load_app("ocr.app")
+        old = {"settings": dict(deskew=True, deskew_method="raster", deskew_binary=True, dpi=210)}
+        with patch.object(app, "read_preferences", return_value=old), patch.object(app, "save_preferences") as save:
+            window = OcrWindow(ENTRY)
+            try:
+                panel = window.panel
+                self.assertEqual(window.settings, Settings(deskew=True, dpi=210))
+                self.assertTrue(panel.rebuild_note.isHidden())
+                panel.deskew_method.setCurrentIndex(panel.deskew_method.findData("raster"))
+                self.assertFalse(panel.rebuild_note.isHidden())
+                self.assertEqual(window.settings.deskew_method, "raster")
+                self.assertEqual(save.call_args.args[2]["settings"]["deskew_method"], "matrix")
+            finally:
+                window.close()
+                window.deleteLater()
 
     def test_analysis_marks_transformed_votes_and_exclusions(self) -> None:
         panel = entry.load_app("ocr.panel")
@@ -496,6 +618,7 @@ class OcrGuiTests(unittest.TestCase):
 
     def test_real_process_recognition_and_blocked_navigation(self) -> None:
         window = self.window
+        original = window.viewer._original.toImage()
         window._scan()
         self.assertTrue(window.runner.busy)
         window.go_page(2)
@@ -514,6 +637,9 @@ class OcrGuiTests(unittest.TestCase):
         with patch("personal_pdf_tools.ocr.app.show_pdf_output"), patch(
                 "personal_pdf_tools.ocr.app.choose_pdf_output", return_value=(output, False)):
             window._set_ignored([1, 2], True)
+            window.panel.deskew.setChecked(True)
+            window.panel.manual_override.click()
+            window.panel.manual_angle.setValue(1.5)
             window.ocr_button.click()
             self.settled()
             self.assertFalse(output.exists())
@@ -522,13 +648,23 @@ class OcrGuiTests(unittest.TestCase):
             self.assertTrue(window.dirty)
             self.assertEqual(window.export_button.styleSheet(), button_stylesheet("blue", window.export_button))
             # Changing Layout after an edit keeps the preview on the PDF that Save will publish.
+            window.panel.deskew.setChecked(False)
+            self.settled()
             window.panel.deskew.setChecked(True)
             self.settled()
             self.assertEqual(window._preview_key(), ())
             self.assertNotIn("matrix", window.cache.get(1)[3])
+            window.original.click()
+            self.settled()
+            self.assertEqual(window.viewer._original.toImage(), original)
             window.export_button.click()
             self.settled()
+            self.assertEqual(window.viewer._original.toImage(), original)
+            window.original.click()
+            self.settled()
+            self.assertNotEqual(window.viewer._original.toImage(), original)
         with Pdf.open_document(output, interactive=False) as (doc, _):
+            self.assertNotEqual(doc[0].get_image_info()[0]["transform"][1], 0)
             self.assertIn("Highlight", doc[0].get_text())
             self.assertEqual(doc[1].get_text(), "")
         self.assertIsNone(QtWidgets.QApplication.overrideCursor())

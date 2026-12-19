@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QFormLayout, QFrame,
 from ..common.crop_viewer import CropViewer
 from ..common.navigation import PageTree
 from ..common.page_toolbar import (PageToolbar, PreviewPane)
-from utils.qt_widgets import (NoWheelComboBox, NoWheelDoubleSpinBox, NoWheelSpinBox)
+from utils.qt_widgets import (NoWheelDoubleSpinBox, NoWheelSpinBox)
 
 class Ui_BookmarksWindow(object):
     def setupUi(self, BookmarksWindow):
@@ -189,10 +189,10 @@ class Ui_BookmarksWindow(object):
 
         self.recognition_form.setLayout(6, QFormLayout.SpanningRole, self.crop_row)
 
-        self.requirement_scope = NoWheelComboBox(self.recognition)
-        self.requirement_scope.setObjectName(u"requirement_scope")
+        self.requirements_label = QLabel(self.recognition)
+        self.requirements_label.setObjectName(u"requirements_label")
 
-        self.recognition_form.setWidget(7, QFormLayout.SpanningRole, self.requirement_scope)
+        self.recognition_form.setWidget(7, QFormLayout.SpanningRole, self.requirements_label)
 
         self.requirements = QPlainTextEdit(self.recognition)
         self.requirements.setObjectName(u"requirements")
@@ -220,6 +220,23 @@ class Ui_BookmarksWindow(object):
 
         self.recognition_form.setWidget(12, QFormLayout.SpanningRole, self.append_existing)
 
+        self.root_options = QHBoxLayout()
+        self.root_options.setObjectName(u"root_options")
+        self.include_cover = QCheckBox(self.recognition)
+        self.include_cover.setObjectName(u"include_cover")
+        self.include_cover.setChecked(True)
+
+        self.root_options.addWidget(self.include_cover)
+
+        self.include_toc = QCheckBox(self.recognition)
+        self.include_toc.setObjectName(u"include_toc")
+        self.include_toc.setChecked(True)
+
+        self.root_options.addWidget(self.include_toc)
+
+
+        self.recognition_form.setLayout(13, QFormLayout.SpanningRole, self.root_options)
+
         self.outline_actions = QHBoxLayout()
         self.outline_actions.setObjectName(u"outline_actions")
         self.add_roots = QPushButton(self.recognition)
@@ -238,7 +255,7 @@ class Ui_BookmarksWindow(object):
         self.outline_actions.addWidget(self.undo_bookmarks)
 
 
-        self.recognition_form.setLayout(13, QFormLayout.SpanningRole, self.outline_actions)
+        self.recognition_form.setLayout(14, QFormLayout.SpanningRole, self.outline_actions)
 
         self.recognition_scroll.setWidget(self.recognition)
         self.tabs.addTab(self.recognition_scroll, "")
@@ -345,34 +362,40 @@ class Ui_BookmarksWindow(object):
         self.information_tab.setObjectName(u"information_tab")
         self.information_layout = QVBoxLayout(self.information_tab)
         self.information_layout.setObjectName(u"information_layout")
+        self.information_heading = QHBoxLayout()
+        self.information_heading.setObjectName(u"information_heading")
         self.information_status = QLabel(self.information_tab)
         self.information_status.setObjectName(u"information_status")
         self.information_status.setWordWrap(True)
 
-        self.information_layout.addWidget(self.information_status)
+        self.information_heading.addWidget(self.information_status)
+
+        self.go_to_task = QPushButton(self.information_tab)
+        self.go_to_task.setObjectName(u"go_to_task")
+
+        self.information_heading.addWidget(self.go_to_task)
+
+        self.information_heading.setStretch(0, 1)
+
+        self.information_layout.addLayout(self.information_heading)
 
         self.information = QPlainTextEdit(self.information_tab)
         self.information.setObjectName(u"information")
 
         self.information_layout.addWidget(self.information)
 
-        self.instructions_label = QLabel(self.information_tab)
-        self.instructions_label.setObjectName(u"instructions_label")
+        self.page_reply = QPlainTextEdit(self.information_tab)
+        self.page_reply.setObjectName(u"page_reply")
 
-        self.information_layout.addWidget(self.instructions_label)
-
-        self.information_input = QPlainTextEdit(self.information_tab)
-        self.information_input.setObjectName(u"information_input")
-        self.information_input.setMaximumSize(QSize(16777215, 100))
-
-        self.information_layout.addWidget(self.information_input)
+        self.information_layout.addWidget(self.page_reply)
 
         self.information_retry = QPushButton(self.information_tab)
         self.information_retry.setObjectName(u"information_retry")
 
         self.information_layout.addWidget(self.information_retry)
 
-        self.information_layout.setStretch(1, 1)
+        self.information_layout.setStretch(1, 2)
+        self.information_layout.setStretch(2, 1)
         self.result_tabs.addTab(self.information_tab, "")
 
         self.left_layout.addWidget(self.result_tabs)
@@ -496,6 +519,7 @@ class Ui_BookmarksWindow(object):
 #if QT_CONFIG(shortcut)
         self.body_book_label.setBuddy(self.body_book)
         self.angle_label.setBuddy(self.angle)
+        self.requirements_label.setBuddy(self.requirements)
         self.label_first_label.setBuddy(self.label_first)
         self.label_prefix_label.setBuddy(self.label_prefix)
 #endif // QT_CONFIG(shortcut)
@@ -522,11 +546,14 @@ class Ui_BookmarksWindow(object):
         self.draw_crop.setText(QCoreApplication.translate("BookmarksWindow", u"Draw recognition box", None))
         self.whole_page.setText(QCoreApplication.translate("BookmarksWindow", u"Whole page", None))
         self.unmark.setText(QCoreApplication.translate("BookmarksWindow", u"Unmark", None))
+        self.requirements_label.setText(QCoreApplication.translate("BookmarksWindow", u"Recognition prompt", None))
         self.reset_page_labels.setText(QCoreApplication.translate("BookmarksWindow", u"Reset page labels after recognition", None))
         self.clear_context.setText(QCoreApplication.translate("BookmarksWindow", u"Clear conversation before this run / retry", None))
         self.only_pending.setText(QCoreApplication.translate("BookmarksWindow", u"Run only pending / failed pages", None))
         self.append_existing.setText(QCoreApplication.translate("BookmarksWindow", u"Keep existing PDF bookmarks", None))
-        self.add_roots.setText(QCoreApplication.translate("BookmarksWindow", u"Add Cover + TOC", None))
+        self.include_cover.setText(QCoreApplication.translate("BookmarksWindow", u"Add Cover", None))
+        self.include_toc.setText(QCoreApplication.translate("BookmarksWindow", u"Add Table of Contents", None))
+        self.add_roots.setText(QCoreApplication.translate("BookmarksWindow", u"Add now", None))
         self.clear_bookmarks.setText(QCoreApplication.translate("BookmarksWindow", u"Clear bookmarks", None))
         self.undo_bookmarks.setText(QCoreApplication.translate("BookmarksWindow", u"Undo", None))
         self.tabs.setTabText(self.tabs.indexOf(self.recognition_scroll), QCoreApplication.translate("BookmarksWindow", u"Recognition", None))
@@ -545,12 +572,13 @@ class Ui_BookmarksWindow(object):
         self.result_tabs.setTabText(self.result_tabs.indexOf(self.yaml), QCoreApplication.translate("BookmarksWindow", u"YAML draft", None))
         self.result_tabs.setTabText(self.result_tabs.indexOf(self.trace), QCoreApplication.translate("BookmarksWindow", u"Request / errors", None))
         self.information_status.setText(QCoreApplication.translate("BookmarksWindow", u"No page selected.", None))
-        self.instructions_label.setText(QCoreApplication.translate("BookmarksWindow", u"Additional instructions for this page", None))
+        self.go_to_task.setText(QCoreApplication.translate("BookmarksWindow", u"Go to page", None))
+        self.page_reply.setPlaceholderText(QCoreApplication.translate("BookmarksWindow", u"Reply to the model for this page only. Retry requests the complete page again.", None))
         self.information_retry.setText(QCoreApplication.translate("BookmarksWindow", u"Retry page", None))
         self.result_tabs.setTabText(self.result_tabs.indexOf(self.information_tab), QCoreApplication.translate("BookmarksWindow", u"Information", None))
         self.yaml_status.setText(QCoreApplication.translate("BookmarksWindow", u"Valid YAML updates the tree. Export uses the tree.", None))
         self.apply_yaml.setText(QCoreApplication.translate("BookmarksWindow", u"Apply YAML", None))
-        self.supplement_button.setText(QCoreApplication.translate("BookmarksWindow", u"Add page information", None))
+        self.supplement_button.setText(QCoreApplication.translate("BookmarksWindow", u"Edit prompt", None))
         self.copy_image.setText(QCoreApplication.translate("BookmarksWindow", u"Copy recognition image", None))
         ___qtreewidgetitem = self.pages.headerItem()
         ___qtreewidgetitem.setText(2, QCoreApplication.translate("BookmarksWindow", u"TOC task", None));

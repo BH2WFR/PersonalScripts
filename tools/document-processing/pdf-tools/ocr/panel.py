@@ -1,11 +1,13 @@
 """OCR controls that commit numeric edits on focus loss or completed keyboard entry."""
 
 import numpy as np
+from dataclasses import replace
 from collections.abc import Sequence
 from PySide6 import QtCore, QtGui, QtWidgets
 from utils.qt_button_icons import ButtonIcon
 from utils.qt_styles import color_swatch_icon
 from utils.qt_widgets import NoWheelSpinBox, NoWheelDoubleSpinBox, on_layout_metrics_change, with_cjk_fallbacks
+from ..common.preview_buffer import PageImage, PdfFrame
 from .models import inventory
 from .model import LANGUAGES, LANGUAGE_LABELS, MANUAL_ANGLE_LIMIT, Result, Settings
 from .text_layout import TableRow, TextLine, page_lines, text_blocks
@@ -114,15 +116,17 @@ class OcrSettingsTabs(QtWidgets.QTabWidget, Ui_SettingsPanel):
         self.normalize_rotation.setVisible(not images)
         self.deskew.setChecked(settings.deskew)
         self.deskew_method.addItem("Transform page objects", "matrix")
-        self.deskew_method.addItem("Rebuild scan (2× sampling)", "raster")
+        self.deskew_method.addItem("Rebuild scan", "raster")
+        self.deskew_method.setToolTip(
+            "Transform page objects keeps the original image data. Rebuild scan rotates the main image pixels "
+            "at their original resolution and reuses the source format. JPEG re-encoding may lose detail.")
         self.deskew_method.setCurrentIndex(self.deskew_method.findData(settings.deskew_method))
         self.deskew_shift.setChecked(settings.deskew_shift)
-        self.deskew_binary.setChecked(settings.deskew_binary)
-        self.deskew_binary.setEnabled(settings.deskew_method == "raster")
+        self.rebuild_note.setVisible(settings.deskew_method == "raster")
         self.deskew_method.currentIndexChanged.connect(
-            lambda: self.deskew_binary.setEnabled(self.deskew_method.currentData() == "raster"))
+            lambda: self.rebuild_note.setVisible(self.deskew_method.currentData() == "raster"))
         self.deskew_method.currentIndexChanged.connect(self.recognitionChanged)
-        for control in (self.deskew, self.deskew_shift, self.deskew_binary):
+        for control in (self.deskew, self.deskew_shift):
             control.toggled.connect(self.recognitionChanged)
         for label, value in (("Page body", "body"), ("Paragraph", "paragraph"), ("Line", "line")):
             self.text_grouping.addItem(label, value)
@@ -224,7 +228,7 @@ class OcrSettingsTabs(QtWidgets.QTabWidget, Ui_SettingsPanel):
             (self.deskew_max_angle, "deskew_max_angle", 1., 30., .5, "°",
              "Ignore lines tilted farther from horizontal or vertical."),
             (self.deskew_min_lines, "deskew_min_lines", 2, 20, 1, "",
-             "Minimum number of agreeing body lines. A column of short entries still needs at least 12 rows."),
+             "Minimum number of agreeing text lines or distinct borders. Short entries need at least 12 rows."),
             (self.deskew_tolerance, "deskew_tolerance", .1, 3., .1, "°",
              "Maximum deviation from the median angle for a line to support deskew."),
             (self.deskew_agreement, "deskew_agreement", 50, 100, 5, " %",
@@ -385,7 +389,7 @@ class OcrSettingsTabs(QtWidgets.QTabWidget, Ui_SettingsPanel):
             deskew_exclude_regions=self.deskew_exclude_regions.isChecked(),
             show_deskew_analysis=self.show_deskew_analysis.isChecked(),
             deskew=self.deskew.isChecked(), deskew_shift=self.deskew_shift.isChecked(),
-            deskew_method=self.deskew_method.currentData(), deskew_binary=self.deskew_binary.isChecked())
+            deskew_method=self.deskew_method.currentData())
 
     def update_appearance(self) -> None:
         """Reflect current preview choices after loading preferences or editing."""
@@ -446,12 +450,12 @@ def _group_outline(group: list[TextLine], page: np.ndarray, scale: np.ndarray) -
     return transform.map(path.simplified())
 
 
-def overlay_analysis(pixmap: QtGui.QPixmap, page_size: QtCore.QSizeF, matrix: Sequence[float],
-                     supporting: Sequence[Sequence[float]], excluded: Sequence[Sequence[float]]) -> QtGui.QPixmap:
+def overlay_analysis(pixmap: PageImage, page_size: QtCore.QSizeF, matrix: Sequence[float],
+                     supporting: Sequence[Sequence[float]], excluded: Sequence[Sequence[float]]) -> PageImage:
     """Mark the actual deskew votes and excluded areas on the transformed preview."""
     if not supporting and not excluded:
         return pixmap
-    rendered = pixmap.copy()
+    rendered = QtGui.QPicture() if isinstance(pixmap, PdfFrame) else pixmap.copy()
     painter = QtGui.QPainter(rendered)
     try:
         scale = QtGui.QTransform.fromScale(pixmap.width() / page_size.width(), pixmap.height() / page_size.height())
@@ -469,17 +473,20 @@ def overlay_analysis(pixmap: QtGui.QPixmap, page_size: QtCore.QSizeF, matrix: Se
             painter.drawLines([QtCore.QLineF(*line) for line in supporting])
     finally:
         painter.end()
+    if isinstance(rendered, QtGui.QPicture):
+        assert isinstance(pixmap, PdfFrame)
+        return replace(pixmap, overlay=rendered)
     return rendered
 
 
-def overlay_text(pixmap: QtGui.QPixmap, result: Result, font: QtGui.QFont,
+def overlay_text(pixmap: PageImage, result: Result, font: QtGui.QFont,
                  color: QtGui.QColor, settings: Settings, page_size: QtCore.QSizeF,
-                 matrix: Sequence[float] | None = None, *, applied: Sequence[float] | None = None) -> QtGui.QPixmap:
+                 matrix: Sequence[float] | None = None, *, applied: Sequence[float] | None = None) -> PageImage:
     """Outline each export group in its reading direction and overlay the detected glyphs."""
     if not result.tokens:
         return pixmap
     font = with_cjk_fallbacks(font)
-    rendered = pixmap.copy()
+    rendered = QtGui.QPicture() if isinstance(pixmap, PdfFrame) else pixmap.copy()
     painter = QtGui.QPainter(rendered)
     try:
         # Group in PDF page units, as for export, before scaling to the rounded preview size.
@@ -520,4 +527,7 @@ def overlay_text(pixmap: QtGui.QPixmap, result: Result, font: QtGui.QFont,
             painter.drawText(QtCore.QPointF(0, metrics.ascent()), token.text)
     finally:
         painter.end()
+    if isinstance(rendered, QtGui.QPicture):
+        assert isinstance(pixmap, PdfFrame)
+        return replace(pixmap, overlay=rendered)
     return rendered

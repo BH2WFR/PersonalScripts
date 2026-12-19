@@ -1,6 +1,7 @@
 """Generated PDF checks for additive OCR, geometry, isolation and cancellation."""
 
 from contextlib import closing
+from io import BytesIO
 import importlib.util
 import math
 from dataclasses import replace
@@ -11,6 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
+from PIL import Image, JpegImagePlugin, features
 import pymupdf
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -130,6 +132,19 @@ class OcrEngineTests(unittest.TestCase):
             req = {"path": str(source), "operation": "export", "action": "ocr", "ignored": "2"}
             with patch("personal_pdf_tools.ocr.worker.Recognizer") as backend:
                 backend.return_value.recognize.return_value = result
+                # Preview and manual rotation need no recognition. Automatic
+                # deskew on an image-only page uses OCR without adding text.
+                settings = Settings(deskew=True).to_data()
+                worker.run({"operation": "preview", "path": str(source), "page": 1, "settings": settings})
+                worker.run({**req, "action": "rotate", "manual_angles": {"1": 1.5},
+                            "settings": settings, "output": str(folder / "manual.pdf")})
+                backend.assert_not_called()
+                rotated = folder / "rotated.pdf"
+                reply = worker.run({**req, "action": "rotate", "settings": settings, "output": str(rotated)})
+                backend.return_value.recognize.assert_called_once()
+                self.assertEqual((reply["corrected"], reply["count"]), (1, 0))
+                with Pdf.open_document(rotated, interactive=False) as (doc, _):
+                    self.assertEqual(doc[0].get_text(), "")
                 self.assertEqual(worker.run({**req, "output": str(normal)})["corrected"], 0)
                 for action, origin in (("ocr", source), ("rotate", normal)):
                     with self.subTest(action=action):
@@ -543,6 +558,190 @@ class OcrEngineTests(unittest.TestCase):
                     self.assertAlmostEqual(angle, expected, places=2)
                     self.assertEqual(lines, count)
 
+    def test_ink_refines_quantized_boxes_and_balances_opposite_tilts(self) -> None:
+        deskew = entry.load_app("ocr.deskew")
+        for tilt in (0., .23, -.23):
+            with self.subTest(tilt=tilt), pymupdf.open() as doc:
+                page = doc.new_page(width=600, height=500)
+                tokens = []
+                for j in range(6):
+                    y = 40 + 56 * j
+                    angle = tilt + (.12 if j < 3 else -.12)
+                    for x in range(60, 540, 16):
+                        top = y + math.tan(math.radians(angle)) * (x - 300)
+                        page.draw_rect((x, top, x + 11, top + 12), color=None, fill=(0, 0, 0))
+                    # The detector rounded the line ends to the same height.
+                    tokens.append(Token("Aligned text", ((.1, (y-2)/500), (.9, (y-2)/500),
+                                     (.9, (y+14)/500), (.1, (y+14)/500)), 1.))
+                result = Result("\n".join(t.text for t in tokens), tuple(tokens), (1,)*len(tokens))
+                angle, _, count = deskew.correction(page, result, False, lambda: None)
+                self.assertEqual(count, 6)
+                self.assertAlmostEqual(angle, tilt, delta=.04)
+
+    def test_caption_angles_require_separate_upper_and_lower_rules_to_override(self) -> None:
+        deskew = entry.load_app("ocr.deskew")
+        with pymupdf.open() as doc:
+            page = doc.new_page(width=600, height=840)
+            for y in (530, 548, 566, 584, 602):
+                point = pymupdf.Point(355, y)
+                page.insert_text(point, "Narrow caption in the margin", fontsize=12,
+                                 morph=(point, pymupdf.Matrix(-.45)), render_mode=3)
+            page.draw_line((40, 70), (560, 70), width=2)
+            angle, _, count = deskew.correction(page, None, False, lambda: None)
+            self.assertEqual(count, 5)
+            self.assertAlmostEqual(angle, .45, places=2)
+            page.draw_line((40, 790), (560, 790), width=2)
+            angle, _, count = deskew.correction(page, None, False, lambda: None)
+            self.assertEqual((angle, count), (0., 5))
+
+    def test_opposing_borders_need_text_to_confirm_the_net_direction(self) -> None:
+        deskew = entry.load_app("ocr.deskew")
+        # A bowed page has a rising header and a falling footer. Their
+        # average must not introduce a tilt into horizontal body text.
+        for text_angle, expected in ((0., 0.), (-.15, 0.), (.23, .1)):
+            with self.subTest(text_angle=text_angle), pymupdf.open() as doc:
+                page = doc.new_page(width=600, height=840)
+                for y, slope in ((60, -.12), (780, .32)):
+                    page.draw_line((40, y), (560, y + 520 * math.tan(math.radians(slope))), width=2)
+                for y in (130, 150, 170):
+                    point = pymupdf.Point(75, y)
+                    page.insert_text(point, "Three lines of supporting body text near the top.", fontsize=12,
+                                     morph=(point, pymupdf.Matrix(-text_angle)), render_mode=3)
+                angle, _, count = deskew.correction(page, None, False, lambda: None)
+                self.assertEqual(count, 3)
+                self.assertAlmostEqual(angle, expected, delta=.035)
+
+    def test_distributed_text_checks_bent_borders_without_overriding_consistent_ones(self) -> None:
+        deskew = entry.load_app("ocr.deskew")
+        for bottom, expected in ((.04, -.15), (-.22, -.23)):
+            with self.subTest(bottom=bottom), pymupdf.open() as doc:
+                page = doc.new_page(width=600, height=840)
+                for y, slope in ((60, -.34), (780, bottom)):
+                    page.draw_line((40, y), (560, y + 520 * math.tan(math.radians(slope))), width=2)
+                for y in (140, 160, 550, 570):
+                    point = pymupdf.Point(75, y)
+                    page.insert_text(point, "Two widely separated groups of supporting text.", fontsize=12,
+                                     morph=(point, pymupdf.Matrix(.23)), render_mode=3)
+                angle, _, count = deskew.correction(page, None, False, lambda: None)
+                self.assertEqual(count, 4)
+                self.assertAlmostEqual(angle, expected, delta=.03)
+
+    def test_sparse_scan_requires_distinct_well_distributed_borders(self) -> None:
+        deskew = entry.load_app("ocr.deskew")
+        for shape, expected, votes in (("header", -.31, 3), ("panels", .38, 12), ("box", 0., 0),
+                                       ("one column", 0., 0), ("conflict", 0., 0), ("local", 0., 0)):
+            with self.subTest(shape=shape), pymupdf.open() as doc:
+                original = doc.new_page(width=600, height=840)
+                if shape in ("header", "box", "local"):
+                    ys = {"header": (60, 95, 775), "box": (60, 775), "local": (60, 95, 130)}[shape]
+                    for y in ys:
+                        original.draw_line((50, y), (550, y + 500 * math.tan(math.radians(-.31))), width=2)
+                else:
+                    for x in ((65,) if shape == "one column" else (65, 345)):
+                        tilt = -.38 if x == 345 and shape == "conflict" else .38
+                        for y in (90, 235, 275, 420, 460, 605):
+                            original.draw_line((x, y), (x + 185, y + 185 * math.tan(math.radians(tilt))), width=2)
+                pixels = original.get_pixmap(matrix=pymupdf.Matrix(2, 2), colorspace=pymupdf.csGRAY)
+                page = doc.new_page(width=600, height=840)
+                page.insert_image(page.rect, pixmap=pixels)
+                # A native probe with no text must still allow the worker to run OCR.
+                self.assertEqual(deskew.correction(page, None, False, lambda: None)[2], 0)
+                page.insert_text((110, 130), "A single label", render_mode=3)
+                analysis = deskew.DeskewAnalysis()
+                angle, _, count = deskew.correction(page, None, False, lambda: None, analysis=analysis)
+                self.assertEqual(count, votes)
+                self.assertEqual(len(analysis.supporting), votes)
+                self.assertAlmostEqual(angle, expected, delta=.04)
+                if votes:
+                    self.assertTrue(all(0 <= x <= 600 and 0 <= y <= 840 for x, y, _, _ in analysis.supporting))
+                    for limits in (Settings(deskew_min_lines=votes + 1), Settings(deskew_min_angle=.5)):
+                        self.assertEqual(deskew.correction(page, None, False, lambda: None, settings=limits)[0], 0.)
+
+    def test_adjusted_text_advance_preserves_both_scan_endpoints(self) -> None:
+        tokens = tuple(Token(text, ((x, .2), (x+.05, .2), (x+.05, .3), (x, .3)), 1.)
+                       for text, x in zip("甲乙丙3", (.1, .26, .39, .75)))
+        result = Result("甲乙丙3", tokens, (4,))
+        for mode in ("adaptive", "precise"):
+            with self.subTest(mode=mode), pymupdf.open() as doc:
+                page = doc.new_page(width=600, height=420)
+                TextLayer([result], Settings(text_spacing=mode)).write(page, result)
+                self.assertIn(b"]TJ", page.read_contents())
+                rect = page.get_texttrace()[0]["bbox"]
+                self.assertAlmostEqual(rect[0], 60, delta=.01)
+                self.assertAlmostEqual(rect[2], 480, delta=.01)
+
+    def test_rebuild_keeps_bit_depth_filter_chain_and_shared_overlay(self) -> None:
+        codec = entry.load_app("common.image_stream")
+        transform = entry.load_app("ocr.page_transform")
+        deskew = entry.load_app("ocr.deskew")
+        for compression in codec.BitonalCodec:
+            if compression.requires_libtiff and not features.check("libtiff"):
+                continue
+            with self.subTest(compression=compression), pymupdf.open() as doc:
+                with Image.new("1", (801, 600), 255) as scan:
+                    scan.paste(0, (100, 115, 410, 130))
+                    encoded = codec.encode_bitonal(scan, codec=compression)
+                ref = Pdf.new_object(doc, "<< /Type /XObject /Subtype /Image /ColorSpace /DeviceGray "
+                                     "/BitsPerComponent 1 /Width 801 /Height 600 >>")
+                encoded.write(doc, ref)
+                patch_ref = Pdf.new_object(doc, "<< /Type /XObject /Subtype /Image /ColorSpace /DeviceGray "
+                                           "/BitsPerComponent 2 /Width 32 /Height 16 >>", bytes([85]) * 128)
+                form = Pdf.new_object(doc, f"<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] "
+                                      f"/Resources << /XObject << /Scan {ref} 0 R /Detail {patch_ref} 0 R >> >> >>",
+                                      b"/Scan Do q .1 0 0 .12 .2 .3 cm /Detail Do Q")
+                for _ in range(2):
+                    page = doc.new_page(width=400, height=300)
+                    doc.xref_set_key(page.xref, "Resources", f"<< /XObject << /Page {form} 0 R >> >>")
+                    page.set_contents(Pdf.new_object(doc, data=b"q 400 0 0 300 0 0 cm /Page Do Q"))
+                page = doc[0]
+                original = doc[1].get_pixmap().digest
+                matrix = deskew.rotation_matrix(page, 3, False)
+                self.assertTrue(transform.apply_page(page, matrix, Settings(deskew_method="raster")))
+                after, detail = page.get_images()
+                self.assertEqual(after[2:6], (801, 600, 1, "DeviceGray"))
+                for key in ("Filter", "DecodeParms"):
+                    self.assertEqual(doc.xref_get_key(after[0], key), doc.xref_get_key(ref, key))
+                self.assertNotEqual(doc.xref_stream_raw(after[0]), encoded.data)
+                self.assertEqual(detail[0], patch_ref)
+                self.assertEqual(doc[1].get_pixmap().digest, original)
+                self.assertEqual(doc.xref_stream_raw(ref), encoded.data)
+                self.assertLess(abs(page.get_image_info()[0]["transform"][1]), .001)
+                self.assertGreater(abs(page.get_image_info()[1]["transform"][1]), .1)
+                center = pymupdf.Point(80, 61) * matrix
+                self.assertLess(page.get_pixmap().pixel(round(center.x), round(center.y))[0], 30)
+
+    def test_rebuild_jpeg_keeps_quantization_and_raw_image_stays_unfiltered(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary, closing(Worker()) as worker:
+            source = Path(temporary) / "scans.pdf"
+            output = Path(temporary) / "rotated.pdf"
+            with pymupdf.open() as doc, Image.new("RGB", (400, 300), "white") as im, BytesIO() as data:
+                im.paste((180, 30, 25), (70, 80, 260, 125))
+                im.save(data, "JPEG", quality=73, subsampling=1)
+                jpeg = data.getvalue()
+                page = doc.new_page(width=400, height=300)
+                page.insert_image(page.rect, stream=jpeg)
+                raw = Pdf.new_object(doc, "<< /Type /XObject /Subtype /Image /ColorSpace /DeviceRGB "
+                                     "/BitsPerComponent 8 /Width 400 /Height 300 >>")
+                doc.update_stream(raw, im.tobytes(), compress=False)
+                page = doc.new_page(width=400, height=300)
+                page.insert_image(page.rect, xref=raw)
+                page = doc.new_page(width=400, height=300)
+                page.insert_image(pymupdf.Rect(45, 30, 245, 180), xref=raw)
+                Pdf.save_new(doc, source, deflate=False)
+            request = dict(operation="export", action="rotate", path=str(source), output=str(output),
+                           settings=Settings(deskew=True, deskew_method="raster").to_data(),
+                           manual_angles={"1": 3., "2": -3., "3": 1.})
+            report = worker.run(request)
+            self.assertEqual((report["corrected"], report["object_fallbacks"]), (3, 1))
+            with Pdf.open_document(output, interactive=False) as (doc, _):
+                self.assertEqual([doc[i].get_images()[0][8] for i in range(3)], ["DCTDecode", "", ""])
+                raw = doc.xref_stream_raw(doc[0].get_images()[0][0])
+                assert raw is not None
+                with JpegImagePlugin.JpegImageFile(BytesIO(jpeg)) as before, JpegImagePlugin.JpegImageFile(BytesIO(raw)) as after:
+                    self.assertEqual(before.quantization, after.quantization)
+                    self.assertEqual(before.layer, after.layer)
+                    self.assertNotEqual(before.tobytes(), after.tobytes())
+
     def test_deskew_rotates_text_and_color_scan_together(self) -> None:
         from personal_pdf_tools.ocr.deskew import correction
         from personal_pdf_tools.ocr.page_transform import apply_page
@@ -562,7 +761,8 @@ class OcrEngineTests(unittest.TestCase):
                 angle, matrix, lines = correction(page, None, True, lambda: None)
                 self.assertAlmostEqual(angle, 2, places=2)
                 self.assertEqual(lines, 5)
-                apply_page(page, matrix, Settings(deskew=True, deskew_method=method, deskew_binary=binary))
+                settings = Settings.from_data(dict(deskew=True, deskew_method=method, deskew_binary=binary))
+                self.assertEqual(apply_page(page, matrix, settings), method == "raster")
                 self.assertEqual(page.get_text(), original_text)
                 residual, _, _ = correction(page, None, False, lambda: None)
                 self.assertEqual(residual, 0)
@@ -570,9 +770,9 @@ class OcrEngineTests(unittest.TestCase):
                 if method == "matrix":
                     self.assertEqual(image[0], original_image)
                 else:
-                    self.assertEqual(image[4], 1 if binary else 8)
+                    self.assertEqual(image[4], 8)  # Even a legacy binarize setting must retain color.
                 pixel = page.get_pixmap().pixel(26, 21)
-                self.assertTrue(pixel[0] > pixel[1] if not binary else len(set(pixel)) == 1)
+                self.assertGreater(pixel[0], pixel[1])
 
 
 if __name__ == "__main__":

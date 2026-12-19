@@ -7,7 +7,7 @@ import uuid
 import numpy as np
 import pymupdf
 from utils import Pdf
-from .model import Result, Settings, Token
+from .model import RECOGNITION_MAX_PIXELS, Result, Settings, Token
 from .preprocessing import preprocess
 from .anchor_font import build_anchor_font, supplementary_unicode_map
 from .text_layout import TextLine, page_lines, text_blocks
@@ -23,7 +23,7 @@ def pdf_to_display(page: pymupdf.Page) -> pymupdf.Matrix:
 
 def recognition_image(page: pymupdf.Page, settings: Settings) -> np.ndarray:
     """Render RGB without annotations, masking existing native/OCR text to avoid duplicates."""
-    pixmap = Pdf.render_page(page, dpi=settings.dpi, max_pixels=24_000_000, annotations=False)
+    pixmap = Pdf.render_page(page, dpi=settings.dpi, max_pixels=RECOGNITION_MAX_PIXELS, annotations=False)
     pixels = np.frombuffer(pixmap.samples, dtype=np.uint8).reshape(pixmap.height, pixmap.width, 3).copy()
     pixels = preprocess(pixels, settings)
     scale = pymupdf.Matrix(pixmap.width / page.rect.width, pixmap.height / page.rect.height)
@@ -77,20 +77,19 @@ class TextLayer:
     def _literal(self, text: str) -> str:
         return "(" + "".join(self.codes[ord(char)] for char in text) + ")"
 
-    def _show_line(self, line: TextLine, advance: float) -> str:
-        """Coalesce adjacent glyphs, correcting measured drift in thousandths of an em."""
+    def _show_line(self, line: TextLine, advance: float) -> tuple[str, float]:
+        """Return the text operator and its actual advance including all TJ shifts."""
         text = line.text
-        plain = self._literal(text) + "Tj"
         if self.settings.text_spacing == "minimum" or len(line.tokens) == 1:
-            return plain
+            return self._literal(text) + "Tj", advance
         tolerance = .15 if self.settings.text_spacing == "adaptive" else .001
         parts: list[str] = []
-        start = cursor = 0
+        start = cursor = total_shift = 0
         pen = 0.
         for token, offset in zip(line.tokens, line.offsets):
             index = text.find(token.text, cursor)
             if index < 0:
-                return plain  # Keep the full transcription if the word boxes omit or normalize characters.
+                return self._literal(text) + "Tj", advance
             pen += self.font.text_length(text[cursor:index], fontsize=1)
             # Large forward TJ jumps cause PDFium to fabricate spaces on copy.
             # Approach a distant anchor over several glyphs while keeping the OCR string intact.
@@ -101,13 +100,15 @@ class TextLayer:
                     parts.append(self._literal(text[start:index]))
                 parts.append(str(shift))
                 start = index
+                total_shift += shift
                 pen -= shift / 1000
             pen += self.font.text_length(token.text, fontsize=1)
             cursor = index + len(token.text)
-        if not parts:
-            return plain
+        actual = advance - total_shift / 1000
+        if not parts or actual <= 0:
+            return self._literal(text) + "Tj", advance
         parts.append(self._literal(text[start:]))
-        return "[" + " ".join(parts) + "]TJ"
+        return "[" + " ".join(parts) + "]TJ", actual
 
     def write(self, page: pymupdf.Page, result: Result,
               checkpoint: Callable[[], None] = lambda: None) -> int:
@@ -135,6 +136,7 @@ class TextLayer:
                 advance = self.font.text_length(line.text, fontsize=1)
                 if advance <= 0:
                     continue
+                show, advance = self._show_line(line, advance)
                 baseline = line.start + line.down * (self.font.ascender / height)
                 origin = pymupdf.Point(*baseline) * to_pdf
                 # Transform vectors without applying the crop translation.
@@ -155,7 +157,7 @@ class TextLayer:
                         leading = ty
                 else:
                     move = f"{axes} {_number(origin.x)} {_number(origin.y)} Tm"
-                commands.append(move + " " + self._show_line(line, advance))
+                commands.append(move + " " + show)
                 previous_axes, previous_origin = axes, origin
                 count += len(line.tokens)
             commands.append("ET")
@@ -164,11 +166,18 @@ class TextLayer:
             page.wrap_contents()
             document = page.parent
             assert document is not None
+            first_new = document.xref_length()
             font_ref = page.insert_font(fontname=self.name, fontbuffer=self.buffer)
             if self.unicode_map is not None:
                 cmap_ref = int(document.xref_get_key(font_ref, "ToUnicode")[1].split()[0])
                 if document.xref_stream(cmap_ref) != self.unicode_map:
                     document.update_stream(cmap_ref, self.unicode_map)
+            # Compress the shared font and ToUnicode once. Document-wide
+            # deflation would also change the codec of raw scan images.
+            for ref in range(first_new, document.xref_length()):
+                if document.xref_is_stream(ref) and document.xref_get_key(ref, "Filter")[0] == "null":
+                    if data := document.xref_stream(ref):
+                        document.update_stream(ref, data)
             ref = Pdf.new_object(document, data="\n".join(commands).encode("latin-1"))
             contents = " ".join(f"{xref} 0 R" for xref in [*page.get_contents(), ref])
             document.xref_set_key(page.xref, "Contents", f"[{contents}]")

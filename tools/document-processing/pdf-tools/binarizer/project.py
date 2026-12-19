@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from utils import *
 from ..common.protocol import Json
+from ..common.image_stream import BitonalCodec, DEFAULT_FLATE_LEVEL
 from . import regions
 from .settings import DEFAULT_DPI, DEFAULT_THRESHOLD, DEFAULT_WORKERS, MAX_WORKERS, _Processing, _validate_settings
 
@@ -59,6 +60,14 @@ class Config:
     dpi: int = DEFAULT_DPI
     threshold: int = DEFAULT_THRESHOLD
     processing: _Processing = field(default_factory=_Processing)
+
+    def preview_key(self) -> "Config":
+        """Ignore lossless encoder options when comparing visible page settings."""
+        if (self.processing.binary_codec == BitonalCodec.SMALLEST
+                and self.processing.flate_level == DEFAULT_FLATE_LEVEL):
+            return self
+        return replace(self, processing=replace(self.processing, binary_codec=BitonalCodec.SMALLEST,
+                                                flate_level=DEFAULT_FLATE_LEVEL))
 
     def values(self) -> dict[str, Scalar]:
         """Return flat editable values, excluding task-level sidecar paths."""
@@ -151,7 +160,14 @@ class Project:
     current_page: int = 0
     show_original: bool = False
     auto_fit: bool = True
-    show_regions: bool = False
+    show_regions: bool = True
+
+    @property
+    def region_boxes_active(self) -> bool:
+        """Only request overlays when this page can actually have regions."""
+        identity = self.assignments[self.current_page]
+        return (self.show_regions and identity != SKIP_ID
+                and (self.output.region_input is not None or self.profiles[identity].config.processing.regions.active))
 
     @classmethod
     def create(cls, source: Path, page_count: int) -> "Project":
@@ -241,7 +257,11 @@ class Project:
             if identity in BUILTIN_IDS and identity != name:
                 raise ValueError("Built-in profile names must remain unchanged.")
             names.add(name.casefold())
-            profiles[identity] = Profile(identity, name, Config.from_values(mapping(item.get("settings"), "Settings")))
+            settings = mapping(item.get("settings"), "Settings")
+            # Older snapshots controlled both detectors with the picture switch.
+            if "regions.color_text_enabled" not in settings and settings.get("regions.enabled"):
+                settings = {**settings, "regions.color_text_enabled": True}
+            profiles[identity] = Profile(identity, name, Config.from_values(settings))
         if not BUILTIN_IDS <= profiles.keys():
             raise ValueError("The default and no-processing profiles are required.")
         assignments = data.get("page_profiles")
@@ -264,4 +284,4 @@ class Project:
         return cls(source, count, profiles, cast(list[str], list(assignments)), output, page - 1,
                    flag(view.get("show_original", False), "Show original"),
                    flag(view.get("auto_fit", True), "Auto fit page"),
-                   flag(view.get("show_regions", False), "Show regions"))
+                   flag(view.get("show_regions", cls.show_regions), "Show regions"))

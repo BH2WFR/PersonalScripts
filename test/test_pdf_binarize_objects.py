@@ -242,16 +242,17 @@ class ObjectPipelineTests(unittest.TestCase):
                      for p in (old, new)]
             self.assertLess(np.count_nonzero(masks[0] ^ masks[1]), .05 * np.count_nonzero(masks[0]))
 
-        for method, one_bit in (("matrix", False), ("raster", False), ("raster", True)):
-            settings = model.Settings(deskew=True, deskew_method=method, deskew_binary=one_bit)
-            with self.subTest(method=method, binary=one_bit), contextlib.closing(ocr_worker.Worker()) as worker:
-                stem = f"{method}-{one_bit}"
+        for method in ("matrix", "raster"):
+            settings = model.Settings(deskew=True, deskew_method=method)
+            with self.subTest(method=method), contextlib.closing(ocr_worker.Worker()) as worker:
+                stem = method
                 ocr, full, single = [self.folder / f"{stem}-{name}.pdf" for name in ("ocr", "all", "one")]
                 with patch.object(ocr_worker, "Recognizer") as backend:
                     backend.return_value.recognize.return_value = result
                     reply = worker.run({"path": str(self.source), "operation": "export", "action": "ocr",
                                         "output": str(ocr), "settings": settings.to_data()})
                 self.assertEqual(reply["corrected"], 4)
+                self.assertEqual(reply["object_fallbacks"], 0)
                 project = entry.load_app("binarizer.project").Project.create(ocr, 4)
                 binary.export_project(project, full)
                 binary.export_project(replace(project, current_page=1), single, one_page=True)

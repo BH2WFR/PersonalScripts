@@ -47,6 +47,22 @@ def wait_for(predicate: Callable[[], bool], timeout: float = 15) -> None:
         time.sleep(.01)
 
 
+def request_messages(body: dict[str, object]) -> list[dict[str, object]]:
+    """Read the ordered messages in a captured chat request."""
+    messages = body["messages"]
+    assert isinstance(messages, list)
+    return messages
+
+
+def request_prompt(body: dict[str, object], index: int = -1) -> str:
+    """Read a user message's text, defaulting to the active page request."""
+    content = request_messages(body)[index]["content"]
+    assert isinstance(content, list)
+    text = content[0]["text"]
+    assert isinstance(text, str)
+    return text
+
+
 class BookmarksTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -97,6 +113,10 @@ class BookmarksTests(unittest.TestCase):
         wait_for(lambda: not window.runner.busy and window.client.reply is None and window.balance_client.reply is None)
         window.dirty = False
         window.close()
+        # processEvents alone leaves closed dialogs and replaced forms alive
+        # across tests, with their theme callbacks still connected.
+        window.deleteLater()
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         self.application.processEvents()
 
     def api_server(self, *, delay: float = 0, finish: str = "stop", status: int = 200,
@@ -130,7 +150,7 @@ class BookmarksTests(unittest.TestCase):
                 data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 requests.append(data)
                 attempt = len(requests)
-                text = data["messages"][-1]["content"][0]["text"]
+                text = request_prompt(data)
                 match = re.search(r"PDF page: (\d+)", text)
                 page = int(match.group(1)) if match else None
                 time.sleep(delay)
@@ -424,8 +444,9 @@ class BookmarksTests(unittest.TestCase):
 
     def test_current_page_buttons_fill_toc_bounds_and_remap_body(self) -> None:
         window = self.window()
-        recognition_buttons = (window.run_button, window.retry_button, window.retry_all_button)
-        self.assertTrue(all(not button.isEnabled() for button in recognition_buttons))
+        retry_buttons = (window.retry_button, window.retry_all_button)
+        self.assertTrue(window.run_button.isEnabled())
+        self.assertTrue(all(not button.isEnabled() for button in retry_buttons))
         for button, page, target in zip(window.current_page_buttons, (2, 3, 4),
                                         (window.toc_first, window.toc_last, window.body_pdf)):
             window.go_page(page)
@@ -433,13 +454,14 @@ class BookmarksTests(unittest.TestCase):
             button.click()
             self.assertEqual(target.value(), page)
             self.assertEqual(window.session.current_page, page)
-        self.assertEqual(window.session.toc, {})  # Marking still requires Mark TOC.
-        self.assertTrue(all(not button.isEnabled() for button in recognition_buttons))
+        self.assertEqual(window.session.toc, {})
+        self.assertTrue(window.run_button.isEnabled())
+        self.assertTrue(all(not button.isEnabled() for button in retry_buttons))
         self.assertEqual(window.session.body_pdf, 4)
         window._mark_toc()
         wait_for(lambda: not window.runner.busy)
         self.assertEqual(set(window.session.toc), {2, 3})
-        self.assertTrue(all(button.isEnabled() for button in recognition_buttons))
+        self.assertTrue(all(button.isEnabled() for button in retry_buttons))
         window.go_page(4)
         wait_for(lambda: not window.runner.busy)
         self.assertTrue(window.run_button.isEnabled())
@@ -451,56 +473,154 @@ class BookmarksTests(unittest.TestCase):
             self.assertTrue(window.retry_button.isEnabled())
             window._unmark_toc()
             self.assertFalse(window.retry_button.isEnabled())
-        self.assertTrue(all(not button.isEnabled() for button in recognition_buttons))
+        self.assertTrue(window.run_button.isEnabled())
+        self.assertTrue(all(not button.isEnabled() for button in retry_buttons))
 
-    def test_mark_toc_replaces_tasks_and_clears_stale_editor_and_context(self) -> None:
+    def test_run_toc_uses_focused_bounds_without_preview_and_resumes(self) -> None:
+        endpoint, requests = self.api_server()
+        window = self.window()
+        window.api_url.setEditText(endpoint)
+        window.api_model.setCurrentText("test-model")
+        window.toc_first.setValue(2)
+        window.toc_last.setFocus()
+        self.application.processEvents()
+        window.toc_last.selectAll()
+        QtTest.QTest.keyClicks(window.toc_last, "3")
+        self.assertFalse(window.session.toc)
+        QtTest.QTest.mouseClick(window.run_button, QtCore.Qt.MouseButton.LeftButton)
+        wait_for(lambda: not window._running and not window.runner.busy)
+        self.assertEqual(len(requests), 2)
+        self.assertIn("Physical PDF page: 2", request_prompt(requests[0]))
+        self.assertIn("Physical PDF page: 3", request_prompt(requests[1]))
+        self.assertEqual([(b.title, b.page) for b in window.session.bookmarks],
+                         [("Cover", 1), ("Table of Contents", 2), ("Recognized 2", 2), ("Recognized 3", 3)])
+        window.run_button.click()
+        self.assertIn("No pending TOC pages", window.status.text())
+        self.assertFalse(window._running)
+        window.toc_last.setValue(4)
+        window.run_button.click()
+        wait_for(lambda: not window._running and not window.runner.busy)
+        self.assertEqual(len(requests), 3)
+        self.assertIn("Physical PDF page: 4", request_prompt(requests[-1]))
+        window.toc_last.setValue(2)
+        window.run_button.click()
+        wait_for(lambda: not window.runner.busy)
+        self.assertFalse(window.retry_button.isEnabled())
+        self.assertFalse(window.viewer._crop_item.isVisible())
+        self.assertEqual(len(requests), 3)
+        window.retry_all_button.click()
+        wait_for(lambda: not window._running and not window.runner.busy)
+        self.assertEqual(len(requests), 4)
+        self.assertIn("Physical PDF page: 2", request_prompt(requests[-1]))
+
+    def test_run_toc_replaces_stale_preview_and_preserves_explicit_exclusions(self) -> None:
+        endpoint, requests = self.api_server()
+        window = self.window()
+        window.api_url.setEditText(endpoint)
+        window.api_model.setCurrentText("test-model")
+        window.toc_last.setValue(2)
+        window.mark_toc_button.click()
+        wait_for(lambda: not window.runner.busy)
+        window.go_page(2)
+        wait_for(lambda: not window.runner.busy)
+        window.angle.setValue(3)
+        window._rotation_changed()
+        wait_for(lambda: not window.runner.busy)
+        window._crop_changed((.1, .2, .8, .9))
+        window.toc_first.setValue(2)
+        window.toc_last.setValue(4)
+        window.run_button.click()
+        wait_for(lambda: not window._running and not window.runner.busy)
+        self.assertEqual(len(requests), 3)
+        self.assertEqual(window.pages.topLevelItem(0).text(2), "")
+        self.assertEqual(set(window.session.toc), {2, 3, 4})
+        self.assertEqual(window.session.bookmarks[1].page, 2)
+        self.assertEqual(window.session.toc[2].crop, (.1, .2, .8, .9))
+        self.assertEqual(window.session.toc[2].angle, 3)
+        window._set_toc_page(3, False)
+        window.mark_toc_button.click()
+        wait_for(lambda: not window.runner.busy)
+        window.only_pending.setChecked(False)
+        window.run_button.click()
+        wait_for(lambda: not window._running and not window.runner.busy)
+        self.assertEqual(len(requests), 5)
+        for page, body in zip((2, 3, 4, 2, 4), requests):
+            self.assertIn(f"Physical PDF page: {page}", request_prompt(body))
+
+    def test_rejected_run_toc_does_not_change_preview_or_dispatch(self) -> None:
+        window = self.window()
+        window.mark_toc_button.click()
+        wait_for(lambda: not window.runner.busy)
+        first = window.session.toc[1]
+        window.toc_first.setValue(3)
+        with patch.object(window.client, "send") as send, patch.object(window, "_error") as error:
+            window.run_button.click()
+            error.assert_called_once_with("The last TOC page must not precede the first.")
+            window.toc_last.setValue(4)
+            with patch.object(Llm, "validate_settings", side_effect=ValueError("Invalid API settings")):
+                window.run_button.click()
+            error.assert_called_with("Invalid API settings")
+            send.assert_not_called()
+        self.assertEqual(window.session.toc, {1: first})
+        self.assertTrue(window.viewer._crop_item.isVisible())
+        self.assertTrue(window.run_button.isEnabled())
+
+    def test_mark_toc_previews_without_resetting_tasks_or_context(self) -> None:
         window = self.window()
         session = window.session
         window.toc_first.setValue(1)
         window.toc_last.setValue(2)
         window._mark_toc()
         wait_for(lambda: not window.runner.busy)
+        self.assertFalse(window.dirty)
+        first, second = session.toc[1], session.toc[2]
         session.toc[1].angle = 15
-        session.toc[1].requirements = "Old requirements"
+        window.requirements.setPlainText("Book instructions")
         session.toc[1].crop = (.1, .2, .8, .9)
         session.toc[1].status = Status.ERROR
+        session.toc[1].draft = "First draft"
         session.toc[2].draft = "Old draft"
         session.conversation = [ConversationTurn(1, "Old prompt", b"image", "Old reply")]
         retained = Bookmark("Retained result", 3, source_page=1, logical_page=1)
-        removed = Bookmark("Removed source result", 4, source_page=2, logical_page=2)
-        session.bookmarks.extend([retained, removed])
-        window.yaml.setPlainText("Stale editor text")
-        window.draft_timer.start()
-        window._active = 2  # A previous stopped recognition may retain its page.
+        other = Bookmark("Other result", 4, source_page=2, logical_page=2)
+        session.bookmarks.extend([retained, other])
         window.toc_last.setValue(1)
-        window._mark_toc()
+        window.mark_toc_button.click()
         wait_for(lambda: not window.runner.busy)
-        self.assertEqual(session.toc, {1: TocPage(1)})
-        self.assertEqual(session.conversation, [])
-        self.assertEqual(window.yaml.toPlainText(), "")
-        self.assertFalse(window.draft_timer.isActive())
-        self.assertIsNone(window._active)
+        self.assertIs(session.toc[1], first)
+        self.assertEqual(window._shown, (1, 15))
+        self.assertEqual(window.viewer._crop, (.1, .2, .8, .9))
+        self.assertEqual(window.yaml.toPlainText(), "First draft")
+        self.assertEqual(first.status, Status.ERROR)
+        self.assertEqual(window.pages.topLevelItem(1).text(2), "")
         self.assertEqual(retained.source_page, 1)
-        self.assertIsNone(removed.source_page)
-        self.assertIsNone(removed.logical_page)
-        self.assertIn(removed, session.bookmarks)
-        BookSession.from_data(session.to_data(), self.folder)
-        # Even repeating the same interval must start with fresh tasks.
-        session.toc[1].requirements = "Reset again"
-        window._mark_toc()
+        self.assertEqual((other.source_page, other.logical_page), (2, 2))
+        window.go_page(2)
         wait_for(lambda: not window.runner.busy)
-        self.assertEqual(session.toc[1], TocPage(1))
+        self.assertFalse(window.viewer._crop_item.isVisible())
+        window.toc_first.setValue(2)
+        window.toc_last.setValue(2)
+        for _ in range(2):
+            window.mark_toc_button.click()
+            wait_for(lambda: not window.runner.busy)
+            self.assertIs(session.toc[2], second)
+            self.assertEqual(window.yaml.toPlainText(), "Old draft")
+            self.assertEqual(len(session.conversation), 1)
+            self.assertFalse(window._running)
+        BookSession.from_data(session.to_data(), self.folder)
         bookmarks_before = [(item.id, item.title, item.page, item.level) for item in session.bookmarks]
         current_page = session.current_page
         self.assertTrue(window.clear_toc_button.isEnabled())
         window.clear_toc_button.click()
         wait_for(lambda: not window.runner.busy)
         self.assertEqual(session.toc, {})
+        self.assertEqual(session.conversation, [])
+        self.assertEqual(window.requirements.toPlainText(), "Book instructions")
         self.assertEqual(session.current_page, current_page)
         self.assertEqual([(item.id, item.title, item.page, item.level) for item in session.bookmarks], bookmarks_before)
         self.assertTrue(all(item.source_page is None for item in session.bookmarks))
         self.assertFalse(window.clear_toc_button.isEnabled())
-        self.assertFalse(window.run_button.isEnabled())
+        self.assertTrue(window.run_button.isEnabled())
         self.assertFalse(window.page_toc_action.isChecked())
         self.assertEqual(window.yaml.toPlainText(), "")
         BookSession.from_data(session.to_data(), self.folder)
@@ -513,7 +633,7 @@ class BookmarksTests(unittest.TestCase):
         window._mark_toc()
         wait_for(lambda: not window.runner.busy)
         other = session.toc[2]
-        other.requirements = "Keep this"
+        other.draft = "Keep this"
         window.pages.clearSelection()
         window.pages.topLevelItem(3).setSelected(True)
         self.assertTrue(window.page_toc_action.isEnabled())
@@ -522,7 +642,7 @@ class BookmarksTests(unittest.TestCase):
         wait_for(lambda: not window.runner.busy)
         self.assertEqual(set(session.toc), {1, 2, 4})
         self.assertIs(session.toc[2], other)
-        self.assertEqual(other.requirements, "Keep this")
+        self.assertEqual(other.draft, "Keep this")
         self.assertEqual(session.current_page, 1)  # Selected row, not displayed page.
         self.assertTrue(window.page_toc_action.isChecked())
         window.page_toc_action.trigger()
@@ -606,12 +726,13 @@ class BookmarksTests(unittest.TestCase):
         project.toc[2].status = Status.DONE
         project.apply_draft(1, '- {page: 2, level: 1, title: "Corrected"}')
         self.assertEqual([item.title for item in project.bookmarks], ["Corrected", "Later"])
-        body = build_request(project, 2, b"jpeg")
+        body, _ = build_request(project, 2, b"jpeg")
         payload = json.dumps(body)
         self.assertIn("Corrected", payload)
         self.assertNotIn("Later", payload)
         project.context_start = 2
-        self.assertNotIn("Corrected", json.dumps(build_request(project, 2, b"jpeg")))
+        body, _ = build_request(project, 2, b"jpeg")
+        self.assertNotIn("Corrected", json.dumps(body))
         self.assertEqual(Llm.completion_url("https://example.com/v1/"), "https://example.com/v1/chat/completions")
         with self.assertRaises(ValueError):
             Llm.completion_url("https://key@example.com")
@@ -639,23 +760,108 @@ class BookmarksTests(unittest.TestCase):
         window = self.window()
         message = "TLS certificate failure <not HTML>\n" + "diagnostic line\n" * 250 + "FINAL CAUSE"
 
-        def inspect(dialog: QtWidgets.QDialog) -> int:
-            dialog.show()
-            self.application.processEvents()
-            details = dialog.findChild(QtWidgets.QPlainTextEdit)
-            assert details is not None
-            self.assertTrue(details.isReadOnly())
-            self.assertEqual(details.toPlainText(), message)
-            self.assertGreater(details.verticalScrollBar().maximum(), 0)
-            buttons = dialog.findChild(QtWidgets.QDialogButtonBox)
-            assert buttons is not None
-            copy = next(button for button in buttons.buttons() if button.text() == "Copy error")
-            copy.click()
-            self.assertEqual(QtWidgets.QApplication.clipboard().text(), message)
-            return QtWidgets.QDialog.DialogCode.Accepted
+        self.real_warning(window, 25, "error", message)
+        self.application.processEvents()
+        dialog = window._warning
+        assert dialog is not None
+        self.assertFalse(dialog.isModal())
+        self.assertTrue(dialog.isVisible())
+        details = dialog.findChild(QtWidgets.QPlainTextEdit)
+        assert details is not None
+        self.assertTrue(details.isReadOnly())
+        self.assertEqual(details.toPlainText(), message)
+        self.assertGreater(details.verticalScrollBar().maximum(), 0)
+        buttons = dialog.findChild(QtWidgets.QDialogButtonBox)
+        assert buttons is not None
+        copy = next(button for button in buttons.buttons() if button.text() == "Copy error")
+        copy.click()
+        self.assertEqual(QtWidgets.QApplication.clipboard().text(), message)
+        dialog.close()
+        self.assertIsNone(window._warning)
 
-        with patch.object(QtWidgets.QDialog, "exec", inspect):
-            self.real_warning(window, 25, "error", message)
+    def test_dialog_reply_is_independent_of_global_prompt_and_cleared_on_stop(self) -> None:
+        window = self.window()
+        window.requirements.setPlainText("Original\n")
+        self.real_warning(window, 1, "error", "Provide a chapter page")
+        dialog = window._warning
+        assert dialog is not None
+        reply = next(box for box in dialog.findChildren(QtWidgets.QPlainTextEdit) if not box.isReadOnly())
+        reply.setPlainText("第一章𠀀\n保留  空格")
+        self.assertEqual(window.page_reply.toPlainText(), reply.toPlainText())
+        self.assertEqual(window.requirements.toPlainText(), "Original\n")
+        window.requirements.setPlainText("Revised in full")
+        self.assertEqual(reply.toPlainText(), "第一章𠀀\n保留  空格")
+        window._stop()
+        self.assertIsNone(window._warning)
+        self.assertEqual(window.page_reply.toPlainText(), "")
+        self.assertEqual(window.session.requirements, "Revised in full")
+
+    def test_chapter_instructions_and_physical_target_mapping(self) -> None:
+        project = BookSession(self.source, 60, [""] * 60, body_pdf=11)
+        project.toc[3] = TocPage(3)
+        project.requirements = "各章节页码比下一小节页码小 2。\n第二章页码为逻辑页码 22，物理页码 32。"
+        body, turn = build_request(project, 3, b"jpeg", retry=True)
+        system = str(request_messages(body)[0]["content"])
+        self.assertIn("keep the chapter with page: null and add an error", system)
+        self.assertIn("If they conflict", system)
+        text = request_prompt(body)
+        self.assertIn("physical PDF page 11 = printed page 1", text)
+        self.assertIn("32 -> 22", text)
+        self.assertTrue(text.startswith("Book-wide user instructions:\n" + project.requirements))
+        self.assertNotIn("The user modified the prompt", turn.prompt)
+        self.assertNotIn(project.requirements, turn.prompt)
+        project.apply_draft(3, '- {page: 22, level: 1, title: "第二章"}')
+        self.assertEqual(project.bookmarks[0].page, 32)
+        project.delete_pages([1, 16], shift=True, delete_bookmarks=False)
+        for physical in range(1, project.page_count + 1):
+            self.assertEqual(project.physical_page(project.printed_page(physical)), physical)
+        body, _ = build_request(project, 2, b"jpeg")
+        self.assertIn("32 -> 24", request_prompt(body))
+
+    def test_recognition_roots_are_independent_and_idempotent(self) -> None:
+        window = self.window()
+        self.assertTrue(window.include_cover.isChecked())
+        self.assertTrue(window.include_toc.isChecked())
+        window.toc_first.setValue(2)
+        window.toc_last.setValue(2)
+        window._mark_toc()
+        wait_for(lambda: not window.runner.busy)
+        window.api_url.setEditText("http://localhost:1234/v1")
+        window.api_model.setCurrentText("test-model")
+        for cover, toc in ((False, False), (True, False), (False, True), (True, True)):
+            with self.subTest(cover=cover, toc=toc), patch.object(window.client, "send") as send:
+                window._clear_bookmarks()
+                window.include_cover.setChecked(cover)
+                window.include_toc.setChecked(toc)
+                expected = ([("Cover", 1)] if cover else []) + ([("Table of Contents", 2)] if toc else [])
+                for attempt in range(2):
+                    window._retry_all()
+                    wait_for(lambda: send.call_count == attempt + 1)
+                    window._client_completed('- {page: 4, level: 1, title: "Chapter"}', 1, "")
+                    wait_for(lambda: not window._running)
+                    self.assertEqual([(b.title, b.page) for b in window.session.bookmarks], expected + [("Chapter", 4)])
+                window.add_roots.click()
+                self.assertEqual(len(window.session.bookmarks), len(expected) + 1)
+
+    def test_export_uses_visible_depth_after_skipped_ocr_levels(self) -> None:
+        window = self.window()
+        window.toc_last.setValue(2)
+        window._mark_toc()
+        wait_for(lambda: not window.runner.busy)
+        window._accept_draft(1, '- {page: 1, level: 1, title: "导读卷"}\n- {page: 2, level: 2, title: "第一章"}')
+        window._accept_draft(2, '- {page: 2, level: 4, title: "成书"}\n- {page: 3, level: 4, title: "内容"}\n'
+                                '- {page: 3, level: 5, title: "细节"}\n- {page: 4, level: 2, title: "第二章"}')
+        self.assertEqual([b.level for b in window.session.bookmarks], [1, 2, 3, 3, 4, 2])
+        visible = [[row.level, row.title, row.page] for row in window.tree.rows()]
+        window.session.bookmarks[2].level = 4  # A stale raw level must not overrule the displayed tree.
+        target = self.folder / "hierarchy.pdf"
+        with patch("personal_pdf_tools.bookmark_editor.app.choose_pdf_output", return_value=(target, False)), \
+                patch.object(window, "_error") as error:
+            self.assertTrue(window._export())
+            wait_for(lambda: not window.runner.busy)
+            error.assert_not_called()
+        with Pdf.open_document(target, interactive=False) as (saved, _):
+            self.assertEqual(saved.get_toc(), visible)
 
     def test_problem_page_queue_trace_supplement_and_single_page_retry(self) -> None:
         problem = ('entries: []\nerrors:\n'
@@ -692,7 +898,7 @@ class BookmarksTests(unittest.TestCase):
         self.assertIsNone(QtWidgets.QApplication.overrideCursor())
         self.warning.assert_called_once()
         self.assertIs(window.result_tabs.currentWidget(), window.information_tab)
-        self.assertTrue(window.information_input.hasFocus())
+        self.assertTrue(window.page_reply.hasFocus())
         self.assertIn("Location: Chapter Alpha, right edge", window.information.toPlainText())
         self.assertIn("Problem: Missing number", window.information.toPlainText())
         self.assertIn("Needed: Provide printed page", window.information.toPlainText())
@@ -704,19 +910,26 @@ class BookmarksTests(unittest.TestCase):
         self.assertNotIn("test-key", window.trace.toPlainText())
         self.assertNotIn("data:image", window.trace.toPlainText())
         window.supplement_button.click()
-        window.information_input.setPlainText("Alpha has printed page 1.")
-        window.requirement_scope.setCurrentIndex(1)
-        self.assertEqual(window.requirements.toPlainText(), "Alpha has printed page 1.")
-        self.assertEqual(window.session.requirements, "")
+        self.assertTrue(window.requirements.isEnabled())
+        rules = "  Keep the original numbering.\n\nPreserve punctuation.  \n"
+        window.requirements.setPlainText(rules)
+        window.page_reply.setPlainText("Alpha has printed page 1.")
+        self.assertEqual(window.session.requirements, rules)
         self.assertEqual(len(requests), 1)
         window.information_retry.click()
         wait_for(lambda: not window._running and not window.runner.busy)
         self.assertEqual(len(requests), 3)
-        self.assertIn("Missing number", requests[1]["messages"][-1]["content"][0]["text"])
-        self.assertIn("Alpha has printed page 1.", requests[1]["messages"][-1]["content"][0]["text"])
-        self.assertIn("RETRY this page", requests[1]["messages"][-1]["content"][0]["text"])
-        self.assertNotIn("Missing number", requests[2]["messages"][-1]["content"][0]["text"])
-        self.assertEqual([item.title for item in window.session.bookmarks], ["Alpha", "Beta"])
+        self.assertIn("Missing number", request_prompt(requests[1]))
+        self.assertIn("RETRY this page", request_prompt(requests[1]))
+        self.assertIn("Alpha has printed page 1.", request_prompt(requests[1]))
+        self.assertIn("Regenerate the complete YAML for PDF page 1", request_prompt(requests[1]))
+        self.assertNotIn("Alpha has printed page 1.", json.dumps(requests[2]))
+        for request in requests[1:]:
+            self.assertTrue(request_prompt(request, 1).startswith("Book-wide user instructions:\n" + rules))
+            self.assertEqual(json.dumps(request).count("Keep the original numbering."), 1)
+            self.assertNotIn("The user modified the prompt", json.dumps(request))
+        self.assertNotIn("Missing number", request_prompt(requests[2]))
+        self.assertEqual([item.title for item in window.session.bookmarks], ["Cover", "Table of Contents", "Alpha", "Beta"])
         self.assertEqual(task.status, Status.DONE)
         self.assertFalse(task.draft_invalid)
         self.assertEqual(len(task.history), 2)
@@ -730,8 +943,100 @@ class BookmarksTests(unittest.TestCase):
         window.go_page(1)
         wait_for(lambda: not window.runner.busy)
         self.assertIn("Missing number", window.trace.toPlainText())
-        self.assertEqual(window.information_input.toPlainText(), "Alpha has printed page 1.")
+        self.assertEqual(window.requirements.toPlainText(), rules)
         self.assertNotIn("Missing number", window.information.toPlainText())
+        window._retry()
+        wait_for(lambda: not window._running and not window.runner.busy)
+        self.assertIn("Keep the original numbering.", request_prompt(requests[-1], 1))
+        self.assertIn("Alpha has printed page 1.", json.dumps(requests[-1]))
+
+    def test_modeless_pause_browse_reply_and_revise_book_instructions(self) -> None:
+        window = self.window()
+        self.warning.side_effect = lambda *args: self.real_warning(window, *args)
+        window.toc_last.setValue(2)
+        window._mark_toc()
+        wait_for(lambda: not window.runner.busy)
+        window.api_url.setEditText("http://localhost:1234/v1")
+        window.api_model.setCurrentText("test-model")
+        window.requirements.setPlainText("Original rules")
+        extra = "第九章接受订正。\n物理页码 4。"
+        with patch.object(window.client, "send") as send:
+            window._run_all()
+            wait_for(lambda: send.call_count == 1)
+            window._client_completed("", 0, "Missing page number")
+            dialog = window._warning
+            assert dialog is not None
+            self.application.processEvents()
+            self.assertIsNone(QtWidgets.QApplication.activeModalWidget())
+            prompt = next(box for box in dialog.findChildren(QtWidgets.QPlainTextEdit) if not box.isReadOnly())
+            for box in (prompt, window.requirements, window.information):
+                self.assertTrue(box.isVisible())
+                self.assertGreaterEqual(box.viewport().height(), box.fontMetrics().lineSpacing())
+            for button in (window.go_to_task, window._warning_retry):
+                self.assertGreaterEqual(button.width(), button.minimumSizeHint().width())
+            prompt.setPlainText(extra)
+            self.assertEqual(window.requirements.toPlainText(), "Original rules")
+            self.assertEqual(window.page_reply.toPlainText(), extra)
+            expected = "Keep all prefixes.\n不要合并相邻章节。"
+            window.requirements.setPlainText(expected)
+            self.assertEqual(window.session.requirements, expected)
+            window.requirements.selectAll()
+            window.toolbar.next.click()
+            wait_for(lambda: window.session.current_page == 2 and not window.runner.busy)
+            self.assertTrue(dialog.isVisible())
+            self.assertTrue(window.requirements.textCursor().hasSelection())
+            self.assertTrue(window.viewer.navigation_enabled)
+            self.assertFalse(window.mark_toc_button.isEnabled())
+            self.assertFalse(window.angle.isEnabled())
+            self.assertFalse(window.only_pending.isEnabled())
+            self.assertEqual(window.information.toPlainText(), "Missing page number")
+            self.assertFalse(dialog.findChildren(QtWidgets.QCheckBox))
+            window.go_to_task.click()
+            wait_for(lambda: window.session.current_page == 1 and not window.runner.busy)
+            self.assertEqual(prompt.toPlainText(), extra)
+            self.assertEqual(window.session.requirements, expected)
+            self.assertEqual(send.call_count, 1)
+            window._warning_retry.click()
+            wait_for(lambda: send.call_count == 2)
+            self.assertIsNone(window._warning)
+            self.assertEqual(window.session.requirements, expected)
+            self.assertEqual(window.requirements.toPlainText(), expected)
+            retried = send.call_args.args[2]
+            self.assertEqual(request_prompt(retried).count(extra), 1)
+            self.assertIn("Regenerate the complete YAML for PDF page 1", request_prompt(retried))
+            self.assertIn("4 -> 4", request_prompt(retried))
+            self.assertIn(expected, request_prompt(retried, 1))
+            self.assertNotIn("Original rules", json.dumps(retried))
+            self.assertNotIn("The user modified the prompt", json.dumps(retried))
+            window._client_completed("", 0, "Retry failed")
+            self.assertEqual(window.requirements.toPlainText(), expected)
+            assert window._warning is not None
+            next_reply = next(box for box in window._warning.findChildren(QtWidgets.QPlainTextEdit) if not box.isReadOnly())
+            self.assertEqual(next_reply.toPlainText(), "")
+            next_reply.setPlainText("本页第 2 项")
+            window._warning.close()
+            QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+            self.assertTrue(window._recognition_paused)
+            self.assertTrue(window.page_reply.isVisible())
+            self.assertEqual(window.page_reply.toPlainText(), "本页第 2 项")
+            window.page_reply.appendPlainText("保留原文")
+            window.task_buttons.pause_button.click()
+            wait_for(lambda: send.call_count == 3)
+            again = send.call_args.args[2]
+            self.assertIn("本页第 2 项\n保留原文", request_prompt(again))
+            self.assertIn(extra, request_prompt(again, 3))
+            self.assertNotIn(extra, request_prompt(again))
+            window._client_completed("[]", 1, "")
+            wait_for(lambda: send.call_count == 4)
+            last = send.call_args.args[2]
+            self.assertIn(expected, request_prompt(last, 1))
+            self.assertEqual(json.dumps(last, ensure_ascii=False).count("Keep all prefixes."), 1)
+            self.assertNotIn("第九章接受订正", json.dumps(last, ensure_ascii=False))
+            self.assertNotIn("本页第 2 项", json.dumps(last, ensure_ascii=False))
+            self.assertFalse(window.page_reply.isVisible())
+            window._client_completed("[]", 1, "")
+            wait_for(lambda: not window._running)
+            self.assertEqual(window.session.requirements, expected)
 
     def test_connection_pause_retries_current_page_and_keeps_successful_prefix(self) -> None:
         window = self.window()
@@ -761,14 +1066,16 @@ class BookmarksTests(unittest.TestCase):
             self.assertEqual(window.progress_bar.value(), 1)
             self.assertIn("Connection error: peer closed", window.information.toPlainText())
             self.assertTrue(window.pages.isEnabled())
-            self.assertTrue(window.information_input.isEnabled())
+            self.assertTrue(window.requirements.isEnabled())
             self.assertTrue(window.tabs.widget(1).isEnabled())  # API settings can be repaired.
             self.assertEqual([window.pages.topLevelItem(i).foreground(2).color().name() for i in range(3)],
                              [theme_text_color(color).name() for color in ("green", "red", "blue")])
             window.go_page(5)
             wait_for(lambda: not window.runner.busy)
             self.assertEqual(window.session.current_page, 5)
-            self.assertFalse(window.information_input.isEnabled())
+            self.assertTrue(window.requirements.isEnabled())
+            self.assertIn("Connection error: peer closed", window.information.toPlainText())
+            self.assertEqual(window.go_to_task.text(), "Go to page 2")
             self.assertEqual(list(window._queue), [2, 3])
             window.task_buttons.pause_button.click()
             wait_for(lambda: window._recognition_paused)
@@ -778,11 +1085,11 @@ class BookmarksTests(unittest.TestCase):
             self.assertIs(window.session.bookmarks[0], first)
             self.assertEqual(self.warning.call_count, 2)
             window.clear_context.setChecked(True)  # Resuming must not start a fresh run.
-            window.information_input.setPlainText("Latest clarification for page 2.")
+            window.requirements.setPlainText("Latest clarification for page 2.")
             window.information_retry.click()
             wait_for(lambda: not window._running and not window.runner.busy)
         self.assertEqual(pages, [1, 2, 2, 2, 3])
-        self.assertIs(window.session.bookmarks[0], first)
+        self.assertIs(window.session.bookmarks[2], first)
         self.assertEqual(len(window.session.conversation), 5)
         self.assertIn("Latest clarification for page 2.", json.dumps(requests[3]))
         self.assertEqual(window.progress_bar.value(), 3)
@@ -883,7 +1190,7 @@ class BookmarksTests(unittest.TestCase):
 
     def test_delete_nonconsecutive_pages_and_repeated_mapping(self) -> None:
         project = BookSession(self.source, 10, [str(page) for page in range(1, 11)], body_pdf=3)
-        project.toc = {1: TocPage(1), 2: TocPage(2), 6: TocPage(6, angle=3, requirements="Keep crop")}
+        project.toc = {1: TocPage(1), 2: TocPage(2), 6: TocPage(6, angle=3, draft="Keep draft")}
         project.bookmarks = [Bookmark("Deleted parent", 2), Bookmark("Child", 7, 2),
                              Bookmark("Grandchild", 10, 3), Bookmark("Later", 10),
                              Bookmark("Detached", 9, source_page=2, logical_page=7)]
@@ -896,7 +1203,7 @@ class BookmarksTests(unittest.TestCase):
         self.assertIsNone(project.bookmarks[-1].source_page)
         self.assertIsNone(project.bookmarks[-1].logical_page)
         self.assertEqual((project.current_page, project.body_pdf, project.body_book), (4, 2, 1))
-        self.assertEqual(project.toc[4].requirements, "Keep crop")
+        self.assertEqual(project.toc[4].draft, "Keep draft")
         self.assertFalse(project.conversation)
         project.apply_draft(1, '- {page: 5, level: 1, title: "Printed five"}')
         self.assertEqual(project.bookmarks[-1].page, 5)
@@ -1064,7 +1371,7 @@ class BookmarksTests(unittest.TestCase):
         wait_for(lambda: not window._running and not window.runner.busy)
         self.assertEqual(window.session.toc[2].status, Status.DONE)
         self.assertEqual(window.session.bookmarks[-1].page, 4)
-        self.assertIn("Physical PDF page: 2", requests[0]["messages"][-1]["content"][0]["text"])
+        self.assertIn("Physical PDF page: 2", request_prompt(requests[0]))
         self.assertEqual(window.session.labels, ["Cover", "C1", "2", "4"])
         self.assertEqual(window.pages.topLevelItem(0).text(1), "Cover")
         self.assertEqual(window.pages.topLevelItem(1).text(1), "C1")
@@ -1241,8 +1548,9 @@ class BookmarksTests(unittest.TestCase):
         self.assertEqual(len(requests), 2)
         self.assertIs(window.pages.topLevelItem(0), page_item)
         self.assertEqual(page_item.text(2), Status.DONE.value)
-        self.assertEqual([entry.title for entry in window.session.bookmarks], ["Recognized 1", "Recognized 2"])
-        self.assertEqual([entry.page for entry in window.session.bookmarks], [3, 4])
+        self.assertEqual([entry.title for entry in window.session.bookmarks],
+                         ["Cover", "Table of Contents", "Recognized 1", "Recognized 2"])
+        self.assertEqual([entry.page for entry in window.session.bookmarks], [1, 1, 3, 4])
         self.assertIn("data:image/jpeg;base64,", json.dumps(requests[0]))
         self.assertNotIn("Recognized 1", json.dumps(requests[0]))
         self.assertIn("Recognized 1", json.dumps(requests[1]))
@@ -1260,8 +1568,8 @@ class BookmarksTests(unittest.TestCase):
         self.assertEqual(window.session.labels, ["C1", "C2", "1", "2", "3", "4"])
         self.assertEqual(len(requests), 3)
         self.assertIn("Recognized 2", json.dumps(requests[2]))
-        self.assertIn("RETRY this page", requests[2]["messages"][-1]["content"][0]["text"])
-        self.assertEqual(len(window.session.bookmarks), 2)
+        self.assertIn("RETRY this page", request_prompt(requests[2]))
+        self.assertEqual(len(window.session.bookmarks), 4)
         self.assertEqual(window.session.last_prompt_tokens, 321)
 
     def test_toc_balance_preference_persists_between_windows(self) -> None:
@@ -1310,7 +1618,7 @@ class BookmarksTests(unittest.TestCase):
             self.assertEqual(window._active, 2)
             self.assertEqual(window._shown, (2, 0))
             body = send.call_args.args[2]
-            self.assertIn("Physical PDF page: 2", body["messages"][-1]["content"][0]["text"])
+            self.assertIn("Physical PDF page: 2", request_prompt(body))
         window._stop()
 
     def test_stop_cancels_pending_recognition_and_repeated_clicks_do_not_queue(self) -> None:
@@ -1345,7 +1653,7 @@ class BookmarksTests(unittest.TestCase):
             window._continue_recognition()
             run.assert_not_called()
             error.assert_called_once_with("Preview failed")
-            self.assertFalse(window.run_button.isEnabled())  # No TOC pages were marked.
+            self.assertTrue(window.run_button.isEnabled())
 
     def test_close_cancels_recognition_waiting_for_preview(self) -> None:
         window = self.window()
@@ -1376,7 +1684,7 @@ class BookmarksTests(unittest.TestCase):
         wait_for(lambda: not window._running and not window.runner.busy)
         self.assertEqual(len(requests), 2)
         self.assertEqual(len(window.session.conversation), 2)
-        self.assertEqual([Llm.image_count(request["messages"]) for request in requests], [1, 1])
+        self.assertEqual([Llm.image_count(request_messages(request)) for request in requests], [1, 1])
         self.assertNotIn("conversation", window.session.to_data())
         self.assertNotIn("data:image", json.dumps(window.session.to_data()))
         window.requirements.setPlainText("Keep all titles; correct the hierarchy.")
@@ -1384,35 +1692,42 @@ class BookmarksTests(unittest.TestCase):
         window._retry_all()
         wait_for(lambda: not window._running and not window.runner.busy)
         self.assertEqual([turn.page for turn in window.session.conversation], [1, 2, 1, 2])
-        self.assertEqual([Llm.image_count(request["messages"]) for request in requests], [1, 1, 3, 4])
-        self.assertIn("correct the hierarchy", requests[2]["messages"][-1]["content"][0]["text"])
-        self.assertEqual([entry.source_page for entry in window.session.bookmarks], [1, 2])
+        self.assertEqual([Llm.image_count(request_messages(request)) for request in requests], [1, 1, 3, 4])
+        self.assertIn("correct the hierarchy", request_prompt(requests[2], 1))
+        self.assertEqual([entry.source_page for entry in window.session.bookmarks], [None, None, 1, 2])
         window.clear_context.setChecked(True)
         window._retry_all()
         wait_for(lambda: not window._running and not window.runner.busy)
         self.assertEqual([turn.page for turn in window.session.conversation], [1, 2])
-        self.assertEqual([len(request["messages"]) for request in requests[-2:]], [2, 4])
-        self.assertEqual([Llm.image_count(request["messages"]) for request in requests[-2:]], [1, 2])
-        self.assertEqual(len(window.session.bookmarks), 2)
+        self.assertEqual([len(request_messages(request)) for request in requests[-2:]], [2, 4])
+        self.assertEqual([Llm.image_count(request_messages(request)) for request in requests[-2:]], [1, 2])
+        self.assertEqual(len(window.session.bookmarks), 4)
         window.go_page(1)
         wait_for(lambda: not window.runner.busy)
         window._retry()
         wait_for(lambda: not window._running and not window.runner.busy)
         self.assertEqual([turn.page for turn in window.session.conversation], [1])
-        self.assertEqual([entry.source_page for entry in window.session.bookmarks], [1, 2])
+        self.assertEqual([entry.source_page for entry in window.session.bookmarks], [None, None, 1, 2])
 
     def test_conversation_uses_old_responses_as_context_and_excludes_worker_payload(self) -> None:
         project = self.project
         project.conversation = [ConversationTurn(1, "Earlier prompt", b"jpeg", "Ambiguous response", "Missing number")]
         project.toc[2].draft = "Previous incorrect draft"
-        project.toc[2].requirements = "The first printed page is 3."
+        project.requirements = "The first printed page is 3."
         project.api.max_context_images = 1
-        body = build_request(project, 2, b"current", retry=True)
-        self.assertEqual(len(body["messages"]), 4)
-        self.assertEqual(Llm.image_count(body["messages"]), 1)
-        self.assertIn("Missing number", body["messages"][2]["content"])
-        self.assertIn("Previous incorrect draft", body["messages"][-1]["content"][0]["text"])
-        self.assertIn("The first printed page is 3", body["messages"][-1]["content"][0]["text"])
+        body, turn = build_request(project, 2, b"current", retry=True)
+        self.assertNotIn(project.requirements, turn.prompt)
+        self.assertEqual(len(request_messages(body)), 4)
+        self.assertEqual(Llm.image_count(request_messages(body)), 1)
+        self.assertIn("Missing number", str(request_messages(body)[2]["content"]))
+        self.assertIn("Previous incorrect draft", request_prompt(body))
+        self.assertIn("The first printed page is 3", request_prompt(body, 1))
+        project.conversation.append(turn)
+        project.requirements = ""
+        cleared, _ = build_request(project, 2, b"current", retry=True)
+        self.assertNotIn("The first printed page is 3", json.dumps(cleared))
+        self.assertNotIn("The user modified the prompt", json.dumps(cleared))
+        self.assertIn("Earlier prompt", request_prompt(cleared, 1))
         data = project.to_data()
         self.assertNotIn("conversation", data)
         self.assertEqual(BookSession.from_data(data, self.folder).conversation, [])
@@ -1540,13 +1855,14 @@ class BookmarksTests(unittest.TestCase):
                 self.assertTrue(controls.pause_button.isVisible())
                 self.assertFalse(controls.pause_button.isEnabled())
                 window.toc_last.setValue(2)
-                window._mark_toc()
-                wait_for(lambda: not window.runner.busy)
+                if not stop:
+                    window._mark_toc()
+                    wait_for(lambda: not window.runner.busy)
                 window.api_url.setEditText(endpoint)
                 window.api_model.setCurrentText("test-model")
                 window.reset_page_labels.setChecked(True)
                 initial_labels = window.session.labels.copy()
-                window._run_all()
+                window.run_button.click()
                 wait_for(lambda: len(requests) == 1)
                 controls.pause_button.click()
                 self.assertFalse(window._recognition_paused)
@@ -1566,6 +1882,10 @@ class BookmarksTests(unittest.TestCase):
                                     - controls.pause_button.mapTo(window, QtCore.QPoint()).y()), 8)
                 self.assertEqual((window.progress_bar.value(), window.progress_bar.maximum()), (1, 2))
                 self.assertEqual(window.status.text(), "Paused")
+                self.assertTrue(window.requirements.isEnabled())
+                self.assertEqual(window.go_to_task.text(), "Go to page 2")
+                self.assertEqual(window.information_retry.text(), "Resume")
+                window.requirements.setPlainText("Apply to the remaining pages.")
                 self.assertEqual(window.session.toc[1].status, Status.DONE)
                 self.assertEqual(window.session.toc[2].status, Status.PENDING)
                 self.assertEqual(window.session.labels, initial_labels)
@@ -1610,6 +1930,7 @@ class BookmarksTests(unittest.TestCase):
                 wait_for(lambda: not window.runner.busy)
                 self.assertEqual(window.session.current_page, before[0].page)
                 self.assertEqual(len(requests), 1)
+                self.assertEqual(window.requirements.toPlainText(), "Apply to the remaining pages.")
                 (controls.stop_button if stop else controls.pause_button).click()
                 wait_for(lambda: not window._running and not window.runner.busy)
                 self.assertEqual(window.session.toc[1].status, Status.DONE)
@@ -1622,6 +1943,14 @@ class BookmarksTests(unittest.TestCase):
                 self.assertTrue(window.tree.toolbar.isEnabled())
                 self.assertFalse(window.progress_bar.isVisible())
                 self.assertEqual(window.progress_bar.value(), 1 if stop else 2)
+                self.assertEqual(window.requirements.toPlainText(), "Apply to the remaining pages.")
+                if stop:
+                    window.run_button.click()
+                    wait_for(lambda: not window._running and not window.runner.busy)
+                    self.assertEqual(len(requests), 2)
+                self.assertIn("Apply to the remaining pages.", request_prompt(requests[-1], 1))
+                self.assertNotIn("The user modified the prompt", json.dumps(requests[-1]))
+                self.assertIn("Physical PDF page: 2", request_prompt(requests[-1]))
 
     def test_truncated_api_response_preserves_draft_without_applying(self) -> None:
         endpoint, _ = self.api_server(finish="length")
@@ -2116,6 +2445,54 @@ class BookmarksTests(unittest.TestCase):
         window.open_path(moved)
         wait_for(lambda: window.session is not None and window._shown is not None and not window.runner.busy)
         self.assertEqual(window.session.source, moved)
+
+    def test_whole_book_prompt_survives_close_and_is_offered_on_successful_open(self) -> None:
+        window = self.window()
+        rules = "Preserve Greek letters.\n保留章节号。"
+        window.requirements.setPlainText(rules)
+        window._mark_toc()
+        wait_for(lambda: not window.runner.busy)
+        window.dirty = False
+        window._close_pdf()
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        self.assertIsNone(window.session)
+        self.assertEqual(window.requirements.toPlainText(), rules)
+        self.assertTrue(window.requirements.isEnabled())
+        self.assertFalse(window.mark_toc_button.isEnabled())
+        self.assertFalse(window.run_button.isEnabled())
+        choices: list[str] = []
+
+        def choose(dialog: QtWidgets.QMessageBox) -> int:
+            self.assertEqual(dialog.detailedText(), rules)
+            choice = "Keep" if not choices else "Discard"
+            choices.append(choice)
+            next(button for button in dialog.buttons() if button.text() == choice).click()
+            return 0
+
+        other = self.folder / "other.pdf"
+        other.write_bytes(self.source.read_bytes())
+        with patch.object(QtWidgets.QMessageBox, "exec", choose):
+            with patch.object(window, "_error") as error:
+                window.open_path(self.folder / "missing.pdf")
+                error.assert_called_once()
+            self.assertEqual(choices, [])
+            self.assertEqual(window.requirements.toPlainText(), rules)
+            window.open_path(other)
+            wait_for(lambda: window.session is not None and not window.runner.busy)
+            self.assertEqual(choices, ["Keep"])
+            self.assertEqual(window.session.requirements, rules)
+            self.assertEqual(window.requirements.toPlainText(), rules)
+            self.assertEqual(window.session.toc, {})
+            self.assertFalse(window.session.conversation)
+            self.assertEqual(window.page_reply.toPlainText(), "")
+            window.open_path(self.source)
+            wait_for(lambda: window.session.source == self.source and not window.runner.busy)
+            self.assertEqual(choices, ["Keep", "Discard"])
+            self.assertEqual(window.session.requirements, "")
+            self.assertEqual(window.requirements.toPlainText(), "")
+            window.open_path(other)
+            wait_for(lambda: window.session.source == other and not window.runner.busy)
+            self.assertEqual(choices, ["Keep", "Discard"])
 
     def test_export_overwrite_shows_completion(self) -> None:
         window = self.window()

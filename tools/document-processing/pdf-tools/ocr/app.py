@@ -1,5 +1,6 @@
 """Three-column local OCR desktop with explicit recognition and cached previews."""
 
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
@@ -17,14 +18,25 @@ from ..common.page_toolbar import set_preview_tab_order
 from ..common.navigation import PAGE_ROLE
 from ..common.page_cache import PageCache, pixmap_bytes
 from ..common.preferences import choose_pdf_input, read_preferences, save_preferences, remember_directory
-from ..common.preview_buffer import PreviewBuffer
+from ..common.preview_buffer import PageImage, PdfFrame, PreviewBuffer
 from ..common.protocol import Json
 from ..common.range_input import PageRangeDialog
 from ..common.tooltips import TooltipFilter
-from .model import Result, Settings, adjusted_result
+from .model import RECOGNITION_MAX_PIXELS, Result, Settings, adjusted_result
 from .panel import overlay_analysis, overlay_text, preview_legend
 from .model_dialog import ModelDialog
 from .ui_pdf_mainwindow import Ui_OcrWindow
+
+
+type _Preview = tuple[PageImage, QtCore.QSizeF, tuple, dict[str, Json]]
+
+
+def _before_preview(frame: _Preview) -> PageImage | None:
+    """Recover the unmarked page from a result before any pending rotation."""
+    raw, _, _, geometry = frame
+    if isinstance(raw, PdfFrame):
+        return raw.comparison()
+    return None if geometry.get("angle") else raw
 
 
 class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
@@ -51,15 +63,15 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self.runner = EditorJobs(entry, self, refresh=self._enabled, completed=self._completed,
                                  progress=self._progress)
         self.preview_buffer = PreviewBuffer()
-        self.cache = PageCache[tuple[QtGui.QPixmap, QtCore.QSizeF, tuple, dict[str, Json]]](
-            lambda frame: pixmap_bytes(frame[0]))
+        self.cache = PageCache[_Preview](lambda frame: pixmap_bytes(frame[0]))
         self.timer = QtCore.QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(300)
         self.timer.timeout.connect(self._render)
         preferences = read_preferences(self, "ocr")
         try:
-            self.settings = Settings.from_data(preferences.get("settings", {}))
+            # Re-encoding is opt-in for this session, including upgrades from a saved raster profile.
+            self.settings = replace(Settings.from_data(preferences.get("settings", {})), deskew_method="matrix")
         except (ValueError, TypeError):
             self.settings = Settings()
         self._build()
@@ -103,8 +115,9 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self.toolbar.stepRequested.connect(lambda step: self.go_page(self.current_page + step))
         self.toolbar.pageRequested.connect(self.go_page)
         self.original = QtWidgets.QCheckBox("Show original")
-        self.original.setToolTip("Hide text outlines and deskew analysis to see the original page.")
-        self.original.toggled.connect(self._refresh_preview)
+        self.viewer.bind_original(self.original, self._compare)
+        self.original.setToolTip("Show the input page before deskew and other edits. Hold Space to compare.")
+        self.original.toggled.connect(self._compare)
         self.tool_toolbar.addWidget(self.original)
         self.legend = QtWidgets.QLabel()
         self.legend.setTextFormat(QtCore.Qt.TextFormat.RichText)
@@ -169,7 +182,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self.toolbar.set_navigation_enabled(loaded and editable, self.current_page, self.page_count)
 
     def _preferences(self) -> None:
-        save_preferences(self, "ocr", {"settings": self.settings.to_data(),
+        save_preferences(self, "ocr", {"settings": replace(self.settings, deskew_method="matrix").to_data(),
             "color": self.panel.color.name(), "font": self.panel.preview_font.toString()})
 
     def _settings_changed(self) -> None:
@@ -379,18 +392,29 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self._enabled()
 
     def _preview_key(self) -> tuple:
-        if not self.settings.deskew or self.original.isChecked() or self.current_page - 1 in self.ignored:
+        if not self.settings.deskew or self.current_page - 1 in self.ignored:
             return ()
         if self.current_page in self.manual_angles:
             return ("manual", self.manual_angles[self.current_page], self.settings.deskew_method,
-                    self.settings.deskew_shift, self.settings.deskew_binary)
+                    self.settings.deskew_shift)
         if self.draft and not self.settings.show_deskew_analysis and (self.layer_policy or self.current_page not in self.results):
             return ()
         return (*self.settings.deskew_key(), self.layer_policy, self.current_page in self.results)
 
     def _refresh_preview(self, *_args: object) -> None:
-        if self.source and not self._show_cached():
-            self.timer.start()
+        if self.source:
+            if self._show_cached():
+                self.timer.stop()
+            else:
+                self.timer.start()
+
+    def _compare(self) -> None:
+        """Respond immediately to Space and the checkbox, including a cold input page."""
+        self.timer.stop()
+        if self.runner.busy:
+            self._show_cached()
+        else:
+            self._render()
 
     def _legend_visibility(self) -> None:
         self.legend_action.setVisible(bool(self.legend.text()) and self.tabs.currentWidget() is self.viewer)
@@ -400,28 +424,62 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             self.legend.setText(value)
             self._legend_visibility()
 
-    def _show_cached(self, *_args: object) -> bool:
+    def _cached_result(self) -> _Preview | None:
+        """Resolve the result independently of the temporary comparison view."""
         frame = self.cache.get(self.current_page)
-        if frame is None or frame[2] != self._preview_key():
+        key = self._preview_key()
+        if frame is None or frame[2] == key:
+            return frame
+        if key or (plain := _before_preview(frame)) is None:
+            return None
+        return plain, frame[1], (), {}
+
+    def _show_cached(self, *_args: object) -> bool:
+        frame = self._cached_result()
+        if frame is None:
             return False
         raw, page_size, _, geometry = frame
+        comparison = None
+        if self.viewer.showing_original:
+            # A draft's embedded "before" page already includes previous edits.
+            # Negative cache slots always hold the unedited input.
+            comparison = None if self.draft else _before_preview(frame)
+            if comparison is None:
+                source = self.cache.get(-self.current_page)
+                if source is None:
+                    return False
+                comparison = source[0]
+        if isinstance(raw, PdfFrame) or isinstance(comparison, PdfFrame):
+            import pymupdf
+
+            reference = Pdf.render_size(pymupdf.Rect(0, 0, page_size.width(), page_size.height()),
+                                        dpi=self.settings.dpi, max_pixels=RECOGNITION_MAX_PIXELS)
+            if isinstance(raw, PdfFrame):
+                raw = replace(raw, reference=reference, original=b"" if self.draft else raw.original)
+            if isinstance(comparison, PdfFrame):
+                comparison = replace(comparison, reference=reference)
         result = self.results.get(self.current_page)
+        legend = ""
         if "supporting" in geometry:
-            self._set_legend(preview_legend(self.settings, analysis=True))
+            legend = preview_legend(self.settings, analysis=True)
             shown = overlay_analysis(raw, page_size, cast(list[float], geometry["matrix"]),
                                      cast(list[list[float]], geometry["supporting"]),
                                      cast(list[list[float]], geometry["excluded"]))
-        elif self.original.isChecked() or result is None or not result.tokens:
-            self._set_legend("")
+        elif result is None or not result.tokens:
             shown = raw
         else:
-            self._set_legend(preview_legend(self.settings, analysis=False))
+            legend = preview_legend(self.settings, analysis=False)
             shown = overlay_text(raw, adjusted_result(result, self.settings), self.panel.preview_font,
                                  self.panel.color, self.settings, page_size, cast(list[float] | None, geometry.get("matrix")),
                                  applied=self.applied_transforms.get(str(self.current_page)))
         assert self.source is not None
+        self._set_legend(legend if comparison is None else "")
         self.viewer.set_pdf_page(shown, self.draft or self.source, self.current_page, self.runner.entry,
-                                 "" if self.draft else self.password)
+                                 "" if self.draft else self.password, comparison=comparison)
+        set_text_style(self.original, "orange" if self.original.isChecked() else None)
+        if comparison is not None:
+            self.status.setText(f"Page {self.current_page} / {self.page_count} — Original input page")
+            return True
         state = "Ignored" if self.current_page - 1 in self.ignored else "Not recognized" if result is None else f"{len(result.tokens)} text anchors"
         if self.layer_policy and self.current_page - 1 not in self.ignored:
             state = "Using the existing OCR layer"
@@ -440,11 +498,12 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             elif result is None and not self.layer_policy:
                 state += " — Try OCR on this page to estimate skew."
             else:
-                state += " — Insufficient consistent body text for deskew"
+                state += " — Insufficient consistent text or borders for deskew"
             if geometry["angle"]:
+                if geometry.get("rebuilt") is False:
+                    state += " — Object rotation preserves this scan's format"
                 state += " — Preview only. Click Deskew to apply." if self.layer_policy else " — Preview only. Run OCR or Deskew to apply."
         self.status.setText(f"Page {self.current_page} / {self.page_count} — {state}")
-        set_text_style(self.original, "orange" if self.original.isChecked() else None)
         return True
 
     def _render(self) -> None:
@@ -455,8 +514,11 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             return
         if not self._show_cached():
             key = self._preview_key()
-            self._start({"operation": "preview", "page": self.current_page, "pixel_buffer": self.preview_buffer.name,
-                         "original": not key, "preview_key": list(key)})
+            request: dict[str, Json] = {"operation": "preview", "page": self.current_page,
+                "pixel_buffer": self.preview_buffer.name, "original": not key, "preview_key": list(key)}
+            if self.viewer.showing_original and self._cached_result() is not None:
+                request.update(path=str(self.source), password=self.password, input_only=True)
+            self._start(request)
 
     def _scan(self) -> None:
         if self.source is not None and not self.layer_policy and self.current_page - 1 not in self.ignored:
@@ -549,12 +611,12 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
                 self._edit("clear")
         elif kind == "preview":
             number = int(cast(int, message["page"]))
-            pixmap = self.preview_buffer.read(int(cast(int, message["width"])), int(cast(int, message["height"])))
+            pixmap = self.preview_buffer.read_frame(message)
             page_size = QtCore.QSizeF(float(cast(float, message["page_width"])), float(cast(float, message["page_height"])))
             key = tuple(cast(list, self._request.get("preview_key", [])))
-            fields = ("angle", "matrix", "lines", "manual", "supporting", "excluded", "estimated_angle")
+            fields = ("angle", "matrix", "lines", "manual", "supporting", "excluded", "estimated_angle", "rebuilt")
             geometry = {k: message[k] for k in fields if k in message}
-            self.cache.put(number, (pixmap, page_size, key, geometry))
+            self.cache.put(-number if self._request.get("input_only") else number, (pixmap, page_size, key, geometry))
             if not self._show_cached():
                 self.timer.start()
         elif kind == "recognized":
@@ -587,7 +649,14 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
             if action in ("clear", "rotate"):
                 self.results.clear()
             self.setWindowTitle(f"* PDF OCR - {self.source.name}" if self.source else "PDF OCR")
+            # Keep the input for an immediate comparison on the active page.
+            # Subsequent edits must never replace it with an intermediate draft.
+            before = self.cache.get(-self.current_page if previous else self.current_page)
             self.cache.clear()
+            if before is not None:
+                source_frame = _before_preview(before)
+                if source_frame is not None:
+                    self.cache.put(-self.current_page, (source_frame, before[1], (), {}))
             self._update_statuses()
             self.go_page(self.current_page)
             if action == "clear":
@@ -604,6 +673,8 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
                 summary = f"Processed {message['pages']} pages. Placed {message['count']} text anchors."
                 if self.settings.deskew:
                     summary += f" Deskewed {message['corrected']} pages."
+            if message.get("object_fallbacks"):
+                summary += f" Used object rotation on {message['object_fallbacks']} pages to preserve the scan format."
             self.status.setText(f"{summary} Ready to save.")
             self._enabled()
             show_pdf_completion(self, title, f"{summary}\n\nSelect Save PDF… to choose a destination.")

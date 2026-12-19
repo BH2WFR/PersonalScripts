@@ -64,6 +64,13 @@ class ImageStream:
         document.xref_set_key(xref, "DecodeParms", self.params)
 
 
+def jpeg_bytes(image: Image.Image, quality: int, *, subsampling: str | int = -1) -> bytes:
+    """Encode a gray or RGB JPEG using optimized Huffman tables."""
+    with BytesIO() as buffer:
+        image.save(buffer, format="JPEG", quality=quality, optimize=True, subsampling=subsampling)
+        return buffer.getvalue()
+
+
 def _group4_strip(image: Image.Image) -> bytes | None:
     """Extract the fax payload, excluding the TIFF header and directory."""
     width, height = image.size

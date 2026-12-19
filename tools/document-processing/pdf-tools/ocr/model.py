@@ -11,6 +11,7 @@ LANGUAGE_LABELS = {"chinese": "Chinese", "english": "English", "japanese": "Japa
                    **{key: title for key, (title, _) in EXTENSIONS.items()}}
 AngleMode = Literal["off", "limited", "full"]
 MANUAL_ANGLE_LIMIT = 30.
+RECOGNITION_MAX_PIXELS = 24_000_000
 
 
 @dataclass(frozen=True)
@@ -42,7 +43,6 @@ class Settings:
     deskew: bool = False
     deskew_shift: bool = False
     deskew_method: Literal["matrix", "raster"] = "matrix"
-    deskew_binary: bool = False
     body_line_spacing: float = 3.5
     paragraph_line_spacing: float = 1.7
     body_indent: float = 3.
@@ -85,7 +85,7 @@ class Settings:
             raise ValueError("Unknown text orientation mode.")
         if self.deskew_min_angle > self.deskew_max_angle:
             raise ValueError("Minimum skew angle cannot exceed maximum skew angle.")
-        for name in ("tiled", "english_characters", "grayscale", "deskew", "deskew_shift", "deskew_binary",
+        for name in ("tiled", "english_characters", "grayscale", "deskew", "deskew_shift",
                      "detect_tables", "deskew_exclude_regions", "show_deskew_analysis"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be a boolean.")
@@ -111,7 +111,7 @@ class Settings:
 
     def deskew_key(self) -> tuple:
         """Identify settings affecting the preview background and analysis geometry."""
-        return (self.deskew_method, self.deskew_shift, self.deskew_binary, self.deskew_min_angle,
+        return (self.deskew_method, self.deskew_shift, self.deskew_min_angle,
                 self.deskew_max_angle, self.deskew_min_lines, self.deskew_tolerance, self.deskew_agreement,
                 self.deskew_exclude_regions, self.show_deskew_analysis)
 
@@ -132,6 +132,8 @@ class Settings:
     def from_data(cls, data: dict[str, Any]) -> "Settings":
         """Validate settings, rejecting unknown keys instead of silently ignoring them."""
         values = dict(data)
+        # Older builds offered a destructive conversion during deskew.
+        values.pop("deskew_binary", None)
         if isinstance(values.get("angle"), bool):
             values["angle"] = "full" if values["angle"] else "off"
         legacy = values.pop("language", None)

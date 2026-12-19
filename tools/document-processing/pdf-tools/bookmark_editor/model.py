@@ -5,6 +5,7 @@ physical PDF pages. Credentials and rendered images are never serialized.
 """
 
 from bisect import bisect_left
+from collections.abc import Hashable
 from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
 import math
@@ -59,7 +60,6 @@ class TocPage:
     page: int
     crop: Rect = (0, 0, 1, 1)
     angle: float = 0
-    requirements: str = ""
     draft: str = ""
     raw_response: str = ""
     status: Status = Status.PENDING
@@ -80,6 +80,7 @@ class ConversationTurn:
     image: bytes = field(repr=False)
     response: str = ""
     error: str = ""
+    page_reply: str = ""
 
 
 class NeedsInformation(ValueError):
@@ -91,8 +92,8 @@ class NeedsInformation(ValueError):
 
 
 class _UniqueLoader(yaml.SafeLoader):
-    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[object, object]:
-        result: dict[object, object] = {}
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Hashable, object]:
+        result: dict[Hashable, object] = {}
         for key_node, value_node in node.value:
             key = self.construct_object(key_node, deep=deep)
             if not isinstance(key, str) or key in result:
@@ -196,6 +197,13 @@ class BookSession:
         index = bisect_left(self.source_pages, source)
         return index + 1 if index < self.page_count and self.source_pages[index] == source else 0
 
+    def printed_page(self, physical: int) -> int:
+        """Convert a current one-based PDF page to a logical number, skipping page zero."""
+        if self.mapping_required or not 1 <= physical <= self.page_count:
+            raise ValueError("A valid body mapping and a physical page in this PDF are required.")
+        number = self.body_book + self.source_pages[physical - 1] - self.source_pages[self.body_pdf - 1]
+        return number if number > 0 else number - 1
+
     def delete_pages(self, pages: list[int], *, shift: bool, delete_bookmarks: bool) -> None:
         """Delete current physical pages atomically; compose source/printed mappings.
 
@@ -294,12 +302,29 @@ class BookSession:
             if item.logical_page is not None:
                 item.page = self.physical_page(item.logical_page)
 
+    def close_level_gaps(self) -> None:
+        """Attach draft entries to their nearest shallower predecessor, preserving peers.
+
+        Compare original levels before compacting them. A run of levels 1, 2, 4, 4
+        must produce 1, 2, 3, 3 rather than making the second 4 a child of the first.
+        """
+        ancestors: list[int] = []
+        for item in self.bookmarks:
+            while ancestors and ancestors[-1] >= item.level:
+                ancestors.pop()
+            ancestors.append(item.level)
+            if item.level != len(ancestors):
+                item.level = len(ancestors)
+
     def validate_export(self) -> None:
         """Reject unresolved targets and skipped hierarchy levels before modifying a PDF."""
         previous = 0
-        for item in self.bookmarks:
-            if not item.title.strip() or not 1 <= item.level <= previous + 1:
-                raise ValueError(f"Invalid title/hierarchy: {item.title!r}. The first level must be 1; do not skip levels.")
+        for index, item in enumerate(self.bookmarks, 1):
+            if not item.title.strip():
+                raise ValueError(f"Bookmark {index} has an empty title.")
+            if not 1 <= item.level <= previous + 1:
+                raise ValueError(f"Bookmark {index} ({item.title!r}) has level {item.level}. "
+                                 f"Use a level between 1 and {previous + 1}.")
             if not 1 <= item.page <= self.page_count and not (item.original_xref and item.page <= 0):
                 raise ValueError(f"Resolve the physical target page for {item.title!r}: {item.page}.")
             previous = item.level
@@ -371,7 +396,8 @@ class BookSession:
             for row in toc_rows:
                 if not isinstance(row, dict):
                     raise ValueError("Invalid TOC page.")
-                item = TocPage(**row)
+                # Older worker payloads could include per-page instructions.
+                item = TocPage(**{key: value for key, value in row.items() if key != "requirements"})
                 if type(item.page) is not int or not 1 <= item.page <= count or item.page in session.toc:
                     raise ValueError("Invalid/duplicate TOC page.")
                 crop = tuple(float(v) for v in item.crop)
@@ -380,10 +406,10 @@ class BookSession:
                 if not math.isfinite(item.angle) or not -180 <= item.angle <= 180:
                     raise ValueError("Invalid rotation.")
                 if (any(not isinstance(value, str) for value in
-                        (item.requirements, item.draft, item.raw_response, item.error))
+                        (item.draft, item.raw_response, item.error))
                         or type(item.edited) is not bool or type(item.draft_invalid) is not bool
                         or len(item.draft) > MAX_DRAFT):
-                    raise ValueError("Invalid TOC draft/requirements.")
+                    raise ValueError("Invalid TOC draft.")
                 item.crop = cast(Rect, crop)
                 item.status = Status(item.status)
                 if item.status == Status.RUNNING:

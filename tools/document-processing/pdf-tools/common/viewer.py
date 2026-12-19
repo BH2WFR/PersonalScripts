@@ -1,17 +1,29 @@
-"""Reusable raster page viewer with cursor-centered zoom and hand panning."""
+"""Shared PDF viewer with vector zoom, pixel inspection and hand panning."""
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from enum import StrEnum
 import math
 from pathlib import Path
 from PySide6 import QtCore, QtGui, QtWidgets
+from .page_item import PageItem
+from .preview_buffer import PageImage, PdfFrame
 from .page_menu import DisplayedPage, show_page_menu
 from .jobs import JobRunner
 
 MIN_SCALE = .025
 MAX_SCALE = 16.0
 ZOOM_STEP = 1.2
-PIXELATED_SCALE = 2.0
+DETAIL_SCALE = 1.0
+
+
+@dataclass(frozen=True)
+class RegionStyle:
+    """Presentation of a detected rectangle, supplied by the owning editor."""
+
+    color: str = "red"
+    tooltip: str = ""
+    dashed: bool = False
 
 
 def install_preview_menu(widget: QtWidgets.QWidget, *, reset: Callable[[], None],
@@ -58,17 +70,22 @@ class PageViewer(QtWidgets.QGraphicsView):
 
     zoomChanged = QtCore.Signal(float)
     pageStepRequested = QtCore.Signal(int)
+    previewRequested = QtCore.Signal()
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self._scene = QtWidgets.QGraphicsScene(self)
         self.setScene(self._scene)
-        self._item = QtWidgets.QGraphicsPixmapItem()
+        self._item = PageItem()
         self._scene.addItem(self._item)
-        self._original = QtGui.QPixmap()
+        self._original: PageImage = QtGui.QPixmap()
+        self._peek: PageItem | None = None
+        self._original_control: QtWidgets.QCheckBox | None = None
+        self._invert_original = False
         self._bounds = QtCore.QRectF()
         self._mipmaps: dict[int, QtGui.QPixmap] = {}
         self._level = 0
+        self._pixel_ratio = 1.0
         self._region_items: list[QtWidgets.QGraphicsRectItem] = []
         self._image_highlight: QtWidgets.QGraphicsRectItem | None = None
         self.auto_fit = True
@@ -85,26 +102,38 @@ class PageViewer(QtWidgets.QGraphicsView):
         self.setResizeAnchor(QtWidgets.QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setMinimumSize(180, 180)
         self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
-        self.setToolTip("Click the page to focus. PgUp / Left / Up: previous page; PgDn / Right / Down: next page.")
+        self.setToolTip("Click the page to focus. PgUp / Left / Up: previous page. PgDn / Right / Down: next page.")
 
     def set_image(self, png: bytes, token: object) -> None:
         """Show encoded PNG bytes; retain zoom/position when comparing the same page."""
         self.set_pixmap(pixmap_from_png(png), token)
 
-    def set_pixmap(self, pixmap: QtGui.QPixmap, token: object) -> None:
-        """Show detached image pixels; a changed token identifies a page turn."""
+    def set_pixmap(self, pixmap: PageImage, token: object) -> None:
+        """Fit a new page or preserve the same page's position and displayed size."""
         self._pdf_page = None
         same_page = token == self._token
         had_page = self._token is not None
         self.set_regions([])
         self.set_image_highlight(None)
-        center = self.mapToScene(self.viewport().rect().center())
+        origin = self.mapToScene(0, 0)
+        previous = self._bounds
+        previous_ratio = self._pixel_ratio
         self._original = pixmap
-        self._bounds = QtCore.QRectF(0, 0, pixmap.width(), pixmap.height())
-        self._mipmaps = {0: pixmap}
+        reference = pixmap.reference if isinstance(pixmap, PdfFrame) else None
+        self._pixel_ratio = self.devicePixelRatioF() if reference else 1.0
+        if isinstance(pixmap, PdfFrame):
+            factor = self.logicalDpiX() / 72
+            width, height = reference or (pixmap.points[0] * factor, pixmap.points[1] * factor)
+            self._mipmaps.clear()
+        else:
+            width, height = pixmap.width(), pixmap.height()
+            self._mipmaps = {0: pixmap}
+        self._bounds = QtCore.QRectF(0, 0, width, height)
         self._level = 0
-        self._item.setTransform(QtGui.QTransform())
-        self._item.setPixmap(pixmap)
+        self._item.setTransform(QtGui.QTransform.fromScale(width / pixmap.width(), height / pixmap.height())
+                                if isinstance(pixmap, PdfFrame) else QtGui.QTransform())
+        self._item.set_frame(pixmap)
+        self._clear_peek()
         self._scene.setSceneRect(self._bounds)
         self._token = token
         if not same_page and self.auto_fit:
@@ -114,17 +143,23 @@ class PageViewer(QtWidgets.QGraphicsView):
         if self.mode != ViewMode.FREE:
             self._fit()
         elif same_page:
-            self.centerOn(center)
+            if previous != self._bounds and not previous.isEmpty() and not self._bounds.isEmpty():
+                self.scale(previous.width() / width, previous.width() / width)
+                anchor = QtCore.QPointF(origin.x() * width / previous.width(), origin.y() * height / previous.height())
+                offset = self.mapToScene(0, 0) - anchor
+                self.translate(offset.x(), offset.y())
         else:
+            self.scale(previous_ratio / self._pixel_ratio, previous_ratio / self._pixel_ratio)
             self.centerOn(self._bounds.center())
         self._report()
 
-    def set_pdf_page(self, pixmap: QtGui.QPixmap, source: Path, number: int, entry: Path, password: str,
-                     *, source_number: int | None = None, token: object = None) -> None:
-        """Bind source extraction to this frame, including any session-to-source page mapping."""
-        self.set_pixmap(pixmap, (str(source), number) if token is None else token)
+    def set_pdf_page(self, pixmap: PageImage, source: Path, number: int, entry: Path, password: str,
+                     *, source_number: int | None = None, token: object = None,
+                     comparison: PageImage | None = None) -> None:
+        """Show an optional comparison without changing the PDF or pixels used for saving."""
+        self.set_pixmap(pixmap if comparison is None else comparison, (str(source), number) if token is None else token)
         self._pdf_page = DisplayedPage(source, number, number if source_number is None else source_number,
-                                       entry, password)
+                                       entry, password, pixmap)
 
     def bind_source_replacement(self, runner: JobRunner, reload: Callable[[Path], None], *,
                                 timer: QtCore.QTimer | None = None,
@@ -148,8 +183,11 @@ class PageViewer(QtWidgets.QGraphicsView):
 
     def clear(self) -> None:
         """Remove the displayed page when a new document is adopted."""
-        self._item.setPixmap(QtGui.QPixmap())
+        self._invert_original = False
         self._original = QtGui.QPixmap()
+        self._item.set_frame(self._original)
+        self._clear_peek()
+        self._pixel_ratio = 1.0
         self._bounds = QtCore.QRectF()
         self._mipmaps.clear()
         self._scene.setSceneRect(QtCore.QRectF())
@@ -158,8 +196,9 @@ class PageViewer(QtWidgets.QGraphicsView):
         self.set_regions([])
         self.set_image_highlight(None)
 
-    def set_regions(self, rectangles: list[tuple[float, float, float, float]]) -> None:
-        """Replace normalized red overlays without changing the page pixels or PDF.
+    def set_regions(self, rectangles: list[tuple[float, float, float, float]],
+                    styles: tuple[RegionStyle, ...] = ()) -> None:
+        """Replace normalized overlays using the host's colors, defaulting to red.
 
         Coordinates use the displayed page's top-left origin with x/y in [0, 1].
         Cosmetic pens retain a readable width at any zoom. Empty input hides boxes.
@@ -167,18 +206,26 @@ class PageViewer(QtWidgets.QGraphicsView):
         for item in self._region_items:
             self._scene.removeItem(item)
         self._region_items.clear()
-        pen = QtGui.QPen(QtGui.QColor("red"), 1.5)
-        pen.setCosmetic(True)
-        for x0, y0, x1, y1 in rectangles:
+        pens: dict[tuple[str, bool], QtGui.QPen] = {}
+        for index, (x0, y0, x1, y1) in enumerate(rectangles):
+            style = styles[index] if index < len(styles) else RegionStyle()
+            key = (style.color, style.dashed)
+            if key not in pens:
+                pen = QtGui.QPen(QtGui.QColor(style.color), 1.5)
+                pen.setCosmetic(True)
+                if style.dashed:
+                    pen.setStyle(QtCore.Qt.PenStyle.DashLine)
+                pens[key] = pen
             rect = QtCore.QRectF(x0 * self._bounds.width(), y0 * self._bounds.height(),
                                 (x1 - x0) * self._bounds.width(), (y1 - y0) * self._bounds.height())
-            item = self._scene.addRect(rect, pen)
+            item = self._scene.addRect(rect, pens[key])
+            item.setToolTip(style.tooltip)
             item.setZValue(1)
             item.setAcceptedMouseButtons(QtCore.Qt.MouseButton.NoButton)
             self._region_items.append(item)
 
     def set_image_highlight(self, bounds: tuple[float, float, float, float] | None) -> None:
-        """Outline one displayed image in blue, independently of red region boxes."""
+        """Outline one displayed image in blue, independently of region boxes."""
         if self._image_highlight is not None:
             self._scene.removeItem(self._image_highlight)
             self._image_highlight = None
@@ -198,7 +245,7 @@ class PageViewer(QtWidgets.QGraphicsView):
         if not math.isfinite(percent):
             raise ValueError("Zoom must be finite.")
         center = self.mapToScene(self.viewport().rect().center())
-        factor = min(MAX_SCALE, max(MIN_SCALE, percent / 100))
+        factor = min(MAX_SCALE, max(MIN_SCALE, percent / 100)) / self._pixel_ratio
         self.mode = ViewMode.FREE
         self.resetTransform()
         self.scale(factor, factor)
@@ -216,17 +263,86 @@ class PageViewer(QtWidgets.QGraphicsView):
         self._fit()
 
     def actual_pixels(self) -> None:
-        """Use one image pixel per Qt logical view pixel, preserving the center."""
+        """Restore the current page's 100% reference, preserving the center."""
         self.set_zoom(100)
+
+    def zoom_to_image(self, bounds: tuple[float, float, float, float], page_pixels: int) -> None:
+        """Center a placement at its native density within the normal zoom limits."""
+        if self._bounds.isEmpty():
+            return
+        self.set_zoom(100 * page_pixels / (self._bounds.width() * self.devicePixelRatioF() / self._pixel_ratio))
+        x0, y0, x1, y1 = bounds
+        self.centerOn((x0 + x1) * .5 * self._bounds.width(), (y0 + y1) * .5 * self._bounds.height())
+        self.setFocus()
+
+    def bind_original(self, control: QtWidgets.QCheckBox, refresh: Callable[[], None]) -> None:
+        """Request the current processing settings while Space overrides Show original."""
+        self._original_control = control
+        self.setToolTip(self.toolTip() + " Hold Space to switch between the original and the result.")
+        control.toggled.connect(self._hide_peek)
+        self.previewRequested.connect(refresh)
+
+    @property
+    def showing_original(self) -> bool:
+        """Return the original setting for preview jobs, without editing the saved preference."""
+        return self._original_control is not None and self._original_control.isChecked() != self._invert_original
+
+    def _clear_peek(self) -> None:
+        if self._peek is not None:
+            self._scene.removeItem(self._peek)
+            self._peek = None
+
+    def _hide_peek(self) -> None:
+        if self._peek is not None:
+            self._peek.hide()
+        if self._invert_original:
+            self._invert_original = False
+            self.previewRequested.emit()
+
+    def _show_peek(self) -> None:
+        control = self._original_control
+        frame = self._original.comparison() if isinstance(self._original, PdfFrame) else None
+        if control is not None and (control.isChecked() or frame is None):
+            # Only the host can apply the latest settings or fetch a missing source.
+            if not self._invert_original:
+                self._invert_original = True
+                self.previewRequested.emit()
+            return
+        if frame is None:
+            return
+        if self._peek is None:
+            self._peek = PageItem()
+            self._peek.set_frame(frame)
+            self._peek.setTransform(self._item.transform())
+            self._peek.setZValue(100)  # Cover crop guides, selection and region outlines.
+            self._peek.setAcceptedMouseButtons(QtCore.Qt.MouseButton.NoButton)
+            self._scene.addItem(self._peek)
+        self._peek.setTransformationMode(self._item.transformationMode())
+        self._peek.show()
 
     def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
         """Turn pages only for unmodified navigation keys focused on this viewer."""
+        if (event.key() == QtCore.Qt.Key.Key_Space and event.modifiers() == QtCore.Qt.KeyboardModifier.NoModifier
+                and not self._original.isNull()
+                and (isinstance(self._original, PdfFrame) or self._original_control is not None)):
+            if not event.isAutoRepeat():
+                self._show_peek()
+            event.accept()
+            return
         if step := page_key_step(event):
             if self.navigation_enabled:
                 self.pageStepRequested.emit(step)
             event.accept()
             return
         super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event: QtGui.QKeyEvent) -> None:
+        if event.key() == QtCore.Qt.Key.Key_Space and (self._peek is not None or self._invert_original):
+            if not event.isAutoRepeat():
+                self._hide_peek()
+            event.accept()
+            return
+        super().keyReleaseEvent(event)
 
     def _fit(self) -> None:
         rect = self._bounds
@@ -243,7 +359,7 @@ class PageViewer(QtWidgets.QGraphicsView):
         self._report()
 
     def _report(self) -> None:
-        scale = self.transform().m11()
+        scale = self.transform().m11() * self._pixel_ratio
         self._update_mipmap(scale)
         self.zoomChanged.emit(scale * 100)
 
@@ -256,10 +372,13 @@ class PageViewer(QtWidgets.QGraphicsView):
         """
         if self._original.isNull():
             return
-        # Both sides of the pixel inspection threshold use the original raster.
         mode = QtCore.Qt.TransformationMode
-        self._item.setTransformationMode(mode.FastTransformation if scale >= PIXELATED_SCALE
+        self._item.setTransformationMode(mode.FastTransformation if scale >= DETAIL_SCALE
                                          else mode.SmoothTransformation)
+        if self._peek is not None:
+            self._peek.setTransformationMode(self._item.transformationMode())
+        if isinstance(self._original, PdfFrame):
+            return
         level = min(6, max(0, math.floor(-math.log2(max(MIN_SCALE, scale)))))
         if level == self._level:
             return
@@ -269,26 +388,42 @@ class PageViewer(QtWidgets.QGraphicsView):
                 max(1, self._original.width() // factor), max(1, self._original.height() // factor),
                 QtCore.Qt.AspectRatioMode.IgnoreAspectRatio, QtCore.Qt.TransformationMode.SmoothTransformation)
         pixmap = self._mipmaps[level]
-        self._item.setPixmap(pixmap)
+        self._item.set_frame(pixmap)
         self._item.setTransform(QtGui.QTransform.fromScale(
-            self._original.width() / pixmap.width(), self._original.height() / pixmap.height()))
+            self._bounds.width() / pixmap.width(), self._bounds.height() / pixmap.height()))
         self._level = level
 
     def wheelEvent(self, event: QtGui.QWheelEvent) -> None:
         """Zoom at the cursor rather than using the wheel to turn pages."""
-        if self._item.pixmap().isNull():
+        if self._original.isNull():
             event.ignore()
             return
         self.mode = ViewMode.FREE
         before = self.mapToScene(event.position().toPoint())
         old_scale = self.transform().m11()
-        target = min(MAX_SCALE, max(MIN_SCALE, old_scale * ZOOM_STEP ** (event.angleDelta().y() / 120)))
+        zoom = old_scale * self._pixel_ratio * ZOOM_STEP ** (event.angleDelta().y() / 120)
+        target = min(MAX_SCALE, max(MIN_SCALE, zoom)) / self._pixel_ratio
         self.scale(target / old_scale, target / old_scale)
         after = self.mapToScene(event.position().toPoint())
         offset = after - before
         self.translate(offset.x(), offset.y())
         self._report()
         event.accept()
+
+    def event(self, event: QtCore.QEvent) -> bool:
+        """Keep image zoom in physical pixels when moving between screens."""
+        if event.type() in (QtCore.QEvent.Type.FocusOut, QtCore.QEvent.Type.WindowDeactivate, QtCore.QEvent.Type.Hide):
+            self._hide_peek()
+        result = super().event(event)
+        if (event.type() == QtCore.QEvent.Type.DevicePixelRatioChange
+                and isinstance(self._original, PdfFrame) and self._original.reference):
+            zoom = self.transform().m11() * self._pixel_ratio
+            self._pixel_ratio = self.devicePixelRatioF()
+            if self.mode == ViewMode.FREE:
+                self.set_zoom(zoom * 100)
+            else:
+                self._fit()
+        return result
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         """Refit automatically only while a fit mode is selected."""

@@ -16,23 +16,23 @@ actions, available during recognition pauses and from empty tree space.
 
 ## Workflow
 
-1. Open/drop a PDF, choose its physical TOC page range and click **Mark TOC**.
-   Each click replaces the previous TOC tasks with fresh tasks for that range,
-   resetting crops, rotations, page requirements, drafts, status and recognition
-   context. Existing bookmarks remain; removed TOC sources become manual entries.
-   **Clear TOC** beside **Mark TOC** removes all TOC tasks and recognition settings
-   while keeping existing bookmarks and the current page. It is disabled when
-   no TOC pages are marked or processing is active, including pauses.
+1. Open or drop a PDF and set the first and last physical TOC pages.
+   **Run TOC** reads those fields directly. Use **Mark TOC** only if you want
+   to preview the range or adjust the recognition boxes before starting.
+   Previewing a range opens its first page without sending a request.
+   Switching ranges preserves each page's crop, rotation, draft and progress.
+   **Clear TOC** removes all tasks, including those outside the preview, and
+   keeps the range, recognition prompt, bookmarks and current page.
    In **Pages**, select one page and toggle **This page is TOC** in its context
-   menu to mark/unmark just that page while preserving other tasks. The checkbox
-   follows the selected page and is disabled during processing, including pauses.
+   menu to include or exclude it. This updates the bounds. Gaps remain in effect
+   for preview and recognition until you change the bounds or clear the tasks.
    **Use current page** beside the first/last TOC page and first body PDF page
-   fills that field from the viewer. TOC bounds are applied only by **Mark TOC**;
-   the body-page button immediately updates the printed-to-physical mapping.
+   fills that field from the viewer. The body-page button immediately updates
+   the printed-to-physical mapping.
    With exactly one row selected in **Pages**, the right-click menu can set
    either TOC bound or the first body PDF page. The body action asks for that
    page's printed (logical) number before updating both mapping fields;
-   cancelling leaves the mapping unchanged. TOC bounds still require **Mark TOC**.
+   cancelling leaves the mapping unchanged.
    Each marked page gets a red recognition rectangle, initially the whole page.
    **Draw recognition box** enables dragging one replacement rectangle; uncheck
    it to pan. **Whole page** resets the crop; **Unmark** removes the recognition
@@ -56,7 +56,12 @@ actions, available during recognition pauses and from empty tree space.
    filter clears the old list without automatically sending a request.
    Cloud services and local Ollama/LM Studio servers use the same workflow.
    Set temperature, output-token limit, timeout and context-image limit as needed.
-   Add book-wide or current-page transcription requirements under **Recognition**.
+   Use **Recognition prompt** for instructions and corrections throughout the book.
+   **Close** leaves the prompt in the editor until you exit the
+   application. When another PDF opens successfully, choose **Keep** or
+   **Discard** if this text is nonempty. **Show Details** lets you review it
+   first. Drafts and conversation history are cleared when switching PDFs.
+   Reloading the open file keeps its prompt.
    By default, duplicate numeric/written ordinals for the same entry are simplified:
    `1. 第一条：xxx` becomes `1. xxx`. Different numbers, distinct hierarchy levels
    and meaningful title text are retained; explicit user requirements take priority.
@@ -69,7 +74,12 @@ actions, available during recognition pauses and from empty tree space.
    **Retry page** replaces that page's entries, preserving other pages and
    directory-page order. **Retry all** resends every marked page in order,
    ignoring pending-only mode. Both include explicit complete-replacement instructions
-   and the latest book-wide/current-page requirements.
+   and the latest recognition prompt.
+   **Add Cover** and **Add Table of Contents** are checked by default. On
+   successful completion, they add top-level bookmarks for PDF page 1 and the
+   first TOC page in the selected range, respectively. Both targets may be the same page.
+   Existing top-level bookmarks with matching names are kept without duplication.
+   **Add now** adds the selected bookmarks without running recognition.
    **Clear conversation before this run / retry** clears previous exchanges once,
    before the queue begins; leave it unchecked to retain the book's conversation.
    **Reset page labels after recognition**, off by default for each PDF, applies
@@ -78,8 +88,9 @@ actions, available during recognition pauses and from empty tree space.
    printed page mapping, and keeps other front-matter labels.
    Rerunning edited results asks before replacing them. While paused, you can
    browse pages and bookmarks without advancing the queue. Structural editing
-   stays locked. A problem pause lets you clarify the failed page and adjust
-   the API settings. Retry resumes with that page. Stop aborts an active request.
+   stays locked. You can edit instructions during a pause and adjust the API
+   settings after a failure. **Stop** aborts an active request. With pending-only
+   mode enabled, **Run TOC** starts a new run at the first unfinished page.
    See [completion and progress](../README.md#completion-and-progress).
    Page statuses use blue for pending, green for done/modified and red for errors
    or requests for information.
@@ -88,7 +99,10 @@ actions, available during recognition pauses and from empty tree space.
    until corrected/reapplied. Each entry's `page` in YAML means a printed page;
    the tree's target means a physical PDF page. Model issues and unreadable `null`
    pages must be resolved before that page's draft is applied. A negative printed page counts backward before 1,
-   with no page zero. Levels begin at 1 and cannot skip a level in the final tree.
+   with no page zero. If a draft skips a level, the editor attaches the entry
+   to its nearest preceding ancestor and keeps same-level entries together.
+   For example, levels 1, 2, 4, 4 become 1, 2, 3, 3. The draft remains intact.
+   Review the displayed tree before saving. Its actual depths are exported.
 6. **Save PDF…** writes the final bookmark tree and page labels. Page content,
    links, annotations and attachments are retained. Existing outline actions,
    destinations, styles and collapse states survive for unchanged entries and
@@ -113,25 +127,41 @@ errors:
   - {error_message: "Page number is cut off", location: "Introduction, right edge", needs: "Provide the printed page or a wider crop"}
 ```
 
-By default, a parent heading without a printed page number inherits its first
-following child's page within that section, including nested parent headings.
-Explicit user rules take priority (for example, child page minus two).
-Unresolved child pages still require clarification; sibling sections are not used.
+By default, a chapter without a printed page number inherits the page of its
+first following subsection within that chapter. A specific page supplied by the
+user takes precedence over a general rule, which takes precedence over this
+default. A chapter that remains unresolved must be reported with a null page
+and a request for clarification. The model must never borrow a sibling's page.
+
+For example, enter `Each chapter starts two pages before its first subsection.`
+or `Chapter 2 starts on printed page 22, physical PDF page 32.` With printed
+page 1 on PDF page 11, the latter gives YAML page 22 and a bookmark for PDF
+page 32. The request includes the body mapping and conversions for numbers
+in the prompt. The model is asked to flag conflicting references. The editor
+checks that each returned printed page maps to a retained PDF page.
 
 Use `errors: []` when all entries are reliable. Unresolved page numbers, uncertain
 titles/hierarchy, unreadable content and cropped-off entries must be reported,
 never guessed or silently omitted. A problem marks the source TOC page **needs
 information**, leaves its previous accepted bookmarks unchanged, and pauses the
 queue on that page. Connection, parsing and incomplete-response errors also pause.
-A warning opens; confirming it focuses **Information**, which displays each issue's
-location, description and requested clarification. Its inline answer editor shares
-the current page's requirements. **Retry & continue** (or the footer **Resume**)
-retries only the blocked page, then continues the original remaining queue after
-success. It preserves earlier results and conversation regardless of the clear-context
-checkbox. Another failure pauses again; no automatic paid retries occur.
-Progress counts successful pages, without counting failed attempts twice.
-Connection failures can be retried without typing an answer. **Stop** discards
-the remaining queue, retaining results and page instructions; use it before changing
+Use **Reply to the model** for a clarification about the blocked page. The
+warning dialog and **Information** share one editable reply. Closing the
+dialog keeps the reply and leaves recognition paused. Retrying sends the reply
+with the image and asks for the complete corrected page. Earlier replies to
+the same page remain available on further retries. Other pages receive no
+such instructions. Edit **Recognition prompt** for changes to the whole book.
+You can browse the PDF with the warning open. **Information** stays on the
+queued page and **Go to page** returns the preview to it. A manual pause
+opens **Information** for the next page once the current request finishes.
+
+**Retry & continue** or the footer **Resume** retries the blocked page and
+continues the original queue after success. A manual pause resumes at the next
+page. Both preserve earlier results and conversation regardless of the clear-context
+checkbox. Another failure pauses again and requires an explicit retry.
+Progress counts successful pages. Connection failures can be retried with an
+empty reply. **Stop** discards an unsent reply and keeps results and the full
+recognition prompt. Stop before changing
 the crop or manually correcting YAML. A response with partial entries and errors stays entirely in the
 draft until resolved. Failed/unfinished drafts block export until corrected,
 successfully retried or explicitly removed with **Unmark** (which keeps previously
@@ -143,9 +173,8 @@ newest first: physical source page, time, API/model settings, crop/rotation,
 body mapping, exact text prompt/context, raw reply and failure reason. No image
 payload or API key is logged. History is session-only, limited per page to ten
 records and roughly two million characters; very large records are truncated,
-while the latest full reply remains the draft until edited. **Add page information**
-focuses the inline editor in **Information**. Supply the missing details,
-then click **Retry & continue** while paused, or **Retry page** when idle.
+while the latest full reply remains the draft until edited. When idle, **Edit
+prompt** focuses **Recognition prompt**. Use **Retry page** to apply corrections.
 The retry includes the previous problem and new
 requirements, replacing only this page's entries in TOC order after success.
 Alternatively correct the YAML entries and clear resolved errors, then apply it.
@@ -198,7 +227,7 @@ Toolbar/right-click hierarchy actions include:
 Tooltips use the shared 250-logical-pixel popup; long words and URLs wrap too.
 
 **Clear bookmarks** clears the final tree, retaining drafts; **Undo** restores recent tree
-changes (up to 50, current session only). **Add Cover + TOC** is explicit. Recognition
+changes (up to 50, current session only). Recognition
 replaces original PDF bookmarks by default; check **Keep existing PDF bookmarks**
 to retain them alongside new entries.
 
@@ -216,8 +245,9 @@ per-source Save/Load behavior as other API settings. HTTP endpoints such as loca
 Ollama/LM Studio work without enabling this option. On Windows/macOS, `SSL_CERT_FILE` / `SSL_CERT_DIR`
 do not replace native trust; Linux follows the system OpenSSL CA locations,
 including its native environment overrides. Normal proxy routing is unchanged. Timeout remains
-in seconds, default 180. Recognition failures open a resizable dialog with complete,
-scrollable plain-text diagnostics and **Copy error**; Information retains the error.
+in seconds, default 180. Recognition failures open a resizable, non-modal dialog
+with complete, scrollable plain-text diagnostics and **Copy error**. **Information**
+retains the error.
 Error causes are not shortened, and submitted API keys are still redacted.
 LiteLLM uses bundled pricing metadata, does not load `.env`, and has message logging
 disabled. Stop cancels the HTTP operation; the queue advances only after cleanup.
@@ -329,6 +359,11 @@ No redirects are followed with credentials. Endpoint references:
 Each request adds one new cropped page image as an `image_url` data URL in the
 last user message. Previous requests and replies from the current book are
 included chronologically, including failed replies and their diagnostics.
+The first user message after the system instructions starts with the current
+**Recognition prompt** verbatim. The editor rebuilds this part of the conversation
+on each request. Editing or clearing it replaces the previous instructions
+without adding a change notification. The latest user message includes any
+reply for the blocked page. **Request / errors** keeps the request for review.
 The prompt explicitly restricts recognition to the last image and requests a
 complete replacement on retry. Latest requirements, accepted preceding entries
 and the current page's previous draft/problem help correct earlier answers.
@@ -403,7 +438,7 @@ unchanged, and **Save PDF…** writes the remaining pages. Page navigation, new
 bookmarks, TOC tasks and physical page fields use the new numbering immediately.
 Printed-page recognition and generated body labels retain gaps for deleted pages.
 Recognition targeting a removed printed page requires correction before acceptance.
-Retained TOC tasks keep their crops, drafts and requirements; deleted TOC tasks
+Retained TOC tasks keep their crops and drafts. Deleted TOC tasks
 are removed, while their surviving accepted bookmarks become manual entries.
 If deleting the body anchor leaves no positive printed body page, choose a new
 body mapping before recognition. Keeping numeric bookmark targets can leave
@@ -423,9 +458,9 @@ A pending action resumes only after a successful save.
 
 ## Preview performance
 
-Uncached pages render at 200 DPI with a 12-million-pixel cap. The [shared
-cache](../README.md#shared-modules) retains one rotation per page.
-Changing the crop reuses those pixels. If you turn several pages during a render,
+The [shared cache](../README.md#shared-modules) retains one rotation per page.
+Changing the crop only moves its outline. Copying or recognizing the crop
+renders the page on demand. If you turn several pages during a render,
 only the latest selection is displayed.
 
 ## Module ownership and checks

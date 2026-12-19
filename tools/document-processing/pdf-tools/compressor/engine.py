@@ -4,7 +4,6 @@ from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
 import hashlib
-from io import BytesIO
 import math
 import zlib
 
@@ -12,7 +11,7 @@ from PIL import Image
 import pymupdf
 from pymupdf import mupdf
 
-from ..common.image_stream import ImageStream, encode_bitonal
+from ..common.image_stream import ImageStream, encode_bitonal, jpeg_bytes
 from ..common.pdf_images import placement_dpi
 from ..common.task_control import TaskControl
 
@@ -103,13 +102,6 @@ def _mode(document: pymupdf.Document, xref: int, keys: set[str], codec: str) -> 
     return {"DeviceRGB": "RGB", "DeviceGray": "L"}.get(mupdf.pdf_to_name(space))
 
 
-def _jpeg_bytes(image: Image.Image, quality: int) -> bytes:
-    """Encode a gray or RGB JPEG using optimized Huffman tables."""
-    with BytesIO() as buffer:
-        image.save(buffer, format="JPEG", quality=quality, optimize=True)
-        return buffer.getvalue()
-
-
 def _rewrite_bitonal(document: pymupdf.Document, xref: int, obj: mupdf.PdfObj, codec: str) -> bool:
     """Compare lossless encodings at native resolution, including row padding."""
     width = mupdf.pdf_to_int(mupdf.pdf_dict_gets(obj, "Width"))
@@ -140,11 +132,11 @@ def _rewrite(document: pymupdf.Document, xref: int, pix: pymupdf.Pixmap, mode: s
     if resized:
         image = image.resize(size, Image.Resampling.LANCZOS)
     if jpeg:
-        encoded = _jpeg_bytes(image, quality)
+        encoded = jpeg_bytes(image, quality)
     else:
         encoded = zlib.compress(image.tobytes())
         if try_jpeg:
-            candidate = _jpeg_bytes(image, quality)
+            candidate = jpeg_bytes(image, quality)
             if len(candidate) <= JPEG_SIZE_FRACTION * min(len(encoded), old_size):
                 encoded = candidate
                 jpeg = True

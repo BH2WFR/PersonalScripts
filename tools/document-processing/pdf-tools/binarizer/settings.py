@@ -95,8 +95,6 @@ def _validate_settings(dpi: int, threshold: int, workers: int, processing: _Proc
     if not isinstance(processing.upscale, int) or not 1 <= processing.upscale <= MAX_UPSCALE:
         raise ValueError(f"Upscaling must be an integer from 1 to {MAX_UPSCALE}.")
     regions._validate(processing.regions)
-    if processing.regions.clean_background and processing.mode is not _BinarizeMode.SAUVOLA:
-        raise ValueError("Background cleanup requires Sauvola mode; repeat setup to change the mode or disable cleanup.")
 
 
 

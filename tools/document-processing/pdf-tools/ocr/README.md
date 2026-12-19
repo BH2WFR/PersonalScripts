@@ -4,13 +4,22 @@ The [shared preview](../README.md#preview-toolbar) shows the original or a
 colored OCR overlay alongside a read-only text tab. **Try OCR on this page**
 previews recognition without creating a savable working copy.
 **Run OCR** adds text and applies page deskew when enabled in **Layout**.
-**Deskew** rotates included pages using their text geometry. **Clear OCR** removes the hidden text.
+**Deskew** rotates included pages without adding a text layer. It uses existing
+text geometry when available. For scans without usable text it reuses cached
+recognition or runs OCR, unless **Keep OCR layer** is active. Manual angles
+bypass recognition during **Deskew**. Previewing a page never starts OCR.
+**Clear OCR** removes the hidden text.
 In **Layout**, **Set PDF page rotation to 0°** moves the stored 90°, 180° or 270° rotation
 into the coordinates of the page contents. It keeps the scan and searchable text aligned
 and retains the original image streams. Ignored pages keep their rotation.
 This action can fix sideways selection in readers such as Readest.
-After a document edit the preview shows the working copy. **Save PDF…**
-publishes that copy using the [shared save policy](../README.md#shared-modules).
+After an edit the preview shows the working copy. **Show original** displays
+the input page before all edits, including applied deskew. Hold **Space**
+over the focused preview to compare the two views at the same zoom and position.
+**Show original** affects only the preview. **Save PDF…** and single-page
+PDF or image exports use the same result in either view.
+Saving to another file keeps the comparison available. Reopening a PDF or
+replacing the input sets a new original. See the [shared save policy](../README.md#shared-modules).
 
 Settings are grouped into **OCR** (ignored pages, languages and recognition),
 **Layout** (tiles, text anchors and page deskew), **Preprocess** (input-only image cleanup),
@@ -169,23 +178,51 @@ Clearing removes invisible or fully transparent text from every page, including 
 Visible text, images and annotations retain their positions. Save the cleaned copy directly
 or run new OCR on the included pages. Visible native text is masked during recognition.
 
-**Deskew pages from text lines** is off by default. The estimated angle uses neighboring
+**Deskew pages from text and borders** is off by default. The estimated angle uses neighboring
 body lines of similar size and orientation. When there are too few long lines, an aligned
 column of at least 12 distinct short rows spanning a fifth of the page can supply the angle,
 as on a contents page. Both estimates use text positions on the page and work without PDF bookmarks.
 Isolated labels and text in detected grids or illustrations are excluded by default.
 Page rules and hollow frames around paragraphs leave the enclosed text
 eligible for deskew.
-Pages with insufficient agreement are left in place.
-The estimate depends on the tilt encoded in the OCR geometry. Existing layers with perfectly
-horizontal baselines cannot describe the actual tilt of a scan.
-**Transform page objects** applies one matrix to the scan, text, drawings and annotations.
-**Rebuild scan** rotates a supersampled render and downsamples it, retaining color or grayscale.
-The intermediate render is limited to 32 megapixels. Binarization is optional.
+Pages with insufficient agreement are left in place. For long lines with
+enough visible characters, the estimator also measures the ink inside each
+text line. This refines rounded OCR angles and balances slightly different
+slopes across the page. For sparse text, short captions or text concentrated
+in a narrow band, the estimator checks long rules in the top and bottom
+quarters. If they slope in opposite directions, the text must confirm the
+net direction before the page rotates. A single rotation cannot straighten
+curved lines.
+
+When a scan has some recognized text but too few aligned lines, the
+estimator checks for at least three long borders spanning the top and
+bottom quarters or at least five distinct borders in each of two columns
+spanning 40% of the page height. Both edges of a stroke count once. A
+single box or header cannot trigger a correction. Border-only estimates
+are limited to 3° of tilt and 0.3° of variation, or tighter user limits.
+
+**Transform page objects** is the default every time PDF OCR opens. It moves
+the original images, text, drawings and annotations together without decoding
+and re-encoding the image streams.
+
+**Rebuild scan** applies the rotation to the main scan's pixels at the original
+resolution. It preserves the color space, bit depth and compression method.
+Protected crops rotate as objects and retain their original encoded data.
+JPEG re-encoding can lose detail even with the same quantization tables.
+Rebuild applies only to the current session. The former **Binarize rebuilt
+image** setting is ignored. Use [PDF Binarizer](../binarizer/README.md) for
+intentional conversion.
+
+The preview and completion dialog report object rotation when the original
+format cannot be rebuilt safely. This includes unsupported filters, masked
+or ambiguous backgrounds and scans above 32 megapixels. Supported backgrounds
+include one-bit Flate and CCITT Group 4 scans (also wrapped in Flate), and
+eight-bit grayscale or RGB scans with plain Flate or JPEG compression.
+
 **Shift content to reduce clipping** translates significant ink toward the fixed page bounds,
 discounting isolated specks. Ignored pages are skipped by deskew and OCR.
 
-**Advanced deskew** controls which text contributes to the angle. The default
+**Advanced deskew** controls which lines contribute to the angle. The default
 minimum is three supporting lines. Lines more than 12° from horizontal or
 vertical are ignored. At least 65% of the eligible line length in the dominant
 direction must fall within 0.7° of the weighted median. Corrections smaller
@@ -193,7 +230,8 @@ than 0.05° are skipped. Turn off **Exclude tables and figures** to let text
 inside those regions contribute.
 
 **Show deskew analysis** replaces the recognition overlay with green lines
-through supporting text and dashed orange outlines around excluded areas.
+through supporting text or along borders used in its place. Dashed orange
+outlines mark regions excluded from text analysis.
 For an image-only page, run **Try OCR on this page** first. An existing text
 layer can supply the lines directly. Analysis marks appear only in the preview.
 
@@ -294,7 +332,8 @@ and the line height tolerance.
 line between its detected endpoints. This keeps the fewest positioning commands;
 individual glyphs in an irregularly spaced line can drift. **Adaptive** corrects
 accumulated drift, and **Precise positions** adjusts toward each detected token
-start. Forward adjustments are limited to avoid synthetic spaces on copy.
+start. Both modes include spacing adjustments when fitting the line to its
+detected endpoints. Forward adjustments are limited to avoid synthetic spaces on copy.
 Changing any of these export settings reuses cached OCR. The colored preview
 shows the text at its detection anchors. Blue outlines mark multi-line text
 blocks, teal outlines mark single lines and purple outlines mark table rows.
@@ -337,6 +376,8 @@ and `preprocessing.py` owns input cleanup; `models.py` owns the trusted registry
 download/checksum/storage logic, `model_dialog.py` owns model management, and
 `anchor_font.py` supplies the invisible Unicode font. `text_layout.py` groups
 detected lines for selection and copying;
+`deskew.py` estimates angles, `page_transform.py` moves page objects and
+`scan.py` handles format-preserving pixel rotation.
 `engine.py` owns masking/coordinate mapping/text insertion; `worker.py` owns source
 and result lifetimes; `panel.py` and `app.py` own GUI state. Check with
 `python -m unittest discover -s test -p "test_pdf_ocr*.py"`.

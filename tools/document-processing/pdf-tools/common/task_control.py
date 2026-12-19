@@ -46,7 +46,7 @@ class TaskControl:
 
     def save(self, document: "pymupdf.Document", output: Path, source: Path, *,
              compact: bool = True, overwrite: bool = False, preserve_pdfa: bool = False,
-             protection: PdfProtection | None = None) -> None:
+             protection: PdfProtection | None = None, deflate: bool = True) -> None:
         """Save privately, check Stop after MuPDF returns, then publish safely."""
         if output.resolve() == source.resolve() or (output.exists() and output.samefile(source)):
             raise FileExistsError("The source PDF cannot be overwritten.")
@@ -58,7 +58,7 @@ class TaskControl:
             self.progress({"kind": "progress", "stage": "Writing PDF..."})
             self.checkpoint()
             Pdf.save_new(document, staged, compact=compact, preserve_pdfa=preserve_pdfa,
-                         protection=protection)
+                         protection=protection, deflate=deflate)
             publish(staged, output, self.cancel, overwrite, self.checkpoint)
 
 

@@ -1,6 +1,7 @@
 """Coordinate page previews, profile edits and the last successful PDF conversion."""
 
 import base64
+from dataclasses import replace
 from enum import StrEnum
 from pathlib import Path
 import sys
@@ -24,7 +25,7 @@ from ..common.range_input import PageRangeDialog
 from ..common.pdf_images import ImageElement
 from ..common.protocol import Json
 from ..common.preview_buffer import PreviewBuffer
-from ..common.viewer import pixmap_from_png
+from ..common.viewer import RegionStyle, pixmap_from_png
 from .preview_cache import PreviewCache, PreviewFrame, PreviewState, Rectangle
 from .project import BUILTIN_IDS, DEFAULT_ID, SKIP_ID, Config, Project
 from .settings import MAX_WORKERS
@@ -87,6 +88,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self._inflight_preview: PreviewState | None = None
         self.preview_cache = PreviewCache()
         self._region_boxes: list[tuple[float, float, float, float]] = []
+        self._region_styles: tuple[RegionStyle, ...] = ()
         self._regions_available = False
         self._elevated = sys.platform == "win32" and System.is_elevated()
         self.runner = EditorJobs(entry, self, refresh=self._refresh_enabled, completed=self._completed)
@@ -137,20 +139,27 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self.output_tab = self._build_output()
         self.settings.addTab(self.output_tab, "Output")
         self.toolbar.bind_viewer(self.viewer)
+        self.toolbar.zoom.setToolTip("100% matches the largest displayed image to physical screen pixels. "
+                                     "Pages without images use the export raster as their reference.")
         self.viewer.bind_source_replacement(self.runner, self._reload_source,
                                             timer=self.preview_timer, ready=lambda: not self.dirty)
         self.toolbar.stepRequested.connect(self._step_page)
         self.toolbar.pageRequested.connect(lambda page: self.go_page(page - 1))
         self.toolbar.auto_fit.toggled.connect(self._auto_fit_changed)
         self.original = QtWidgets.QCheckBox("Show original")
+        self.viewer.bind_original(self.original, lambda: self._schedule_preview(0))
         self.original.toggled.connect(self._original_changed)
-        self.show_regions = QtWidgets.QCheckBox("Red boxes")
-        self.show_regions.setToolTip("Overlay detected image regions; exported PDFs never include these boxes")
+        self.show_regions = QtWidgets.QCheckBox("Region boxes")
+        self.show_regions.setChecked(Project.show_regions)
+        self.show_regions.setToolTip("Red · pictures\nGreen · colored text\nPurple · shaded text\n"
+                                     "Dashed orange · uncertain shaded text\nBlue · selected image\n"
+                                     "Hover over a region for its preview encoding. Outlines are not exported.")
         self.show_regions.toggled.connect(self._show_regions_changed)
         self.tool_toolbar.addWidget(self.original)
         self.tool_toolbar.addWidget(self.show_regions)
         self.navigation.pageRequested.connect(self.go_page)
         self.navigation.imageSelected.connect(self.viewer.set_image_highlight)
+        self.navigation.nativePixelsRequested.connect(self.viewer.zoom_to_image)
         self.content.setStretchFactor(0, 1)
         self.content.setSizes([720, 240])
         if self._elevated:
@@ -505,6 +514,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self._displayed_page = self._inflight_preview = None
         self._original_warning = False
         self._region_boxes = []
+        self._region_styles = ()
         self._regions_available = False
         self._preview_revision += 1
         old = self.takeCentralWidget()
@@ -519,9 +529,11 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         identity = self.project.assignments[self.project.current_page]
         if identity == SKIP_ID:
             return
+        old = self.project.profiles[identity].config
         self.project.profiles[identity].config = config
         self._settings_edited()
-        self._profile_changed_preview()
+        if old.preview_key() != config.preview_key():
+            self._profile_changed_preview()
 
     def _output_changed(self) -> None:
         if self._loading or self.runner.blocks_editing or self.project is None:
@@ -598,8 +610,8 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         if self._loading or self.project is None:
             return
         self.project.show_regions = checked
-        self.viewer.set_regions(self._region_boxes if checked else [])
-        if checked and not self._regions_available:
+        self.viewer.set_regions(self._region_boxes if checked else [], self._region_styles)
+        if self.project.region_boxes_active and not self._regions_available:
             self._schedule_preview(0)
 
     def _profile_changed_preview(self) -> None:
@@ -618,6 +630,13 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
                                 else "Showing the original page. The processing changes are not displayed." if warning
                                 else "Show the unprocessed source page")
 
+    def _preview_project(self) -> Project:
+        """Keep temporary comparison independent of saved settings and exports."""
+        assert self.project is not None
+        if self.project.show_original != self.viewer.showing_original:
+            return replace(self.project, show_original=self.viewer.showing_original)
+        return self.project
+
     def _schedule_preview(self, delay: int = PREVIEW_DELAY_MS) -> None:
         if self.project is None or not self.settings.valid:
             return
@@ -625,13 +644,14 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
         self.save_shown_page.setEnabled(False)
         self._preview_revision += 1
         self.preview_timer.stop()
-        state = PreviewState.from_project(self.project)
+        state = PreviewState.from_project(self._preview_project())
         if not self.runner.blocks_editing and (frame := self.preview_cache.get(state)) is not None:
             self._preview_requested = False
             self._display_preview(frame, cached=True)
             return
         self._regions_available = False
         self._region_boxes = []
+        self._region_styles = ()
         self.viewer.set_regions([])
         self.navigation.load_images(())
         if not self.runner.busy:
@@ -644,11 +664,12 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
             return
         self.preview_timer.stop()
         self._preview_requested = False
-        self._inflight_preview = PreviewState.from_project(self.project)
+        project = self._preview_project()
+        self._inflight_preview = PreviewState.from_project(project)
         self._operation = Operation.PREVIEW
         self.status.setText(f"Rendering page {self.project.current_page + 1}...")
         try:
-            self.runner.start({"operation": self._operation.value, "path": str(self.project.source), "project": self.project.to_data(),
+            self.runner.start({"operation": self._operation.value, "path": str(project.source), "project": project.to_data(),
                                "password": self.password, "revision": self._preview_revision,
                                "pixel_buffer": self.preview_buffer.name})
         except OSError as exc:
@@ -661,7 +682,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
     def _display_preview(self, frame: PreviewFrame, *, cached: bool = False) -> None:
         if self.project is None:
             return
-        state = PreviewState.from_project(self.project)
+        state = PreviewState.from_project(self._preview_project())
         self.viewer.set_pdf_page(frame.pixmap, self.project.source, state.page + 1, self.runner.entry,
                                  self.password, token=(str(self.project.source), state.page))
         self.save_shown_page.setEnabled(not self.runner.busy and self.settings.valid)
@@ -669,7 +690,8 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
                                     preview_pixels=(frame.pixmap.width(), frame.pixmap.height()))
         self._regions_available = frame.matches_regions(state)
         self._region_boxes = list(frame.regions) if self._regions_available else []
-        self.viewer.set_regions(self._region_boxes if state.show_regions else [])
+        self._region_styles = frame.region_styles if self._regions_available else ()
+        self.viewer.set_regions(self._region_boxes if state.show_regions else [], self._region_styles)
         self._displayed_page = state.page
         profile = self.project.profiles[self.project.assignments[state.page]]
         mode = "Original" if state.original else "Processed"
@@ -746,28 +768,39 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
             self._adopt(message)
         elif kind == "preview" and self.project is not None:
             try:
-                if message.get("revision") != self._preview_revision:
-                    self._resume_preview()
-                    return
                 state = self._inflight_preview
+                stale = message.get("revision") != self._preview_revision
+                if stale:
+                    # A short Space press may finish processing after the user has released it.
+                    current = PreviewState.from_project(self._preview_project())
+                    if state is None or state.original or replace(state, original=True) != current:
+                        self._resume_preview()
+                        return
                 if state is None or int(cast(int, message["page"])) != state.page:
                     raise ValueError("The preview worker returned an unexpected page.")
                 if message.get("pixel_buffer"):
-                    pixmap = self.preview_buffer.read(int(cast(int, message["width"])), int(cast(int, message["height"])))
+                    pixmap = self.preview_buffer.read_frame(message)
                 else:
                     pixmap = pixmap_from_png(base64.b64decode(str(message["png"])))
                 boxes = tuple(cast(Rectangle, tuple(float(value) for value in row))
                               for row in cast(list[list[float]], message.get("regions", [])))
-                images = tuple(ImageElement.from_data(row) for row in
-                               cast(list[dict[str, object]], message.get("images", [])))
+
+                def images(key: str) -> tuple[ImageElement, ...]:
+                    return tuple(ImageElement.from_data(row) for row in
+                                 cast(list[dict[str, object]], message.get(key, [])))
+
                 page_size = tuple(float(value) for value in cast(list[float], message["page_size"]))
                 if len(page_size) != 2 or any(value <= 0 for value in page_size):
                     raise ValueError("The preview worker returned an invalid page size.")
                 frame = PreviewFrame(state, pixmap, boxes, bool(message.get("regions_available", False)),
-                                     images, cast(tuple[float, float], page_size))
+                                     images("images"), cast(tuple[float, float], page_size), images("original_images"),
+                                     tuple(RegionStyle(str(color), str(label), bool(dashed))
+                                           for color, label, dashed in cast(list[list[object]],
+                                                                            message.get("region_styles", []))))
                 self.preview_cache.put(frame)
                 self._inflight_preview = None
-                self._display_preview(frame)
+                if not stale:
+                    self._display_preview(frame)
             except (ValueError, KeyError) as exc:
                 self._error(str(exc))
         elif kind == "binarized":
@@ -803,7 +836,7 @@ class BinarizeWindow(QtWidgets.QMainWindow, Ui_BinarizeWindow):
             self.status.setText("Conversion cancelled." if operation == Operation.BINARIZE else "Save cancelled.")
         elif kind == "error":
             if (operation == Operation.PREVIEW and self.project is not None
-                    and self._inflight_preview != PreviewState.from_project(self.project)):
+                    and self._inflight_preview != PreviewState.from_project(self._preview_project())):
                 self._inflight_preview = None
                 self._resume_preview()
                 return

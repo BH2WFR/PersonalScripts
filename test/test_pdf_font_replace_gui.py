@@ -476,6 +476,11 @@ class FontGuiTests(unittest.TestCase):
         self.settled(window)
         self.assertEqual(window.viewer._original.toImage(), original)
         with patch.object(window.runner, "start", wraps=window.runner.start) as start:
+            QtTest.QTest.keyPress(window.viewer, QtCore.Qt.Key.Key_Space)
+            self.assertTrue(window.raw.isChecked())
+            self.assertEqual(window.viewer._original.toImage(), red)
+            QtTest.QTest.keyRelease(window.viewer, QtCore.Qt.Key.Key_Space)
+            self.assertEqual(window.viewer._original.toImage(), original)
             window.raw.setChecked(False)
             self.assertEqual(start.call_count, 0)
             self.assertEqual(window.viewer._original.toImage(), red)

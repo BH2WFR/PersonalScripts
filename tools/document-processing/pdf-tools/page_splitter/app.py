@@ -16,7 +16,7 @@ from ..common.jobs import EditorJobs
 from ..common.page_toolbar import set_preview_tab_order
 from ..common.task_buttons import TaskButtons
 from ..common.page_cache import PageCache, pixmap_bytes
-from ..common.preview_buffer import PreviewBuffer
+from ..common.preview_buffer import PageImage, PreviewBuffer
 from ..common.protocol import Json
 from ..common.tooltips import TooltipFilter
 from .model import Axis, Box, PageOverride, Settings, page_boxes, move_divider
@@ -31,7 +31,7 @@ STATUS_CUSTOM = "特殊处理"
 class CachedPage:
     """An original raster plus displayed page dimensions in PDF points."""
 
-    pixmap: QtGui.QPixmap
+    pixmap: PageImage
     width: float
     height: float
 
@@ -396,7 +396,7 @@ class SplitWindow(QtWidgets.QMainWindow, Ui_SplitWindow):
             if message.get("page") != self.current_page:
                 self._schedule_preview()
                 return
-            pixmap = self.preview_buffer.read(int(cast(int, message["width"])), int(cast(int, message["height"])))
+            pixmap = self.preview_buffer.read_frame(message)
             cached = CachedPage(pixmap, float(cast(float, message["page_width"])), float(cast(float, message["page_height"])))
             self.cache.put(self.current_page, cached)
             self._show(cached, reset_selection=True)

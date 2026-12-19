@@ -246,14 +246,16 @@ class _Engine:
         threshold: Fixed cutoff; unused in Sauvola mode.
         processing: Immutable image settings and the vector-color toggle.
         workers: Maximum simultaneous Pillow encoders. MuPDF stays on this thread.
+        optimize_crops: Compare lossless predictors for palette and packed gray crops.
 
     close() must run even on cancellation to release workers and image buffers.
     """
 
     def __init__(self, document: pymupdf.Document, dpi: int, threshold: int,
-                 processing: _Processing, workers: int) -> None:
+                 processing: _Processing, workers: int, *, optimize_crops: bool = True) -> None:
         self.document, self.dpi, self.threshold, self.processing = document, dpi, threshold, processing
         self.workers = workers
+        self.optimize_crops = optimize_crops
         self.executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="pdf-encode")
         self.pending: deque[_Job] = deque()
         self.cache: dict[_ImageKey, tuple[int, tuple[regions._Region, ...] | None]] = {}
@@ -344,7 +346,7 @@ class _Engine:
         image, mask = _render_image(document, xref, width, height, sampling, self.processing.regions.active)
         try:
             future = self.executor.submit(raster._encode_page, image, dpi, self.threshold,
-                                          self.processing, overrides)
+                                          self.processing, overrides, optimize_crops=self.optimize_crops)
         except BaseException:
             image.close()
             if mask is not None:

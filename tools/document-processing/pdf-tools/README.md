@@ -1,12 +1,12 @@
 # PDF desktop tools
 
-The eight PDF applications use two window layouts. This guide defines their
+The nine PDF applications use two window layouts. This guide defines their
 shared interaction rules. Tool guides cover processing settings and output fidelity.
 
 | Workflow | Tools | Primary action |
 | --- | --- | --- |
 | File list | [Compressor](#compression), [decryptor](#decryption) | Process checked files or the entire list |
-| Single PDF, working copy | [Binarizer](binarizer/README.md), [OCR](ocr/README.md) | Process the document, review it, then save |
+| Single PDF, working copy | [Binarizer](binarizer/README.md), [OCR](ocr/README.md), [Rasterizer](rasterizer/README.md) | Process the document, review it, then save |
 | Single PDF, direct save | [Bookmarks](bookmark_editor/README.md), [font replacement](font_replacer/README.md), [page splitting](page_splitter/README.md), [metadata](#metadata) | Review edits or settings, then save the PDF |
 
 ## Completion and progress
@@ -46,7 +46,7 @@ available on all platforms and shows the current file's stage during a batch.
 Use **Open PDF**, **Close** where available and **Save PDF…** with
 `configure_pdf_buttons`. The title follows `Tool Name - File Name` while a PDF
 is open. Closing or replacing the document must account for unsaved changes.
-The metadata editor uses property tabs. The other five editors share a page
+The metadata editor uses property tabs. The other six editors share a page
 preview between tool settings and the page/bookmark navigator.
 
 ### Preview toolbar
@@ -60,14 +60,22 @@ in this order. Put tool-specific options in the tool's own controller and
 - Enter or leaving an input commits its value. Wheel zoom follows the pointer.
   Drag to pan. Auto fit fits each new page. Disable it to keep the zoom when
   turning pages. Comparing views of one page keeps the current position.
-- At 100%, one preview pixel occupies one Qt logical pixel. At 200% and above,
-  [`PageViewer`](common/viewer.py) uses nearest-neighbor scaling to show sharp
-  pixel edges. Lower zoom levels use smooth scaling. Zoom only changes the view.
+- With the preview focused, hold **Space** to see the original page. If
+  **Show original** is checked, hold **Space** to see the processed result
+  instead. Releasing the key or moving focus restores the selected view.
+  The checkbox and processing settings stay unchanged.
+- [`PageViewer`](common/viewer.py) redraws the visible PDF region at the
+  display resolution. Text and paths stay sharp at any zoom. Each image keeps
+  its placement and pixel dimensions. Image smoothing stops at 100%.
+- At 100%, Bookmark Editor, Font Replacer and Page Splitter size PDF points
+  using Qt's logical screen DPI (72 points per inch). [Binarizer](binarizer/README.md#profiles-and-previews)
+  uses the main scan, Rasterizer uses the encoded page image and OCR uses its recognition input resolution, mapping
+  one image pixel to one physical display pixel.
 - In the viewer or **Pages**, PgUp/Left/Up and PgDn/Right/Down turn pages.
   Ctrl/Shift selects multiple rows without starting another preview.
   Focused settings and text editors retain their own shortcuts.
 - Right-click to extract the source page with text and vectors or use the full
-  preview raster for image PDF, PNG or clipboard output. Image PDFs retain the
+  page rendered on demand for image PDF, PNG or clipboard output. Image PDFs retain the
   paper size. Zoom, pan and guide overlays do not affect these outputs.
 - [Page ranges](common/range_input.py) accept expressions such as `1,2,4-10`.
   **Odd** and **Even** filter physical page numbers with `|odd` and `|even`.
@@ -100,7 +108,7 @@ largest placement, including compatible ICC profiles. Lower-resolution images
 keep their dimensions. Masked, inline and unsupported images retain their
 encoding. JPEGs use the selected quality.
 
-The binarizer and compressor share a [one-bit image encoder](common/image_stream.py).
+The binarizer, rasterizer and compressor share a [one-bit image encoder](common/image_stream.py).
 By default it compares packed Flate, CCITT Group 4 and Group 4 wrapped in Flate,
 including filter overhead. The [binarizer profile](binarizer/README.md#image-settings)
 can specify an encoding and Flate level. Pillow builds without libtiff use
@@ -152,11 +160,17 @@ tool's engine. Keep worker code independent of Qt windows.
   recognition conversations and document drafts stay out of user settings.
 - [`JobRunner`](common/jobs.py) sends one JSON request at a time to a persistent
   process. `EditorJobs` connects editor state, result handling and the busy
-  cursor once per window. MuPDF runs on the worker's main thread.
-- The GUI detaches preview pixels from
-  the [shared RGB buffer](common/preview_buffer.py) before reuse. The default
-  [cache](common/page_cache.py) holds at most 100 pages and 512 MiB of pixels.
-  Tool controllers decide which settings invalidate cached results.
+  cursor once per window. The worker owns the open source and all PDF edits.
+- [Preview workers](common/pixel_transfer.py) send a single-page PDF through
+  a [48 MB shared buffer](common/preview_buffer.py). When content changes,
+  the original page travels with it if both fit. The [cache](common/page_cache.py)
+  counts the stored streams toward its 512 MiB and 100-page limits.
+  [Qt PDF](common/page_item.py) renders the visible area and reuses it when
+  guides or OCR marks change. Each displayed view retains only its last clip.
+- Copying, image export and bookmark recognition render the detached page
+  on demand at 200 DPI within 12 million pixels by default. A page too large
+  to transfer or impossible to extract uses bounded RGB instead. If the
+  original cannot fit alongside the result, use **Show original** to load it.
 - [Content streams](common/content_stream.py) use pypdf for syntax parsing in
   the binarizer and OCR. [Annotation transforms](common/annotations.py) use
   PyMuPDF alone so page splitting stays independent of pypdf. `utils.Pdf`
@@ -180,6 +194,7 @@ Open the tool's main window form in Qt Creator. The settings panels and larger d
 | Metadata editor | [mainwindow.ui](metadata_editor/mainwindow.ui) | [Properties](metadata_editor/properties.ui), [output settings](metadata_editor/output_options.ui), [multilingual titles](metadata_editor/titles.ui) |
 | PDF OCR | [pdf_mainwindow.ui](ocr/pdf_mainwindow.ui) | [OCR settings](ocr/settings.ui), [model manager](ocr/models.ui) |
 | Image to Text and Formula | [image_mainwindow.ui](ocr/image_mainwindow.ui) | [OCR settings](ocr/settings.ui), [model manager](ocr/models.ui), [shared API settings](common/api_form.ui) |
+| Rasterizer | [mainwindow.ui](rasterizer/mainwindow.ui) | [Rendering and compression](rasterizer/settings.ui) |
 | Page splitter | [mainwindow.ui](page_splitter/mainwindow.ui) | [Split and crop settings](page_splitter/settings.ui) |
 
 Edit promoted controls in their own forms. Preserve object names used by the

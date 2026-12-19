@@ -209,14 +209,12 @@ class Worker:
                     page = preview[0]
                 else:
                     page = source[page_number - 1]
-                pixmap = Pdf.render_page(page)
-                return preview_reply({"kind": "preview", "page": page_number, "raw": raw,
+                return preview_reply(page, request, {"page": page_number, "raw": raw,
                     "mark_matches": mark_matches,
                     "mark_color": mark_color,
                     "match_key": request.get("match_key", ""),
-                    "count": count, "recolored_runs": recolored_runs,
-                    "width": pixmap.width, "height": pixmap.height},
-                    pixmap.samples if request.get("pixel_buffer") else pixmap.tobytes("png"), request)
+                    "count": count, "recolored_runs": recolored_runs},
+                    original=source[page_number - 1] if preview.page_count else None)
 
         # ── output starts from the complete original document ──
         if operation == "export":

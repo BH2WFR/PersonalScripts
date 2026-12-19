@@ -413,10 +413,11 @@ class Ui_SettingsPanel(object):
 
         self.deskew_form.setWidget(1, QFormLayout.SpanningRole, self.deskew_shift)
 
-        self.deskew_binary = QCheckBox(self.deskew)
-        self.deskew_binary.setObjectName(u"deskew_binary")
+        self.rebuild_note = QLabel(self.deskew)
+        self.rebuild_note.setObjectName(u"rebuild_note")
+        self.rebuild_note.setWordWrap(True)
 
-        self.deskew_form.setWidget(2, QFormLayout.SpanningRole, self.deskew_binary)
+        self.deskew_form.setWidget(2, QFormLayout.SpanningRole, self.rebuild_note)
 
         self.deskew_toggle = QToolButton(self.deskew)
         self.deskew_toggle.setObjectName(u"deskew_toggle")
@@ -719,10 +720,10 @@ class Ui_SettingsPanel(object):
         self.detect_tables.setText(QCoreApplication.translate("SettingsPanel", u"Detect tables", None))
         self.min_column_gap_label.setText(QCoreApplication.translate("SettingsPanel", u"Min column gap", None))
         self.reset_grouping.setText(QCoreApplication.translate("SettingsPanel", u"Reset grouping defaults", None))
-        self.deskew.setTitle(QCoreApplication.translate("SettingsPanel", u"Deskew pages from text lines", None))
+        self.deskew.setTitle(QCoreApplication.translate("SettingsPanel", u"Deskew pages from text and borders", None))
         self.deskew_method_label.setText(QCoreApplication.translate("SettingsPanel", u"Method", None))
         self.deskew_shift.setText(QCoreApplication.translate("SettingsPanel", u"Shift content to reduce clipping", None))
-        self.deskew_binary.setText(QCoreApplication.translate("SettingsPanel", u"Binarize rebuilt image", None))
+        self.rebuild_note.setText(QCoreApplication.translate("SettingsPanel", u"Rebuild keeps the scan format and compression method. Unsupported pages use object rotation. This choice lasts until you close the tool.", None))
         self.deskew_toggle.setText(QCoreApplication.translate("SettingsPanel", u"Advanced deskew", None))
         self.deskew_min_angle_label.setText(QCoreApplication.translate("SettingsPanel", u"Min skew angle", None))
         self.deskew_max_angle_label.setText(QCoreApplication.translate("SettingsPanel", u"Max skew angle", None))
@@ -731,7 +732,7 @@ class Ui_SettingsPanel(object):
         self.deskew_agreement_label.setText(QCoreApplication.translate("SettingsPanel", u"Min agreement", None))
         self.deskew_exclude_regions.setText(QCoreApplication.translate("SettingsPanel", u"Exclude tables and figures", None))
         self.show_deskew_analysis.setText(QCoreApplication.translate("SettingsPanel", u"Show deskew analysis", None))
-        self.analysis_note.setText(QCoreApplication.translate("SettingsPanel", u"Green lines show supporting text. Orange outlines mark excluded regions.", None))
+        self.analysis_note.setText(QCoreApplication.translate("SettingsPanel", u"Green lines mark supporting text or borders. Orange outlines mark excluded text regions.", None))
         self.manual_override.setText(QCoreApplication.translate("SettingsPanel", u"Manual angle for this page", None))
         self.manual_angle_label.setText(QCoreApplication.translate("SettingsPanel", u"Clockwise rotation", None))
         self.manual_note.setText(QCoreApplication.translate("SettingsPanel", u"Positive rotates clockwise. Negative rotates counterclockwise. Zero skips deskew on this page.", None))

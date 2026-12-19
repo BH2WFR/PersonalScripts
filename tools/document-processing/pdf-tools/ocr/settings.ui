@@ -433,14 +433,14 @@ Recognition and preprocessing changes clear results. PDF text layout and preview
      </item>
      <item>
       <widget class="QGroupBox" name="deskew">
-       <property name="title"><string>Deskew pages from text lines</string></property>
+       <property name="title"><string>Deskew pages from text and borders</string></property>
        <property name="checkable"><bool>true</bool></property>
        <property name="checked"><bool>false</bool></property>
        <layout class="QFormLayout" name="deskew_form">
         <item row="0" column="0"><widget class="QLabel" name="deskew_method_label"><property name="text"><string>Method</string></property><property name="buddy"><cstring>deskew_method</cstring></property></widget></item>
         <item row="0" column="1"><widget class="NoWheelComboBox" name="deskew_method"/></item>
         <item row="1" column="0" colspan="2"><widget class="QCheckBox" name="deskew_shift"><property name="text"><string>Shift content to reduce clipping</string></property></widget></item>
-        <item row="2" column="0" colspan="2"><widget class="QCheckBox" name="deskew_binary"><property name="text"><string>Binarize rebuilt image</string></property></widget></item>
+        <item row="2" column="0" colspan="2"><widget class="QLabel" name="rebuild_note"><property name="text"><string>Rebuild keeps the scan format and compression method. Unsupported pages use object rotation. This choice lasts until you close the tool.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
         <item row="3" column="0" colspan="2"><widget class="QToolButton" name="deskew_toggle">
          <property name="text"><string>Advanced deskew</string></property>
          <property name="checkable"><bool>true</bool></property>
@@ -468,7 +468,7 @@ Recognition and preprocessing changes clear results. PDF text layout and preview
           <item row="4" column="1"><widget class="NoWheelSpinBox" name="deskew_agreement"/></item>
           <item row="5" column="0" colspan="2"><widget class="QCheckBox" name="deskew_exclude_regions"><property name="text"><string>Exclude tables and figures</string></property></widget></item>
           <item row="6" column="0" colspan="2"><widget class="QCheckBox" name="show_deskew_analysis"><property name="text"><string>Show deskew analysis</string></property></widget></item>
-          <item row="7" column="0" colspan="2"><widget class="QLabel" name="analysis_note"><property name="text"><string>Green lines show supporting text. Orange outlines mark excluded regions.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+          <item row="7" column="0" colspan="2"><widget class="QLabel" name="analysis_note"><property name="text"><string>Green lines mark supporting text or borders. Orange outlines mark excluded text regions.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
           <item row="8" column="0" colspan="2"><widget class="QCheckBox" name="manual_override"><property name="text"><string>Manual angle for this page</string></property></widget></item>
           <item row="9" column="0"><widget class="QLabel" name="manual_angle_label"><property name="text"><string>Clockwise rotation</string></property><property name="buddy"><cstring>manual_angle</cstring></property></widget></item>
           <item row="9" column="1"><widget class="NoWheelDoubleSpinBox" name="manual_angle"/></item>
