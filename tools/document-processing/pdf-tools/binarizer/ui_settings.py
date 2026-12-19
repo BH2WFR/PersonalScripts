@@ -256,6 +256,179 @@ class Ui_SettingsPanel(object):
 
         self.text_scroll.setWidget(self.text_page)
         SettingsPanel.addTab(self.text_scroll, "")
+        self.special_scroll = QScrollArea()
+        self.special_scroll.setObjectName(u"special_scroll")
+        self.special_scroll.setWidgetResizable(True)
+        self.special_page = QWidget()
+        self.special_page.setObjectName(u"special_page")
+        self.special_page.setGeometry(QRect(0, 0, 359, 699))
+        self.special_layout = QVBoxLayout(self.special_page)
+        self.special_layout.setSpacing(5)
+        self.special_layout.setObjectName(u"special_layout")
+        self.special_layout.setContentsMargins(4, 4, 4, 4)
+        self.regions_clean_background_group = QGroupBox(self.special_page)
+        self.regions_clean_background_group.setObjectName(u"regions_clean_background_group")
+        self.regions_clean_background_form = QFormLayout(self.regions_clean_background_group)
+        self.regions_clean_background_form.setObjectName(u"regions_clean_background_form")
+        self.regions_clean_background_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self.regions_clean_background_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.regions_clean_background_form.setContentsMargins(7, 8, 7, 7)
+        self.regions_clean_background_editor = QCheckBox(self.regions_clean_background_group)
+        self.regions_clean_background_editor.setObjectName(u"regions_clean_background_editor")
+
+        self.regions_clean_background_form.setWidget(0, QFormLayout.SpanningRole, self.regions_clean_background_editor)
+
+        self.regions_shaded_mode_label = QLabel(self.regions_clean_background_group)
+        self.regions_shaded_mode_label.setObjectName(u"regions_shaded_mode_label")
+
+        self.regions_clean_background_form.setWidget(1, QFormLayout.LabelRole, self.regions_shaded_mode_label)
+
+        self.regions_shaded_mode_editor = NoWheelComboBox(self.regions_clean_background_group)
+        self.regions_shaded_mode_editor.setObjectName(u"regions_shaded_mode_editor")
+
+        self.regions_clean_background_form.setWidget(1, QFormLayout.FieldRole, self.regions_shaded_mode_editor)
+
+        self.regions_shaded_threshold_label = QLabel(self.regions_clean_background_group)
+        self.regions_shaded_threshold_label.setObjectName(u"regions_shaded_threshold_label")
+
+        self.regions_clean_background_form.setWidget(2, QFormLayout.LabelRole, self.regions_shaded_threshold_label)
+
+        self.regions_shaded_threshold_editor = NoWheelDoubleSpinBox(self.regions_clean_background_group)
+        self.regions_shaded_threshold_editor.setObjectName(u"regions_shaded_threshold_editor")
+
+        self.regions_clean_background_form.setWidget(2, QFormLayout.FieldRole, self.regions_shaded_threshold_editor)
+
+        self.regions_shaded_contrast_label = QLabel(self.regions_clean_background_group)
+        self.regions_shaded_contrast_label.setObjectName(u"regions_shaded_contrast_label")
+
+        self.regions_clean_background_form.setWidget(3, QFormLayout.LabelRole, self.regions_shaded_contrast_label)
+
+        self.regions_shaded_contrast_editor = NoWheelDoubleSpinBox(self.regions_clean_background_group)
+        self.regions_shaded_contrast_editor.setObjectName(u"regions_shaded_contrast_editor")
+
+        self.regions_clean_background_form.setWidget(3, QFormLayout.FieldRole, self.regions_shaded_contrast_editor)
+
+        self.regions_shaded_stroke_label = QLabel(self.regions_clean_background_group)
+        self.regions_shaded_stroke_label.setObjectName(u"regions_shaded_stroke_label")
+
+        self.regions_clean_background_form.setWidget(4, QFormLayout.LabelRole, self.regions_shaded_stroke_label)
+
+        self.regions_shaded_stroke_editor = NoWheelSpinBox(self.regions_clean_background_group)
+        self.regions_shaded_stroke_editor.setObjectName(u"regions_shaded_stroke_editor")
+
+        self.regions_clean_background_form.setWidget(4, QFormLayout.FieldRole, self.regions_shaded_stroke_editor)
+
+        self.regions_shaded_rules_editor = QCheckBox(self.regions_clean_background_group)
+        self.regions_shaded_rules_editor.setObjectName(u"regions_shaded_rules_editor")
+
+        self.regions_clean_background_form.setWidget(5, QFormLayout.SpanningRole, self.regions_shaded_rules_editor)
+
+        self.regions_shaded_fallback_label = QLabel(self.regions_clean_background_group)
+        self.regions_shaded_fallback_label.setObjectName(u"regions_shaded_fallback_label")
+
+        self.regions_clean_background_form.setWidget(6, QFormLayout.LabelRole, self.regions_shaded_fallback_label)
+
+        self.regions_shaded_fallback_editor = NoWheelComboBox(self.regions_clean_background_group)
+        self.regions_shaded_fallback_editor.setObjectName(u"regions_shaded_fallback_editor")
+
+        self.regions_clean_background_form.setWidget(6, QFormLayout.FieldRole, self.regions_shaded_fallback_editor)
+
+
+        self.special_layout.addWidget(self.regions_clean_background_group)
+
+        self.regions_color_text_mode_line = QFrame(self.special_page)
+        self.regions_color_text_mode_line.setObjectName(u"regions_color_text_mode_line")
+        self.regions_color_text_mode_line.setFrameShape(QFrame.Shape.HLine)
+
+        self.special_layout.addWidget(self.regions_color_text_mode_line)
+
+        self.regions_color_text_mode_group = QGroupBox(self.special_page)
+        self.regions_color_text_mode_group.setObjectName(u"regions_color_text_mode_group")
+        self.regions_color_text_mode_form = QFormLayout(self.regions_color_text_mode_group)
+        self.regions_color_text_mode_form.setObjectName(u"regions_color_text_mode_form")
+        self.regions_color_text_mode_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self.regions_color_text_mode_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.regions_color_text_mode_form.setContentsMargins(7, 8, 7, 7)
+        self.regions_color_text_enabled_editor = QCheckBox(self.regions_color_text_mode_group)
+        self.regions_color_text_enabled_editor.setObjectName(u"regions_color_text_enabled_editor")
+
+        self.regions_color_text_mode_form.setWidget(0, QFormLayout.SpanningRole, self.regions_color_text_enabled_editor)
+
+        self.regions_color_text_threshold_label = QLabel(self.regions_color_text_mode_group)
+        self.regions_color_text_threshold_label.setObjectName(u"regions_color_text_threshold_label")
+
+        self.regions_color_text_mode_form.setWidget(1, QFormLayout.LabelRole, self.regions_color_text_threshold_label)
+
+        self.regions_color_text_threshold_editor = NoWheelDoubleSpinBox(self.regions_color_text_mode_group)
+        self.regions_color_text_threshold_editor.setObjectName(u"regions_color_text_threshold_editor")
+
+        self.regions_color_text_mode_form.setWidget(1, QFormLayout.FieldRole, self.regions_color_text_threshold_editor)
+
+        self.regions_color_text_mode_label = QLabel(self.regions_color_text_mode_group)
+        self.regions_color_text_mode_label.setObjectName(u"regions_color_text_mode_label")
+
+        self.regions_color_text_mode_form.setWidget(2, QFormLayout.LabelRole, self.regions_color_text_mode_label)
+
+        self.regions_color_text_mode_editor = NoWheelComboBox(self.regions_color_text_mode_group)
+        self.regions_color_text_mode_editor.setObjectName(u"regions_color_text_mode_editor")
+
+        self.regions_color_text_mode_form.setWidget(2, QFormLayout.FieldRole, self.regions_color_text_mode_editor)
+
+        self.regions_color_text_contrast_label = QLabel(self.regions_color_text_mode_group)
+        self.regions_color_text_contrast_label.setObjectName(u"regions_color_text_contrast_label")
+
+        self.regions_color_text_mode_form.setWidget(3, QFormLayout.LabelRole, self.regions_color_text_contrast_label)
+
+        self.regions_color_text_contrast_editor = NoWheelDoubleSpinBox(self.regions_color_text_mode_group)
+        self.regions_color_text_contrast_editor.setObjectName(u"regions_color_text_contrast_editor")
+
+        self.regions_color_text_mode_form.setWidget(3, QFormLayout.FieldRole, self.regions_color_text_contrast_editor)
+
+        self.regions_color_text_whiten_editor = QCheckBox(self.regions_color_text_mode_group)
+        self.regions_color_text_whiten_editor.setObjectName(u"regions_color_text_whiten_editor")
+
+        self.regions_color_text_mode_form.setWidget(4, QFormLayout.SpanningRole, self.regions_color_text_whiten_editor)
+
+        self.regions_color_text_white_point_label = QLabel(self.regions_color_text_mode_group)
+        self.regions_color_text_white_point_label.setObjectName(u"regions_color_text_white_point_label")
+
+        self.regions_color_text_mode_form.setWidget(5, QFormLayout.LabelRole, self.regions_color_text_white_point_label)
+
+        self.regions_color_text_white_point_row = QWidget(self.regions_color_text_mode_group)
+        self.regions_color_text_white_point_row.setObjectName(u"regions_color_text_white_point_row")
+        self.regions_color_text_white_point_layout = QHBoxLayout(self.regions_color_text_white_point_row)
+        self.regions_color_text_white_point_layout.setObjectName(u"regions_color_text_white_point_layout")
+        self.regions_color_text_white_point_layout.setContentsMargins(0, 0, 0, 0)
+        self.regions_color_text_white_point_slider = QSlider(self.regions_color_text_white_point_row)
+        self.regions_color_text_white_point_slider.setObjectName(u"regions_color_text_white_point_slider")
+        self.regions_color_text_white_point_slider.setOrientation(Qt.Orientation.Horizontal)
+
+        self.regions_color_text_white_point_layout.addWidget(self.regions_color_text_white_point_slider)
+
+        self.regions_color_text_white_point_editor = NoWheelSpinBox(self.regions_color_text_white_point_row)
+        self.regions_color_text_white_point_editor.setObjectName(u"regions_color_text_white_point_editor")
+
+        self.regions_color_text_white_point_layout.addWidget(self.regions_color_text_white_point_editor)
+
+        self.regions_color_text_white_point_layout.setStretch(0, 1)
+
+        self.regions_color_text_mode_form.setWidget(5, QFormLayout.FieldRole, self.regions_color_text_white_point_row)
+
+        self.image_hint = QLabel(self.regions_color_text_mode_group)
+        self.image_hint.setObjectName(u"image_hint")
+        self.image_hint.setWordWrap(True)
+
+        self.regions_color_text_mode_form.setWidget(6, QFormLayout.SpanningRole, self.image_hint)
+
+
+        self.special_layout.addWidget(self.regions_color_text_mode_group)
+
+        self.special_stretch = QSpacerItem(0, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
+
+        self.special_layout.addItem(self.special_stretch)
+
+        self.special_scroll.setWidget(self.special_page)
+        SettingsPanel.addTab(self.special_scroll, "")
         self.images_scroll = QScrollArea()
         self.images_scroll.setObjectName(u"images_scroll")
         self.images_scroll.setWidgetResizable(True)
@@ -323,6 +496,21 @@ class Ui_SettingsPanel(object):
         self.regions_mode_editor.setObjectName(u"regions_mode_editor")
 
         self.regions_mode_form.setWidget(0, QFormLayout.FieldRole, self.regions_mode_editor)
+
+        self.regions_enlarge_editor = QCheckBox(self.regions_mode_group)
+        self.regions_enlarge_editor.setObjectName(u"regions_enlarge_editor")
+
+        self.regions_mode_form.setWidget(1, QFormLayout.SpanningRole, self.regions_enlarge_editor)
+
+        self.regions_sharpen_label = QLabel(self.regions_mode_group)
+        self.regions_sharpen_label.setObjectName(u"regions_sharpen_label")
+
+        self.regions_mode_form.setWidget(2, QFormLayout.LabelRole, self.regions_sharpen_label)
+
+        self.regions_sharpen_editor = NoWheelSpinBox(self.regions_mode_group)
+        self.regions_sharpen_editor.setObjectName(u"regions_sharpen_editor")
+
+        self.regions_mode_form.setWidget(2, QFormLayout.FieldRole, self.regions_sharpen_editor)
 
 
         self.images_layout.addWidget(self.regions_mode_group)
@@ -460,78 +648,6 @@ class Ui_SettingsPanel(object):
 
         self.images_layout.addWidget(self.regions_whiten_group)
 
-        self.regions_color_text_mode_line = QFrame(self.images_page)
-        self.regions_color_text_mode_line.setObjectName(u"regions_color_text_mode_line")
-        self.regions_color_text_mode_line.setFrameShape(QFrame.Shape.HLine)
-
-        self.images_layout.addWidget(self.regions_color_text_mode_line)
-
-        self.regions_color_text_mode_group = QGroupBox(self.images_page)
-        self.regions_color_text_mode_group.setObjectName(u"regions_color_text_mode_group")
-        self.regions_color_text_mode_form = QFormLayout(self.regions_color_text_mode_group)
-        self.regions_color_text_mode_form.setObjectName(u"regions_color_text_mode_form")
-        self.regions_color_text_mode_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        self.regions_color_text_mode_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.regions_color_text_mode_form.setContentsMargins(7, 8, 7, 7)
-        self.regions_color_text_mode_label = QLabel(self.regions_color_text_mode_group)
-        self.regions_color_text_mode_label.setObjectName(u"regions_color_text_mode_label")
-
-        self.regions_color_text_mode_form.setWidget(0, QFormLayout.LabelRole, self.regions_color_text_mode_label)
-
-        self.regions_color_text_mode_editor = NoWheelComboBox(self.regions_color_text_mode_group)
-        self.regions_color_text_mode_editor.setObjectName(u"regions_color_text_mode_editor")
-
-        self.regions_color_text_mode_form.setWidget(0, QFormLayout.FieldRole, self.regions_color_text_mode_editor)
-
-        self.regions_color_text_contrast_label = QLabel(self.regions_color_text_mode_group)
-        self.regions_color_text_contrast_label.setObjectName(u"regions_color_text_contrast_label")
-
-        self.regions_color_text_mode_form.setWidget(1, QFormLayout.LabelRole, self.regions_color_text_contrast_label)
-
-        self.regions_color_text_contrast_editor = NoWheelDoubleSpinBox(self.regions_color_text_mode_group)
-        self.regions_color_text_contrast_editor.setObjectName(u"regions_color_text_contrast_editor")
-
-        self.regions_color_text_mode_form.setWidget(1, QFormLayout.FieldRole, self.regions_color_text_contrast_editor)
-
-        self.regions_color_text_whiten_editor = QCheckBox(self.regions_color_text_mode_group)
-        self.regions_color_text_whiten_editor.setObjectName(u"regions_color_text_whiten_editor")
-
-        self.regions_color_text_mode_form.setWidget(2, QFormLayout.SpanningRole, self.regions_color_text_whiten_editor)
-
-        self.regions_color_text_white_point_label = QLabel(self.regions_color_text_mode_group)
-        self.regions_color_text_white_point_label.setObjectName(u"regions_color_text_white_point_label")
-
-        self.regions_color_text_mode_form.setWidget(3, QFormLayout.LabelRole, self.regions_color_text_white_point_label)
-
-        self.regions_color_text_white_point_row = QWidget(self.regions_color_text_mode_group)
-        self.regions_color_text_white_point_row.setObjectName(u"regions_color_text_white_point_row")
-        self.regions_color_text_white_point_layout = QHBoxLayout(self.regions_color_text_white_point_row)
-        self.regions_color_text_white_point_layout.setObjectName(u"regions_color_text_white_point_layout")
-        self.regions_color_text_white_point_layout.setContentsMargins(0, 0, 0, 0)
-        self.regions_color_text_white_point_slider = QSlider(self.regions_color_text_white_point_row)
-        self.regions_color_text_white_point_slider.setObjectName(u"regions_color_text_white_point_slider")
-        self.regions_color_text_white_point_slider.setOrientation(Qt.Orientation.Horizontal)
-
-        self.regions_color_text_white_point_layout.addWidget(self.regions_color_text_white_point_slider)
-
-        self.regions_color_text_white_point_editor = NoWheelSpinBox(self.regions_color_text_white_point_row)
-        self.regions_color_text_white_point_editor.setObjectName(u"regions_color_text_white_point_editor")
-
-        self.regions_color_text_white_point_layout.addWidget(self.regions_color_text_white_point_editor)
-
-        self.regions_color_text_white_point_layout.setStretch(0, 1)
-
-        self.regions_color_text_mode_form.setWidget(3, QFormLayout.FieldRole, self.regions_color_text_white_point_row)
-
-        self.image_hint = QLabel(self.regions_color_text_mode_group)
-        self.image_hint.setObjectName(u"image_hint")
-        self.image_hint.setWordWrap(True)
-
-        self.regions_color_text_mode_form.setWidget(4, QFormLayout.SpanningRole, self.image_hint)
-
-
-        self.images_layout.addWidget(self.regions_color_text_mode_group)
-
         self.images_stretch = QSpacerItem(0, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
 
         self.images_layout.addItem(self.images_stretch)
@@ -583,27 +699,6 @@ class Ui_SettingsPanel(object):
 
         self.cleanup_layout.addWidget(self.regions_denoise_group)
 
-        self.regions_clean_background_line = QFrame(self.cleanup_page)
-        self.regions_clean_background_line.setObjectName(u"regions_clean_background_line")
-        self.regions_clean_background_line.setFrameShape(QFrame.Shape.HLine)
-
-        self.cleanup_layout.addWidget(self.regions_clean_background_line)
-
-        self.regions_clean_background_group = QGroupBox(self.cleanup_page)
-        self.regions_clean_background_group.setObjectName(u"regions_clean_background_group")
-        self.regions_clean_background_form = QFormLayout(self.regions_clean_background_group)
-        self.regions_clean_background_form.setObjectName(u"regions_clean_background_form")
-        self.regions_clean_background_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        self.regions_clean_background_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.regions_clean_background_form.setContentsMargins(7, 8, 7, 7)
-        self.regions_clean_background_editor = QCheckBox(self.regions_clean_background_group)
-        self.regions_clean_background_editor.setObjectName(u"regions_clean_background_editor")
-
-        self.regions_clean_background_form.setWidget(0, QFormLayout.SpanningRole, self.regions_clean_background_editor)
-
-
-        self.cleanup_layout.addWidget(self.regions_clean_background_group)
-
         self.vectors_line = QFrame(self.cleanup_page)
         self.vectors_line.setObjectName(u"vectors_line")
         self.vectors_line.setFrameShape(QFrame.Shape.HLine)
@@ -640,7 +735,7 @@ class Ui_SettingsPanel(object):
 
         self.retranslateUi(SettingsPanel)
 
-        SettingsPanel.setCurrentIndex(1)
+        SettingsPanel.setCurrentIndex(0)
 
 
         QMetaObject.connectSlotsByName(SettingsPanel)
@@ -667,12 +762,32 @@ class Ui_SettingsPanel(object):
         self.sharpen_radius_label.setText(QCoreApplication.translate("SettingsPanel", u"Sharpen radius", None))
         self.sharpen_percent_label.setText(QCoreApplication.translate("SettingsPanel", u"Sharpen amount (%)", None))
         SettingsPanel.setTabText(SettingsPanel.indexOf(self.text_scroll), QCoreApplication.translate("SettingsPanel", u"Text", None))
+        self.regions_clean_background_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Shaded text", None))
+        self.regions_clean_background_editor.setText(QCoreApplication.translate("SettingsPanel", u"Detect shaded text", None))
+        self.regions_shaded_mode_label.setText(QCoreApplication.translate("SettingsPanel", u"Processing mode", None))
+        self.regions_shaded_threshold_label.setText(QCoreApplication.translate("SettingsPanel", u"Detection threshold", None))
+        self.regions_shaded_contrast_label.setText(QCoreApplication.translate("SettingsPanel", u"Local contrast", None))
+        self.regions_shaded_stroke_label.setText(QCoreApplication.translate("SettingsPanel", u"Stroke adjustment", None))
+        self.regions_shaded_rules_editor.setText(QCoreApplication.translate("SettingsPanel", u"Preserve borders and dividers", None))
+        self.regions_shaded_fallback_label.setText(QCoreApplication.translate("SettingsPanel", u"Uncertain regions", None))
+        self.regions_color_text_mode_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Colored text", None))
+        self.regions_color_text_enabled_editor.setText(QCoreApplication.translate("SettingsPanel", u"Detect colored text", None))
+        self.regions_color_text_threshold_label.setText(QCoreApplication.translate("SettingsPanel", u"Detection threshold", None))
+        self.regions_color_text_mode_label.setText(QCoreApplication.translate("SettingsPanel", u"Processing mode", None))
+        self.regions_color_text_contrast_label.setText(QCoreApplication.translate("SettingsPanel", u"Text crop contrast (1 = off)", None))
+        self.regions_color_text_whiten_editor.setText(QCoreApplication.translate("SettingsPanel", u"Whiten text crop background", None))
+        self.regions_color_text_white_point_label.setText(QCoreApplication.translate("SettingsPanel", u"Text crop white point", None))
+        self.image_hint.setText(QCoreApplication.translate("SettingsPanel", u"Set 1-bit compression on the Text tab.\n"
+"Reduced-color text uses lossless Flate.", None))
+        SettingsPanel.setTabText(SettingsPanel.indexOf(self.special_scroll), QCoreApplication.translate("SettingsPanel", u"Special text", None))
         self.regions_enabled_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Region detection", None))
         self.regions_enabled_editor.setText(QCoreApplication.translate("SettingsPanel", u"Protect illustrations automatically", None))
         self.regions_profile_label.setText(QCoreApplication.translate("SettingsPanel", u"Detection preset", None))
         self.regions_threshold_label.setText(QCoreApplication.translate("SettingsPanel", u"Detection threshold", None))
         self.regions_mode_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Protected image appearance", None))
         self.regions_mode_label.setText(QCoreApplication.translate("SettingsPanel", u"Protected image mode", None))
+        self.regions_enlarge_editor.setText(QCoreApplication.translate("SettingsPanel", u"Enlarge images to match text", None))
+        self.regions_sharpen_label.setText(QCoreApplication.translate("SettingsPanel", u"Image sharpening (%)", None))
         self.regions_codec_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Compression", None))
         self.regions_codec_label.setText(QCoreApplication.translate("SettingsPanel", u"Crop compression", None))
         self.regions_quality_label.setText(QCoreApplication.translate("SettingsPanel", u"JPEG quality", None))
@@ -682,20 +797,11 @@ class Ui_SettingsPanel(object):
         self.regions_whiten_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Image background", None))
         self.regions_whiten_editor.setText(QCoreApplication.translate("SettingsPanel", u"Whiten image crop background", None))
         self.regions_white_point_label.setText(QCoreApplication.translate("SettingsPanel", u"Image crop white point", None))
-        self.regions_color_text_mode_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Colored text", None))
-        self.regions_color_text_mode_label.setText(QCoreApplication.translate("SettingsPanel", u"Colored text mode", None))
-        self.regions_color_text_contrast_label.setText(QCoreApplication.translate("SettingsPanel", u"Text crop contrast (1 = off)", None))
-        self.regions_color_text_whiten_editor.setText(QCoreApplication.translate("SettingsPanel", u"Whiten text crop background", None))
-        self.regions_color_text_white_point_label.setText(QCoreApplication.translate("SettingsPanel", u"Text crop white point", None))
-        self.image_hint.setText(QCoreApplication.translate("SettingsPanel", u"Set 1-bit compression on the Text tab.\n"
-"Reduced-color crops use lossless Flate.", None))
         SettingsPanel.setTabText(SettingsPanel.indexOf(self.images_scroll), QCoreApplication.translate("SettingsPanel", u"Images", None))
         self.regions_denoise_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Binary speck removal", None))
         self.regions_denoise_editor.setText(QCoreApplication.translate("SettingsPanel", u"Remove isolated binary specks", None))
         self.regions_denoise_area_label.setText(QCoreApplication.translate("SettingsPanel", u"Maximum speck area at 240 DPI", None))
         self.regions_denoise_distance_label.setText(QCoreApplication.translate("SettingsPanel", u"Distance from other ink", None))
-        self.regions_clean_background_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Shaded text", None))
-        self.regions_clean_background_editor.setText(QCoreApplication.translate("SettingsPanel", u"Clean shaded text (Sauvola)", None))
         self.vectors_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Vector graphics", None))
         self.vectors_editor.setText(QCoreApplication.translate("SettingsPanel", u"Vector colors: non-white to black", None))
         SettingsPanel.setTabText(SettingsPanel.indexOf(self.cleanup_scroll), QCoreApplication.translate("SettingsPanel", u"Cleanup", None))

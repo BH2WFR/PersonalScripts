@@ -101,7 +101,6 @@ a fresh one-page copy with remapped exclusions. The [shared cache](../README.md#
 holds an original and the latest result per page. Rule revisions, draft filters,
 marking color and view flags determine reuse. Originals display immediately
 on a cache hit and render without delay on a miss. Processed misses wait 300 ms.
-Previews use 200 DPI subject to the pixel cap.
 
 Scanning a range or the entire PDF reports the number of source fonts.
 Current-page scans update the list directly. Font discovery and PDF scans

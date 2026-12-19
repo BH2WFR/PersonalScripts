@@ -193,19 +193,15 @@ class Worker:
                     geometrical["excluded"] = cast(Json, analysis.excluded)
                     if analysis.estimated_angle is not None:
                         geometrical["estimated_angle"] = analysis.estimated_angle
+            metadata: dict[str, Json] = {"page": number, **geometrical,
+                                         "page_width": page.rect.width, "page_height": page.rect.height}
             if matrix != pymupdf.Identity:
                 with pymupdf.open() as preview:
                     preview.insert_pdf(source, from_page=number-1, to_page=number-1)
                     output_page = preview[0]
                     apply_page(output_page, matrix, settings)
-                    pixmap = Pdf.render_page(output_page)
-            else:
-                pixmap = Pdf.render_page(page)
-            return preview_reply({"kind": "preview", "page": number,
-                **geometrical,
-                "page_width": page.rect.width, "page_height": page.rect.height,
-                "width": pixmap.width, "height": pixmap.height},
-                pixmap.samples if request.get("pixel_buffer") else pixmap.tobytes("png"), request)
+                    return preview_reply(output_page, request, metadata, original=page)
+            return preview_reply(page, request, metadata)
         if operation == "scan":
             if policy:
                 raise ValueError("This document uses its existing text layer. Recognition is disabled.")

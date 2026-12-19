@@ -423,9 +423,9 @@ A pending action resumes only after a successful save.
 
 ## Preview performance
 
-Uncached pages render at 200 DPI with a 12-million-pixel cap. The [shared
-cache](../README.md#shared-modules) retains one rotation per page.
-Changing the crop reuses those pixels. If you turn several pages during a render,
+The [shared cache](../README.md#shared-modules) retains one rotation per page.
+Changing the crop only moves its outline. Copying or recognizing the crop
+renders the page on demand. If you turn several pages during a render,
 only the latest selection is displayed.
 
 ## Module ownership and checks

@@ -109,11 +109,8 @@ class Worker:
                 raise ValueError("Preview source page is outside the PDF.")
             page = source[source_page - 1]
             angle = float(cast(float, request.get("angle", 0)))
-            pixmap = Pdf.render_page(page, dpi=PREVIEW_DPI, max_pixels=MAX_PIXELS)
-            pixmap = Pdf.rotate_pixmap(pixmap, angle)
-            return preview_reply({"kind": "preview", "page": page_number, "angle": angle,
-                                  "width": pixmap.width, "height": pixmap.height},
-                                 pixmap.samples if request.get("pixel_buffer") else pixmap.tobytes("png"), request)
+            return preview_reply(page, request, {"page": page_number, "angle": angle},
+                                 dpi=PREVIEW_DPI, max_pixels=MAX_PIXELS, angle=angle)
         if operation == "export":
             project = BookSession.from_data(cast(dict[str, object], request["session"]), Path.cwd())
             export_project(project, Path(str(request["output"])), password,

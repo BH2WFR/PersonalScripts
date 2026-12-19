@@ -3,14 +3,16 @@
 from collections import OrderedDict
 from collections.abc import Callable
 
-from PySide6.QtGui import QPixmap
+from .preview_buffer import PageImage, PdfFrame
 
 CACHE_BYTES = 512 * 1024 * 1024
 CACHE_PAGES = 100
 
 
-def pixmap_bytes(pixmap: QPixmap) -> int:
-    """Return pixel storage including 32-bit scanline alignment."""
+def pixmap_bytes(pixmap: PageImage) -> int:
+    """Charge cached PDF streams or aligned raster storage to the page budget."""
+    if isinstance(pixmap, PdfFrame):
+        return len(pixmap.pdf) + len(pixmap.original or b"") + (pixmap.overlay.size() if pixmap.overlay else 0)
     return ((pixmap.width() * pixmap.depth() + 31) // 32) * 4 * pixmap.height()
 
 
@@ -19,7 +21,7 @@ class PageCache[T]:
 
     Args:
         measure: Return the retained byte size of one page value.
-        max_bytes: Pixel budget, default 512 MiB.
+        max_bytes: Preview memory budget, default 512 MiB.
         max_pages: Page budget, default 100. Nonpositive limits disable retention.
 
     A put replaces that page's previous value. Reads refresh recency. Values

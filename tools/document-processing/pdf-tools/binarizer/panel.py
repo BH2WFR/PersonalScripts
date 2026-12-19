@@ -12,7 +12,11 @@ from .project import Config
 from .ui_settings import Ui_SettingsPanel
 
 
+SHADED_MODES = (("preserve", "Preserve text polarity"), ("black", "Black on white"),
+                ("gray2", "Gray2 - 4 levels"), ("gray4", "Gray4 - 16 levels"), ("keep", "Keep original"))
 CHOICES = {
+    "regions.shaded_mode": SHADED_MODES,
+    "regions.shaded_fallback": SHADED_MODES,
     "dpi_policy": (("cap", "Use native image DPI"), ("target", "Render at target DPI")),
     "mode": (("fixed", "Fixed threshold"), ("sauvola", "Sauvola")),
     "binary_codec": ((BitonalCodec.SMALLEST.value, "Which is smallest"),
@@ -23,10 +27,15 @@ CHOICES = {
     "regions.mode": (("keep", "Keep original colors / grayscale"), ("gray8", "Gray8 - remove color"), ("gray2", "Gray2 - 4 levels"), ("gray4", "Gray4 - 16 levels"), ("color2", "Color2 - 4 colors"), ("color4", "Color4 - 16 colors"), ("color8", "Color8 - 256 colors")),
     "regions.codec": (("jpeg", "JPEG"), ("flate", "Lossless Flate")),
     "regions.dither": (("none", "None"), ("ordered", "Ordered"), ("diffusion", "Error diffusion")),
-    "regions.color_text_mode": (("follow", "Follow illustration settings"), ("color4", "Color4 - 16 colors"), ("color8", "Color8 - 256 colors")),
+    "regions.color_text_mode": (("binary", "Binarize with text"), ("follow", "Follow illustration settings"),
+                                ("color4", "Color4 - 16 colors"), ("color8", "Color8 - 256 colors")),
 }
 
 NUMBER_RANGES = {
+    "regions.shaded_threshold": (0.1, 2, 0.05),
+    "regions.shaded_contrast": (1, 4, 0.1),
+    "regions.shaded_stroke": (-2, 2, 1),
+    "regions.color_text_threshold": (0.1, 2, 0.05),
     "dpi": (36, 1200, 1),
     "upscale": (1, 4, 1),
     "threshold": (1, 255, 1),
@@ -40,6 +49,7 @@ NUMBER_RANGES = {
     "regions.threshold": (0.1, 2, 0.05),
     "regions.quality": (1, 95, 1),
     "regions.contrast": (1, 4, 0.1),
+    "regions.sharpen": (0, 300, 10),
     "regions.white_point": (1, 255, 1),
     "regions.color_text_contrast": (1, 4, 0.1),
     "regions.color_text_white_point": (1, 255, 1),
@@ -48,6 +58,14 @@ NUMBER_RANGES = {
 }
 
 TIPS = {
+    "regions.shaded_mode": "Choose one-bit lettering, reduced grayscale or original tones. Preserve polarity keeps white strokes on dark badges. Black on white inverts only the detected fill.",
+    "regions.shaded_threshold": "Lower values admit smaller and less uniform shaded areas. Higher values require stronger evidence. Start at 0.80.",
+    "regions.shaded_contrast": "Emphasize weak strokes before local thresholding or grayscale reduction. Original tones stay unchanged.",
+    "regions.shaded_stroke": "Adjust the thickness of one-bit strokes, from −2 (thinner) to +2 (thicker). Zero keeps their detected width.",
+    "regions.shaded_rules": "Retain long divider lines and the outline of reversed labels when cleaning the fill.",
+    "regions.shaded_fallback": "Use this treatment for uncertain lettering, marked by dashed orange boxes. Gray4 preserves thin lines and light strokes using lossless Flate.",
+    "regions.color_text_enabled": "Detect colored lettering independently of illustration protection. Leave off to use ordinary thresholding.",
+    "regions.color_text_threshold": "Lower values accept smaller fragments of colored ink. Higher values reject more color noise.",
     "dpi": "Target sampling resolution of embedded images, based on their size on the PDF page. Higher values retain small strokes but increase time and size. Start at 300; try 200–240 for larger text. Text/vector objects are retained separately.",
     "dpi_policy": "Use native image DPI (default) caps sampling below the target for low-resolution images. Render at target DPI asks the PDF renderer to enlarge them, which may keep visible pixel steps. The Images tab shows each image's effective DPI. For smooth one-bit text, use native DPI and then the Lanczos enlargement below.",
     "upscale": "After sampling, enlarge grayscale with Lanczos before binarization. A 96-DPI image at 3x produces roughly 288-DPI one-bit text. On low-resolution text, try 2x for smaller files or 3x for smoother zoomed edges. Pixel count grows by the factor squared; use a separate profile for high-resolution pages.",
@@ -63,24 +81,26 @@ TIPS = {
     "sharpen": "Unsharp Mask emphasizes edges before binarization. Start off; enable only for soft scans. Excessive sharpening creates halos and specks.",
     "sharpen_radius": "Width of the sharpening neighborhood in base pixels. Larger values affect broader edges and create wider halos. Start at 1 pixel.",
     "sharpen_percent": "Strength of edge enhancement. Higher values sharpen more but amplify noise. Start at 100%; reduce if outlines or specks appear.",
-    "regions.enabled": "Keep detected illustrations as separate images. Text outside them uses lossless 1-bit compression. Use Red boxes to inspect detection.",
-    "regions.profile": "Text first protects fewer regions for smaller files; Image first protects more detail. Balanced is a starting point. Fine-tune the detection threshold after checking Red boxes.",
+    "regions.enabled": "Keep detected illustrations as separate images. Control colored and shaded lettering on the Special text tab.",
+    "regions.profile": "Text first protects fewer regions for smaller files. Image first protects more detail. Start with Balanced and review Region boxes.",
     "regions.threshold": "Evidence required to protect an illustration. Higher values produce fewer boxes and smaller files; lower values protect more gray content. Lower it if pictures disappear; raise it if plain text is boxed.",
     "regions.mode": "Keep preserves source colors/tones before the chosen compression. Gray8 only removes color. Gray2/Gray4 use 4/16 gray levels; Color2/Color4/Color8 use 4/16/256 palette colors. Start with Keep; try Gray4 for compact readable diagrams.",
     "regions.codec": "JPEG trades detail for size. Flate is lossless and often suits flat graphics. Reduced-color crops always use Flate. Set 1-bit compression on the Text tab.",
     "regions.quality": "JPEG quality affects only protected crops. Lower values save space but may damage small text inside diagrams. Start at 30 and increase if labels become unclear.",
     "regions.dither": "Simulate intermediate tones in 2/4-bit images. None gives clean flat areas; Ordered is predictable; Error diffusion keeps gradients but can increase size and grain. Start with None for diagrams.",
     "regions.contrast": "Contrast of protected crops; 1 leaves it unchanged. Increase to strengthen faded images, but highlights/shadows may lose detail. Start at 1 and test small increases.",
-    "regions.whiten": "Turn near-white pixels in automatically protected illustrations and uncertain shaded panels into white before contrast and quantization. Colored text has its own whitening controls. Imported regions retain their explicit settings. The selected codec is retained: JPEG may reintroduce near-white values; Flate keeps cleaned pixels exactly white.",
+    "regions.whiten": "Turn near-white pixels in automatically protected illustrations into white before contrast and quantization. Colored text has its own whitening controls. Imported regions retain their explicit settings. The selected codec is retained: JPEG may reintroduce near-white values; Flate keeps cleaned pixels exactly white.",
     "regions.white_point": "A source pixel becomes white when all three RGB channels reach this value, before grayscale conversion or contrast. Start at 235; lower values remove more background but may erase pale details inside illustrations. 255 leaves the source unchanged.",
-    "regions.color_text_mode": "Automatic detection can recognize small colored strokes as text-like, without OCR. Follow uses the ordinary crop settings. Color4/Color8 instead use 16/256 indexed colors, separate contrast and lossless Flate without dithering. Small monochrome icons may also qualify. Imported regions keep their explicit settings; lettering inside a larger illustration follows that illustration.",
+    "regions.color_text_mode": "Binarize with text applies the Text tab settings to colored lettering. Follow uses the image settings. Color4 and Color8 keep the lettering in 16 or 256 colors. Text inside a protected picture stays in the picture.",
+    "regions.enlarge": "Use the Lanczos enlargement factor from the Text tab for protected pictures. Improves low-resolution scans at the cost of larger output. Large crops are limited to 8 million pixels of enlarged content.",
+    "regions.sharpen": "Strengthen edges in protected pictures before compression. Start at 80–120% for soft scans. Higher values can emphasize JPEG noise. Zero disables sharpening.",
     "regions.color_text_contrast": "Contrast applied only to automatically detected text-like colored crops when Color4/Color8 is selected above. Start at 1.5 to strengthen pale lettering and simplify its background. Use 1 for no enhancement; higher values can clip colors and thin strokes.",
     "regions.color_text_whiten": "Turn near-white pixels in detected colored text crops into pure white before contrast and quantization. Works with Follow, Color4 and Color8. These crops use Flate and reserve pure white in their palette so compression cannot gray the cleaned pixels. Ordinary illustrations are unaffected.",
     "regions.color_text_white_point": "A source pixel becomes white only when all three RGB channels reach this value. Start at 235; lower values remove more pale background but can erase faint colored strokes. This is separate from the black/white points used for binary text.",
     "regions.denoise": "Remove small isolated black components after binarization, regardless of illustration protection. Start off; enable for dirty scans and inspect punctuation and thin strokes.",
     "regions.denoise_area": "Maximum black-component area eligible for removal, normalized to 240 DPI. Higher values remove larger specks but may erase punctuation. Start with the default and increase cautiously.",
     "regions.denoise_distance": "Required separation from other ink, scaled with DPI. Larger distances are more conservative and preserve dots near characters. Reduce only if isolated noise remains.",
-    "regions.clean_background": "Detect shaded text panels and handle dark-on-light versus light-on-dark lettering locally. Uses Sauvola automatically. Enable when gray boxes produce black patches; inspect white lettering carefully.",
+    "regions.clean_background": "Detect pale text on dark fills and dark text on shaded paper independently of illustration protection. Use Region boxes to inspect the treatment.",
     "vectors": "Change non-white vector paint to black for e-ink; white stays white. Text, OCR, links and annotations are retained. Start off for colored charts where colors carry meaning.",
 }
 
@@ -127,12 +147,22 @@ class SettingsPanel(QtWidgets.QTabWidget, Ui_SettingsPanel):
             "regions.profile": self.regions_profile_editor,
             "regions.threshold": self.regions_threshold_editor,
             "regions.mode": self.regions_mode_editor,
+            "regions.enlarge": self.regions_enlarge_editor,
+            "regions.sharpen": self.regions_sharpen_editor,
             "regions.codec": self.regions_codec_editor,
             "regions.quality": self.regions_quality_editor,
             "regions.dither": self.regions_dither_editor,
             "regions.contrast": self.regions_contrast_editor,
             "regions.whiten": self.regions_whiten_editor,
             "regions.white_point": self.regions_white_point_editor,
+            "regions.shaded_mode": self.regions_shaded_mode_editor,
+            "regions.shaded_threshold": self.regions_shaded_threshold_editor,
+            "regions.shaded_contrast": self.regions_shaded_contrast_editor,
+            "regions.shaded_stroke": self.regions_shaded_stroke_editor,
+            "regions.shaded_rules": self.regions_shaded_rules_editor,
+            "regions.shaded_fallback": self.regions_shaded_fallback_editor,
+            "regions.color_text_enabled": self.regions_color_text_enabled_editor,
+            "regions.color_text_threshold": self.regions_color_text_threshold_editor,
             "regions.color_text_mode": self.regions_color_text_mode_editor,
             "regions.color_text_contrast": self.regions_color_text_contrast_editor,
             "regions.color_text_whiten": self.regions_color_text_whiten_editor,
@@ -160,11 +190,18 @@ class SettingsPanel(QtWidgets.QTabWidget, Ui_SettingsPanel):
             "regions.profile": self.regions_profile_label,
             "regions.threshold": self.regions_threshold_label,
             "regions.mode": self.regions_mode_label,
+            "regions.sharpen": self.regions_sharpen_label,
             "regions.codec": self.regions_codec_label,
             "regions.quality": self.regions_quality_label,
             "regions.dither": self.regions_dither_label,
             "regions.contrast": self.regions_contrast_label,
             "regions.white_point": self.regions_white_point_label,
+            "regions.shaded_mode": self.regions_shaded_mode_label,
+            "regions.shaded_threshold": self.regions_shaded_threshold_label,
+            "regions.shaded_contrast": self.regions_shaded_contrast_label,
+            "regions.shaded_stroke": self.regions_shaded_stroke_label,
+            "regions.shaded_fallback": self.regions_shaded_fallback_label,
+            "regions.color_text_threshold": self.regions_color_text_threshold_label,
             "regions.color_text_mode": self.regions_color_text_mode_label,
             "regions.color_text_contrast": self.regions_color_text_contrast_label,
             "regions.color_text_white_point": self.regions_color_text_white_point_label,
@@ -299,10 +336,6 @@ class SettingsPanel(QtWidgets.QTabWidget, Ui_SettingsPanel):
             values["regions.threshold"] = None
         if key == "regions.profile":
             values["regions.threshold"] = regions._PROFILE_THRESHOLDS[regions._Profile(str(values[key]))]
-        if key == "regions.clean_background" and values[key]:
-            values["mode"] = "sauvola"
-        elif key == "mode" and values[key] == "fixed":
-            values["regions.clean_background"] = False
         try:
             config = Config.from_values(values)
         except ValueError as exc:
@@ -321,20 +354,31 @@ class SettingsPanel(QtWidgets.QTabWidget, Ui_SettingsPanel):
     def _availability(self) -> None:
         settings = self.config.processing
         image = settings.regions
-        active = image.enabled or image.clean_background or self.imported_regions
+        follow = image.color_text_enabled and image.color_text_mode is regions._ColorTextMode.FOLLOW
+        active = image.enabled or follow or self.imported_regions
+        preserve_text = image.color_text_enabled and image.color_text_mode is not regions._ColorTextMode.BINARY
+        binary_panel = image.clean_background and (image.shaded_mode.binary or image.shaded_fallback.binary)
         enabled = {
             "flate_level": settings.binary_codec is not BitonalCodec.GROUP4,
             "threshold": settings.mode.value == "fixed", "window": settings.mode.value == "sauvola",
             "k": settings.mode.value == "sauvola", "black_point": settings.levels, "white_point": settings.levels,
             "sharpen_radius": settings.sharpen, "sharpen_percent": settings.sharpen,
             "regions.profile": image.enabled, "regions.threshold": image.enabled,
-            "regions.color_text_mode": image.enabled,
-            "regions.color_text_contrast": image.enabled and image.color_text_mode is not regions._ColorTextMode.FOLLOW,
-            "regions.color_text_whiten": image.enabled,
-            "regions.color_text_white_point": image.enabled and image.color_text_whiten,
+            "regions.shaded_mode": image.clean_background,
+            "regions.shaded_threshold": image.clean_background,
+            "regions.shaded_fallback": image.clean_background,
+            "regions.shaded_contrast": image.clean_background and (image.shaded_mode.value != "keep"
+                                                                   or image.shaded_fallback.value != "keep"),
+            "regions.shaded_stroke": binary_panel, "regions.shaded_rules": binary_panel,
+            "regions.color_text_mode": image.color_text_enabled,
+            "regions.color_text_threshold": image.color_text_enabled,
+            "regions.color_text_contrast": preserve_text and image.color_text_mode is not regions._ColorTextMode.FOLLOW,
+            "regions.color_text_whiten": preserve_text,
+            "regions.color_text_white_point": preserve_text and image.color_text_whiten,
+            "regions.enlarge": active, "regions.sharpen": active,
             "regions.mode": active, "regions.contrast": active,
-            "regions.whiten": image.enabled or image.clean_background,
-            "regions.white_point": (image.enabled or image.clean_background) and image.whiten,
+            "regions.whiten": image.enabled,
+            "regions.white_point": image.enabled and image.whiten,
             "regions.codec": active and image.mode in (regions._Mode.KEEP, regions._Mode.GRAY8),
             "regions.quality": active and image.mode in (regions._Mode.KEEP, regions._Mode.GRAY8) and image.codec == regions._Codec.JPEG,
             "regions.dither": active and image.mode not in (regions._Mode.KEEP, regions._Mode.GRAY8),
@@ -342,9 +386,10 @@ class SettingsPanel(QtWidgets.QTabWidget, Ui_SettingsPanel):
         }
         for key, state in enabled.items():
             self.editors[key].setEnabled(state)
+            if key in self.labels:
+                self.labels[key].setEnabled(state)
             if key in self.sliders:
                 self.sliders[key].setEnabled(state)
-        self.flate_level_label.setEnabled(enabled["flate_level"])
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
         """Commit spin-button and slider keyboard edits only when interaction ends."""

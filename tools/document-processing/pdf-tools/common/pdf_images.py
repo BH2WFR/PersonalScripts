@@ -23,6 +23,17 @@ class ImageElement:
     # The same visible bounds scaled to [0, 1] for the raster preview overlay.
     bounds: tuple[float, float, float, float]
 
+    @property
+    def coverage(self) -> float:
+        """Return the visible fraction of the page occupied by the image bounds."""
+        x0, y0, x1, y1 = self.bounds
+        return (x1 - x0) * (y1 - y0)
+
+    def reference_pixels(self, width: float, height: float) -> tuple[int, int]:
+        """Size the page at this image's pixel density, preserving its aspect ratio."""
+        scale = math.sqrt(self.dpi_x * self.dpi_y) / 72
+        return max(1, round(width * scale)), max(1, round(height * scale))
+
     def to_data(self) -> dict[str, Json]:
         return {"codec": self.codec, "width": self.width, "height": self.height,
                 "dpi_x": self.dpi_x, "dpi_y": self.dpi_y,

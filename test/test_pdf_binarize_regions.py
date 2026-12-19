@@ -94,17 +94,21 @@ class ScanRegionsTests(unittest.TestCase):
                                 self.assertEqual(pix.samples, expected.tobytes())
                                 self.assertEqual(len(set(pix.samples[:256])), 256)
 
-    def test_uncertain_color_panel_inherits_selected_gray_mode_and_dither(self) -> None:
+    def test_uncertain_panels_use_independent_fallback_without_picture_settings(self) -> None:
         with Image.new("RGB", (60, 60), (180, 60, 30)) as image:
             panel = regions._Panel((.1, .1, .9, .9), reliable=False, reversed=False)
-            for mode, bits in ((regions._Mode.GRAY2, 2), (regions._Mode.GRAY4, 4), (regions._Mode.GRAY8, 8)):
-                settings = regions._Settings(mode=mode, dither=regions._Dither.ORDERED,
-                                             clean_background=True, codec=regions._Codec.FLATE)
+            for mode, bits in ((regions.shaded.Mode.GRAY2, 2), (regions.shaded.Mode.GRAY4, 4)):
+                settings = regions._Settings(mode=regions._Mode.COLOR8, dither=regions._Dither.ORDERED,
+                                             clean_background=True, shaded_fallback=mode, sharpen=200, enlarge=True)
                 with self.subTest(mode=mode), patch.object(regions, "_text_panels", return_value=(panel,)):
                     encoded = raster._encode_page(image.copy(), 72, 180,
-                        engine_settings._Processing(mode=engine_settings._BinarizeMode.SAUVOLA, regions=settings))
-                    self.assertEqual(encoded.regions[0].mode, mode)
-                    self.assertEqual(encoded.regions[0].dither, settings.dither)
+                        engine_settings._Processing(upscale=2, regions=settings))
+                    (box,) = encoded.regions
+                    self.assertEqual(box.shaded_mode, mode)
+                    self.assertEqual(box.outline, regions.UNCERTAIN_OUTLINE)
+                    self.assertEqual(box.dither, regions._Dither.NONE)
+                    self.assertEqual(box.output, f"{bits}-bit · Flate")
+                    self.assertEqual(encoded.layers[0].width, 48)
                     with pymupdf.open(stream=regions._assemble(encoded), filetype="pdf") as doc:
                         crop = next(item for item in doc[0].get_images() if item[4] == bits)
                         self.assertEqual(crop[5], "DeviceGray")
@@ -124,9 +128,9 @@ class ScanRegionsTests(unittest.TestCase):
             draw.text((70, 150), "Ordinary black text", font=font, fill="black")
             draw.rectangle((60, 250, 1140, 1560), fill=(140, 190, 80))
             draw.ellipse((200, 400, 900, 1200), fill=(200, 90, 150))
-            for mode in regions._ColorTextMode:
+            for mode in (regions._ColorTextMode.FOLLOW, regions._ColorTextMode.COLOR4, regions._ColorTextMode.COLOR8):
                 configuration = regions._Settings(enabled=True, mode=regions._Mode.GRAY4,
-                    color_text_mode=mode, color_text_contrast=1.7, color_text_whiten=True)
+                    color_text_enabled=True, color_text_mode=mode, color_text_contrast=1.7, color_text_whiten=True)
                 with self.subTest(mode=mode):
                     found = regions._detect(image, configuration)
                     heading = [box for box in found if box.rect[1] < .07]
@@ -142,6 +146,89 @@ class ScanRegionsTests(unittest.TestCase):
                     self.assertEqual(len(artwork), 1)
                     self.assertEqual(artwork[0].mode, regions._Mode.GRAY4)
                     self.assertEqual(artwork[0].white_point, 255)
+
+    def test_colored_heading_uses_the_enlarged_one_bit_layer(self) -> None:
+        with Image.new("RGB", (600, 180), "white") as image:
+            ImageDraw.Draw(image).text((60, 45), "Color heading 123", font=ImageFont.load_default(size=22),
+                                       fill=(165, 85, 20))
+            settings = regions._Settings(enabled=True, color_text_enabled=True, mode=regions._Mode.COLOR4, enlarge=True, sharpen=110)
+            encoded = raster._encode_page(image.copy(), 72, 180, engine_settings._Processing(
+                upscale=4, regions=settings, mode=engine_settings._BinarizeMode.SAUVOLA))
+            self.assertTrue(encoded.regions)
+            self.assertTrue(all(box.color_text is regions._ColorTextMode.BINARY
+                                and box.outline == regions.TEXT_OUTLINE for box in encoded.regions))
+            self.assertFalse(encoded.layers)
+            with pymupdf.open(stream=regions._assemble(encoded), filetype="pdf") as doc:
+                (info,) = doc[0].get_images()
+                self.assertEqual(info[2:5], (2400, 720, 1))
+                pix = pymupdf.Pixmap(doc, info[0])
+                self.assertEqual(set(pix.samples), {0, 255})
+
+    def test_faint_reversed_lettering_survives_on_a_dark_badge(self) -> None:
+        with Image.new("RGB", (80, 30), (142, 80, 20)) as image:
+            ImageDraw.Draw(image).line((40, 6, 40, 24), fill=(181, 149, 105), width=2)
+            with raster._lettering(image) as gray:
+                self.assertLess(gray.getpixel((30, 14)), 80)
+                self.assertGreater(gray.getpixel((40, 14)), 180)
+
+    def test_ornament_split_leaves_body_characters_and_punctuation_together(self) -> None:
+        strokes = np.zeros((50, 200), dtype=np.uint8)
+        strokes[2:48, 3:52] = 1
+        strokes[8:42, 60:198] = 1
+        self.assertTrue(52 <= regions.chromatic._leading_symbol(strokes) < 60)
+        self.assertEqual(regions.chromatic._leading_symbol(strokes[::2, ::2]), 0)
+
+    def test_margin_rule_and_diagram_bounds(self) -> None:
+        mask = np.zeros((1100, 125), dtype=np.uint8)
+        mask[:40] = 1
+        mask[:, 118:123] = 1
+        self.assertEqual(regions.chromatic._trim_rule(mask), (118, 0, 123, 1100))
+        gray = np.full((800, 1200), 255, dtype=np.uint8)
+        for pos in range(100, 301, 50):
+            cv2.line(gray, (100, pos), (300, pos), 90, 4)
+            cv2.line(gray, (pos, 100), (pos, 300), 90, 4)
+        cv2.rectangle(gray, (500, 100), (850, 450), 80, 15)
+        ((x0, y0, x1, y1),) = regions._illustrations(gray, .8)
+        self.assertTrue(x0 < 100 and y0 < 100 and 300 < x1 < 500 and y1 > 300)
+
+    def test_image_enhancement_is_bounded_and_roundtrips_with_text_kind(self) -> None:
+        photo = regions._Region((0, 0, 1, .5), enlarge=True, sharpen=110, codec=regions._Codec.FLATE)
+        label = regions._Region((0, .5, 1, 1), color_text=regions._ColorTextMode.BINARY)
+        self.assertEqual(photo.outline, regions.IMAGE_OUTLINE)
+        output = self.folder / "enhanced.json"
+        regions._write_config(output, self.source, 3, {0: (photo, label)})
+        self.assertEqual(regions._read_config(output, self.source, 3, regions._Settings())[0], (photo, label))
+        for invalid in ({"sharpen": 301}, {"sharpen": -1}, {"enlarge": 1}, {"sharpen": True}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                regions._validate(regions._Settings(**invalid))
+        with Image.new("RGB", (80, 60), (60, 60, 60)) as image:
+            ImageDraw.Draw(image).rectangle((40, 0, 79, 30), fill=(190, 190, 190))
+            with image.filter(ImageFilter.GaussianBlur(1)) as soft:
+                with raster._enhance_crop(soft, photo, 1) as sharp:
+                    self.assertGreater(np.asarray(sharp)[15, 41, 0], np.asarray(soft)[15, 41, 0])
+                with patch.object(raster, "_MAX_ENLARGED_CROP_PIXELS", 80 * 60 * 4):
+                    with raster._enhance_crop(soft, photo, 4) as limited:
+                        self.assertEqual(limited.size, (160, 120))
+                result = raster._encode_page(soft.copy(), 72, 180, engine_settings._Processing(upscale=4),
+                                             (photo, label))
+                (layer,) = result.layers
+                self.assertEqual((layer.width, layer.height), (320, 120))
+                self.assertEqual(layer.box, (0, 0, 320, 120))
+
+    def test_preview_skips_predictor_search_with_identical_decoded_pixels(self) -> None:
+        samples = np.random.default_rng(2).integers(0, 256, (41, 67, 3), dtype=np.uint8)
+        with Image.fromarray(samples) as image:
+            for mode in (regions._Mode.GRAY2, regions._Mode.COLOR4, regions._Mode.COLOR8):
+                with self.subTest(mode=mode), patch.object(regions, "_deflate", wraps=regions._deflate) as search:
+                    boxes = (regions._Region((0, 0, 1, 1), mode=mode, enlarge=True, sharpen=110),)
+                    settings = engine_settings._Processing(upscale=3)
+                    preview = raster._encode_page(image.copy(), 72, 180, settings, boxes, optimize_crops=False)
+                    search.assert_not_called()
+                    saved = raster._encode_page(image.copy(), 72, 180, settings, boxes)
+                    search.assert_called_once()
+                    with (pymupdf.open(stream=regions._assemble(preview), filetype="pdf") as first,
+                          pymupdf.open(stream=regions._assemble(saved), filetype="pdf") as second):
+                        self.assertEqual(first[0].get_pixmap().samples, second[0].get_pixmap().samples)
 
     def test_color_frames_do_not_protect_enclosed_body_and_pale_paper_is_ignored(self) -> None:
         with Image.new("RGB", (1200, 1600), (240, 248, 235)) as image:
@@ -171,6 +258,7 @@ class ScanRegionsTests(unittest.TestCase):
             draw.rectangle((60, 250, 1140, 1560), fill=(140, 190, 80))
             for text_whiten in (False, True):
                 settings = regions._Settings(enabled=True, whiten=True, white_point=220,
+                    color_text_enabled=True, color_text_mode=regions._ColorTextMode.FOLLOW,
                     color_text_whiten=text_whiten, color_text_white_point=240)
                 found = regions._detect(image, settings)
                 artwork = [region for region in found if region.rect[3] - region.rect[1] > .8]
@@ -183,25 +271,19 @@ class ScanRegionsTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 regions._validate(regions._Settings(white_point=value))
 
-    def test_uncertain_image_panel_whitening_uses_source_rgb_and_selected_codec(self) -> None:
+    def test_original_shaded_text_ignores_picture_whitening_and_jpeg(self) -> None:
         with Image.new("RGB", (60, 60), (240, 245, 238)) as image:
             ImageDraw.Draw(image).rectangle((20, 20, 40, 40), fill=(255, 220, 80))
             panel = regions._Panel((0, 0, 1, 1), reliable=False, reversed=False)
-            for codec in regions._Codec:
-                settings = regions._Settings(clean_background=True, whiten=True, white_point=235,
-                                             mode=regions._Mode.GRAY8, codec=codec)
-                with self.subTest(codec=codec), patch.object(regions, "_text_panels", return_value=(panel,)):
-                    encoded = raster._encode_page(image.copy(), 72, 180,
-                        engine_settings._Processing(mode=engine_settings._BinarizeMode.SAUVOLA, regions=settings))
-                    self.assertEqual(encoded.regions[0].white_point, 235)
-                    self.assertEqual(encoded.layers[0].stream.filters, "/DCTDecode" if codec is regions._Codec.JPEG else "/FlateDecode")
-                    with pymupdf.open(stream=regions._assemble(encoded), filetype="pdf") as document:
-                        xref = next(item[0] for item in document[0].get_images() if item[4] == 8)
-                        pix = pymupdf.Pixmap(document, xref)
-                        pixels = np.frombuffer(pix.samples, dtype=np.uint8).reshape(60, 60)
-                        if codec is regions._Codec.FLATE:
-                            self.assertTrue(np.all(pixels[:15] == 255))
-                        self.assertLess(int(pixels[30, 30]), 240)
+            settings = regions._Settings(clean_background=True, whiten=True, white_point=235,
+                                         shaded_fallback=regions.shaded.Mode.KEEP)
+            with patch.object(regions, "_text_panels", return_value=(panel,)):
+                encoded = raster._encode_page(image.copy(), 72, 180, engine_settings._Processing(regions=settings))
+                self.assertEqual(encoded.regions[0].white_point, 255)
+                self.assertEqual(encoded.layers[0].stream.filters, "/FlateDecode")
+                with pymupdf.open(stream=regions._assemble(encoded), filetype="pdf") as document:
+                    xref = next(item[0] for item in document[0].get_images() if item[4] == 8)
+                    self.assertEqual(pymupdf.Pixmap(document, xref).samples, image.tobytes())
 
     def test_text_crop_whitening_survives_palette_and_pdf_decoding(self) -> None:
         values = np.full((32, 128, 3), (243, 247, 240), dtype=np.uint8)
@@ -314,7 +396,7 @@ class ScanRegionsTests(unittest.TestCase):
                     with Image.open(stream) as scan:
                         for profile in regions._Profile:
                             with self.subTest(kind=kind, profile=profile):
-                                self.assertEqual(regions._detect(scan, regions._Settings(profile=profile)), ())
+                                self.assertEqual(regions._detect(scan, regions._Settings(enabled=True, profile=profile)), ())
 
     def test_detector_profiles_are_monotone_and_threshold_overrides_profile(self) -> None:
         with Image.new("RGB", (1200, 1700), "white") as image:
@@ -322,12 +404,92 @@ class ScanRegionsTests(unittest.TestCase):
             texture = cv2.GaussianBlur(texture, (31, 31), 0)
             texture = cv2.normalize(texture, None, 70, 230, cv2.NORM_MINMAX).astype(np.uint8)
             image.paste(Image.fromarray(texture), (150, 300))
-            counts = [len(regions._detect(image, regions._Settings(profile=profile))) for profile in regions._Profile]
+            counts = [len(regions._detect(image, regions._Settings(enabled=True, profile=profile))) for profile in regions._Profile]
             self.assertGreater(counts[-1], 0)
             self.assertEqual(counts, sorted(counts))
-            a = regions._detect(image, regions._Settings(profile=regions._Profile.TEXT_FIRST, threshold=.6))
-            b = regions._detect(image, regions._Settings(profile=regions._Profile.IMAGE_FIRST))
+            a = regions._detect(image, regions._Settings(enabled=True, profile=regions._Profile.TEXT_FIRST, threshold=.6))
+            b = regions._detect(image, regions._Settings(enabled=True, profile=regions._Profile.IMAGE_FIRST))
             self.assertEqual(a, b)
+
+    def clean_page(self, image: Image.Image, k: float = .2) -> Image.Image:
+        """Decode the actual one-bit base through the same pipeline as export."""
+        settings = regions._Settings(clean_background=True)
+        processing = engine_settings._Processing(regions=settings, mode=engine_settings._BinarizeMode.SAUVOLA, k=k)
+        encoded = raster._encode_page(image.copy(), 240, 180, processing)
+        with pymupdf.open(stream=regions._assemble(encoded), filetype="pdf") as doc:
+            xref = next(item[0] for item in doc[0].get_images() if item[2:5] == (*image.size, 1))
+            pix = pymupdf.Pixmap(doc, xref)
+            return Image.frombytes("L", image.size, pix.samples).convert("1", dither=Image.Dither.NONE)
+
+    def test_black_badge_normalizes_only_its_fill_and_preserves_faint_crossbar(self) -> None:
+        for fill in (0, 135):
+            with self.subTest(fill=fill), Image.new("L", (1200, 900), 255) as image:
+                draw = ImageDraw.Draw(image)
+                draw.ellipse((320, 250, 540, 470), fill=fill)
+                draw.text((375, 275), "ABC", font=ImageFont.load_default(size=30), fill=250)
+                draw.line((375, 360, 475, 360), fill=185, width=4)
+                draw.line((425, 315, 425, 410), fill=245, width=6)
+                panels = regions._text_panels(image)
+                self.assertTrue(any(p.reversed for p in panels))
+                for mode in (regions.shaded.Mode.PRESERVE, regions.shaded.Mode.BLACK):
+                    settings = regions._Settings(clean_background=True, shaded_mode=mode, shaded_fallback=mode)
+                    encoded = raster._encode_page(image.copy(), 72, 180, engine_settings._Processing(regions=settings))
+                    self.assertFalse(encoded.layers)
+                    with pymupdf.open(stream=regions._assemble(encoded), filetype="pdf") as doc:
+                        pix = pymupdf.Pixmap(doc, doc[0].get_images()[0][0])
+                        samples = np.frombuffer(pix.samples, np.uint8).reshape(image.height, image.width)
+                        white_ink = mode == regions.shaded.Mode.PRESERVE
+                        self.assertEqual(samples[360, 390], 255 if white_ink else 0)
+                        self.assertEqual(samples[385, 390], 0 if white_ink else 255)
+                        self.assertEqual(samples[255, 325], 255)
+
+    def test_independent_colored_text_detection_without_pictures(self) -> None:
+        with Image.new("RGB", (600, 360), "white") as image:
+            draw = ImageDraw.Draw(image)
+            draw.text((25, 30), "Heading", fill=(145, 40, 80), font=ImageFont.load_default(size=20))
+            draw.rectangle((30, 120, 520, 330), fill=(60, 150, 170))
+            settings = regions._Settings(color_text_enabled=True, color_text_mode=regions._ColorTextMode.COLOR4)
+            found = regions._resolve(image, settings)
+            self.assertTrue(found)
+            self.assertTrue(all(box.color_text and box.rect[3] < .3 for box in found))
+            photos = regions._resolve(image, regions._Settings(enabled=True))
+            self.assertTrue(photos)
+            self.assertTrue(all(not box.color_text for box in photos))
+
+    def test_caption_recovers_the_whole_printed_card_without_its_arrow(self) -> None:
+        with Image.new("RGB", (1200, 900), "white") as image:
+            draw = ImageDraw.Draw(image)
+            draw.rectangle((100, 275, 330, 430), fill="#d6d6d6")
+            draw.rectangle((100, 100, 330, 430), outline="#555555", width=2)
+            draw.line((330, 360, 490, 510), fill="#555555", width=3)
+            draw.text((115, 300), "Card caption", font=ImageFont.load_default(size=22), fill="#555555")
+            boxes = regions._candidates(*regions._analysis(image), text_panels=True)
+            self.assertTrue(any(abs(y0 - 100) < 5 and abs(y1 - 430) < 5 and abs(x1 - 330) < 5
+                                for _, y0, x1, y1 in boxes))
+
+    def test_shaded_text_resolves_overlapping_picture_and_roundtrips(self) -> None:
+        settings = regions._Settings(enabled=True, clean_background=True, shaded_stroke=1, shaded_rules=False)
+        card = regions._Panel((.1, .1, .5, .6), reliable=True, reversed=False)
+        badge = regions._Panel((.68, .3, .8, .44), reliable=True, reversed=True)
+        arrow = regions._Region((.1, .1, .56, .7))
+        chart = regions._Region((.58, .1, .98, .8))
+        with (Image.new("RGB", (400, 400), "white") as image,
+              patch.object(regions, "_detect", return_value=(arrow, chart)),
+              patch.object(regions, "_text_panels", return_value=(card, badge))):
+            draw = ImageDraw.Draw(image)
+            draw.rectangle((272, 120, 319, 175), fill="#888888")
+            draw.line((282, 140, 310, 140), fill="white", width=3)
+            encoded = raster._encode_page(image.copy(), 72, 180, engine_settings._Processing(regions=settings))
+            self.assertEqual([box.rect for box in encoded.regions], [chart.rect, card.rect, badge.rect])
+            self.assertEqual([layer.bits for layer in encoded.layers], [8, 1])
+            self.assertEqual(encoded.regions[-1].outline, regions.SHADED_OUTLINE)
+            path = self.folder / "shaded.json"
+            regions._write_config(path, self.source, 3, {0: encoded.regions})
+            stored = regions._read_config(path, self.source, 3, regions._Settings())[0]
+            self.assertEqual(stored, encoded.regions)
+            replay = raster._encode_page(image.copy(), 72, 180, overrides=stored)
+            self.assertEqual(replay.layers, encoded.layers)
+            self.assertEqual(replay.base, encoded.base)
 
     def test_cleanup_preserves_white_counters_and_reversed_heading(self) -> None:
         with Image.new("RGB", (1200, 1700), "white") as image:
@@ -336,8 +498,8 @@ class ScanRegionsTests(unittest.TestCase):
             draw.ellipse((30, 30, 60, 60), fill="white")
             draw.rectangle((100, 200, 1100, 300), fill=(140, 140, 140))
             draw.text((160, 225), "READABLE TITLE 123", font=ImageFont.load_default(size=42), fill="white")
-            with image.convert("L") as gray, raster._sauvola(gray, 31, .08) as thresholded:
-                with regions._clean_background(image, thresholded) as base:
+            with image.convert("L") as gray:
+                with self.clean_page(image, .08) as base:
                     original = np.asarray(gray)[210:290, 120:1000]
                     result = np.asarray(base)[210:290, 120:1000]
                     self.assertTrue(result[original > 250].all())
@@ -353,7 +515,7 @@ class ScanRegionsTests(unittest.TestCase):
             draw.text((60, 70), "DARK TEXT", font=font, fill=70)
             draw.text((460, 70), "LIGHT TEXT", font=font, fill=245)
             gray = np.asarray(image)
-            output = regions._text_panel(gray, np.full_like(gray, 255))
+            output = regions.shaded.mixed(gray, np.full_like(gray, 255))
             self.assertTrue((output[gray == 70] == 0).all())
             self.assertTrue((output[gray == 245] == 0).all())
             self.assertEqual(int(output[150, 150]), 255)
@@ -374,17 +536,16 @@ class ScanRegionsTests(unittest.TestCase):
                 with self.subTest(scale=scale), image.resize((1200 * scale, 1700 * scale)) as enlarged:
                     panels = regions._text_panels(enlarged)
                     self.assertTrue(any(panel.reliable and panel.reversed for panel in panels))
-                    with raster._sauvola(enlarged, 31 * scale | 1, .2) as binary:
-                        with regions._clean_background(enlarged, binary, panels) as result:
-                            values = np.asarray(result)
-                            original = np.asarray(enlarged)
-                            # Broad gradient ends remain white, including the dark end.
-                            self.assertGreater(values[270*scale:285*scale, 120*scale:850*scale].mean(), .99)
-                            area = (slice(220*scale, 270*scale), slice(120*scale, 850*scale))
-                            self.assertGreater((~values[area])[original[area] <= 66].mean(), .98)
-                            area = (slice(420*scale, 800*scale), slice(120*scale, 190*scale))
-                            self.assertGreater(values[area][original[area] >= 244].mean(), .98)
-                            self.assertLess(values[area][original[area] == 130].mean(), .01)
+                    with self.clean_page(enlarged) as result:
+                        values = np.asarray(result)
+                        original = np.asarray(enlarged)
+                        # Broad gradient ends remain white, including the dark end.
+                        self.assertGreater(values[270*scale:285*scale, 120*scale:850*scale].mean(), .99)
+                        area = (slice(220*scale, 270*scale), slice(120*scale, 850*scale))
+                        self.assertGreater((~values[area])[original[area] <= 66].mean(), .98)
+                        area = (slice(420*scale, 800*scale), slice(120*scale, 190*scale))
+                        self.assertGreater(values[area][original[area] >= 244].mean(), .98)
+                        self.assertLess(values[area][original[area] == 130].mean(), .01)
 
     def test_plain_gray_text_does_not_become_protected_panel(self) -> None:
         with Image.new("L", (1200, 1700), 255) as image:
@@ -406,7 +567,7 @@ class ScanRegionsTests(unittest.TestCase):
                 draw.text((x + 25, 250), "H", font=font, fill=(240, 240, 240))
             panels = regions._text_panels(image)
             self.assertTrue(any(not panel.reliable for panel in panels))
-            settings = regions._Settings(clean_background=True, codec=regions._Codec.FLATE)
+            settings = regions._Settings(clean_background=True, shaded_fallback=regions.shaded.Mode.KEEP)
             processing = engine_settings._Processing(mode=engine_settings._BinarizeMode.SAUVOLA, regions=settings)
             encoded = raster._encode_page(image.copy(), 240, 180, processing)
             self.assertIsInstance(encoded, regions._Page)
@@ -425,7 +586,12 @@ class ScanRegionsTests(unittest.TestCase):
         """Respect incoming threshold/levels away from detected shaded panels."""
         with Image.new("L", (1200, 1700), 255) as original, Image.new("1", original.size, 1) as binary:
             ImageDraw.Draw(original).line((100, 100, 900, 100), fill=70, width=2)
-            with regions._clean_background(original, binary, ()) as result:
+            processing = engine_settings._Processing(regions=regions._Settings(clean_background=True))
+            encoded = raster._encode_page(original.copy(), 240, 1, processing)
+            self.assertFalse(encoded.regions)
+            with pymupdf.open(stream=regions._assemble(encoded), filetype="pdf") as doc:
+                pix = pymupdf.Pixmap(doc, doc[0].get_images()[0][0])
+                result = Image.frombytes("L", original.size, pix.samples).convert("1")
                 self.assertEqual(result.tobytes(), binary.tobytes())
 
     def test_config_precedence_empty_page_source_binding_and_invalid_bounds(self) -> None:
@@ -506,7 +672,9 @@ class ScanRegionsTests(unittest.TestCase):
             self.assertTrue(all(len(page.get_images()) == 1 and page.get_images()[0][4] == 1 for page in doc))
         for settings in (regions._Settings(quality=0), regions._Settings(threshold=float("nan")),
                          regions._Settings(contrast=float("inf")), regions._Settings(denoise_area=float("nan")),
-                         regions._Settings(denoise_distance=0), regions._Settings(clean_background=True),
+                         regions._Settings(denoise_distance=0), regions._Settings(shaded_stroke=3),
+                         regions._Settings(shaded_threshold=0), regions._Settings(shaded_contrast=4.1),
+                         regions._Settings(color_text_threshold=float("nan")),
                          regions._Settings(export=self.folder / "invalid.json")):
             with self.subTest(settings=settings), self.assertRaises(ValueError):
                 engine_settings._validate_settings(72, 180, 1, engine_settings._Processing(regions=settings))

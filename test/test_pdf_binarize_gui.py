@@ -29,7 +29,7 @@ from personal_pdf_tools.binarizer.project import Config, DEFAULT_ID, Project, SK
 from personal_pdf_tools.binarizer.worker import Cancelled, Worker, export_project
 from personal_pdf_tools.common.jobs import JobRunner
 from personal_pdf_tools.common.pdf_images import inspect_images
-from personal_pdf_tools.common.preview_buffer import PreviewBuffer
+from personal_pdf_tools.common.preview_buffer import PdfFrame, PreviewBuffer
 from personal_pdf_tools.common.protocol import REPLACE_SOURCE
 from personal_pdf_tools.common.range_input import PageRangeDialog
 from personal_pdf_tools.common.viewer import ViewMode
@@ -381,19 +381,46 @@ class GuiTests(unittest.TestCase):
 
     def test_colored_text_controls_follow_detection_and_whitening_switches(self) -> None:
         panel = self.window.settings
-        panel.set_config(Config.from_values({"regions.enabled": True, "regions.color_text_mode": "color4",
+        panel.setCurrentWidget(panel.images_scroll)
+        self.application.processEvents()
+        self.assertEqual([panel.tabText(i) for i in range(panel.count())],
+                         ["Text", "Special text", "Images", "Cleanup", "Output"])
+        for control in (panel.regions_enlarge_editor, panel.regions_sharpen_label, panel.regions_sharpen_editor):
+            self.assertTrue(control.isVisible())
+            self.assertGreaterEqual(control.width(), control.minimumSizeHint().width())
+        panel.setCurrentWidget(panel.special_scroll)
+        self.application.processEvents()
+        for control in (panel.regions_shaded_mode_editor, panel.regions_shaded_rules_editor,
+                        panel.regions_shaded_fallback_editor, panel.regions_color_text_mode_editor):
+            self.assertTrue(control.isVisible())
+            self.assertGreaterEqual(control.width(), control.minimumSizeHint().width())
+        panel.set_config(Config.from_values({"regions.color_text_enabled": True, "regions.color_text_mode": "color4",
                                              "regions.color_text_whiten": True}))
         self.assertTrue(panel.editors["regions.color_text_contrast"].isEnabled())
         self.assertTrue(panel.editors["regions.color_text_white_point"].isEnabled())
         panel.set_config(Config.from_values({"regions.enabled": True}))
+        self.assertEqual(panel.regions_color_text_mode_editor.currentData(), "binary")
         self.assertFalse(panel.editors["regions.color_text_contrast"].isEnabled())
         self.assertFalse(panel.editors["regions.color_text_white_point"].isEnabled())
+        self.assertFalse(panel.editors["regions.color_text_whiten"].isEnabled())
+        panel.regions_enlarge_editor.setChecked(True)
+        panel.regions_sharpen_editor.setValue(110)
+        panel.regions_sharpen_editor.editingFinished.emit()
+        self.assertTrue(panel.config.processing.regions.enlarge)
+        self.assertEqual(panel.config.processing.regions.sharpen, 110)
+        panel.set_config(Config.from_values({"regions.color_text_enabled": True, "regions.color_text_mode": "follow"}))
         self.assertTrue(panel.editors["regions.color_text_whiten"].isEnabled())
         panel.set_config(Config())
+        self.assertFalse(panel.regions_enlarge_editor.isEnabled())
+        self.assertFalse(panel.regions_sharpen_editor.isEnabled())
         self.assertFalse(panel.editors["regions.color_text_mode"].isEnabled())
         self.assertFalse(panel.editors["regions.color_text_whiten"].isEnabled())
 
     def test_binary_compression_controls_commit_and_remember_the_level(self) -> None:
+        self.window._schedule_preview(0)
+        wait_for(lambda: self.window._displayed_page == 0 and not self.window.runner.busy)
+        revision = self.window._preview_revision
+        state = PreviewState.from_project(self.window.project)
         panel = self.window.settings
         panel.setCurrentWidget(panel.text_scroll)
         combo, spin = panel.binary_codec_editor, panel.flate_level_editor
@@ -411,6 +438,9 @@ class GuiTests(unittest.TestCase):
             config = self.window.project.profiles[DEFAULT_ID].config
             self.assertEqual(config.values()["binary_codec"], value)
             self.assertEqual(config.values()["flate_level"], 3)
+            self.assertEqual(PreviewState.from_project(self.window.project), state)
+            self.assertEqual(self.window._preview_revision, revision)
+            self.assertFalse(self.window.preview_timer.isActive())
         self.window.preview_timer.stop()
         self.window.resize(980, 700)
         self.window.splitter.setSizes([self.window.left.minimumWidth(), self.window.width()])
@@ -424,7 +454,25 @@ class GuiTests(unittest.TestCase):
             for value in ("group4", "group4-flate"):
                 self.assertFalse(choices.model().item(choices.findData(value)).isEnabled())
 
-    def test_image_whitening_controls_commit_and_support_shaded_panels(self) -> None:
+    def test_special_text_is_independent_of_images_and_global_threshold(self) -> None:
+        panel = self.window.settings
+        panel.set_config(Config())
+        panel.regions_clean_background_editor.setChecked(True)
+        self.assertEqual(panel.config.values()["mode"], "fixed")
+        self.assertEqual(panel.config.values()["regions.shaded_mode"], "preserve")
+        self.assertEqual(panel.config.values()["regions.shaded_fallback"], "gray4")
+        self.assertTrue(panel.regions_shaded_stroke_editor.isEnabled())
+        self.assertFalse(panel.regions_mode_editor.isEnabled())
+        panel.regions_color_text_enabled_editor.setChecked(True)
+        self.assertTrue(panel.regions_color_text_mode_editor.isEnabled())
+        self.assertFalse(panel.regions_enabled_editor.isChecked())
+        panel.regions_shaded_mode_editor.setCurrentIndex(panel.regions_shaded_mode_editor.findData("gray2"))
+        panel.regions_shaded_mode_editor.activated.emit(panel.regions_shaded_mode_editor.currentIndex())
+        self.assertFalse(panel.regions_shaded_stroke_editor.isEnabled())
+        self.assertTrue(panel.regions_shaded_contrast_editor.isEnabled())
+        self.assertEqual(Config.from_values(panel.config.values()), panel.config)
+
+    def test_image_whitening_controls_apply_only_to_images(self) -> None:
         panel = self.window.settings
         panel.set_config(Config.from_values({"regions.enabled": True}))
         self.assertTrue(panel.editors["regions.whiten"].isEnabled())
@@ -435,7 +483,7 @@ class GuiTests(unittest.TestCase):
         self.assertFalse(panel.config.processing.regions.color_text_whiten)
         panel.set_config(Config.from_values({"mode": "sauvola", "regions.clean_background": True,
                                             "regions.whiten": True}))
-        self.assertTrue(panel.editors["regions.white_point"].isEnabled())
+        self.assertFalse(panel.editors["regions.white_point"].isEnabled())
         panel.set_config(Config())
         self.assertFalse(panel.editors["regions.whiten"].isEnabled())
 
@@ -975,19 +1023,137 @@ class GuiTests(unittest.TestCase):
         self.assertNotIn("144.0 × 72.0 pt", window.navigation.page_size_label.text())
         self.assertIn("DPI", window.navigation.preview_dpi_label.text())
 
-    def test_original_transport_reuses_document_and_red_boxes_are_overlay_only(self) -> None:
+    def test_high_zoom_reads_enlarged_scan_pixels_and_restores_cached_view(self) -> None:
+        window = self.window
+        window.project.profiles[DEFAULT_ID].config = Config.from_values({
+            "dpi": 221, "dpi_policy": "target", "upscale": 2, "mode": "sauvola",
+        })
+        window.project.assign(DEFAULT_ID, "1")
+        window._load_current_page()
+        window._schedule_preview(0)
+        wait_for(lambda: window._displayed_page == 0 and not window.runner.busy)
+        viewer = window.viewer
+        frame = window.preview_cache.get(PreviewState.from_project(window.project))
+        assert frame is not None and isinstance(frame.pixmap, PdfFrame)
+        self.assertTrue(viewer._item.has_pdf)
+        self.assertGreater(viewer._bounds.width(), frame.pixmap.width())
+        self.assertTrue(frame.pixmap.original)
+        self.assertEqual(frame.size, len(frame.pixmap.pdf) + len(frame.pixmap.original or b""))
+
+        target = self.folder / "page.pdf"
+        export_project(window.project, target, one_page=True)
+        with workflow.Pdf.open_document(target, interactive=False) as (document, _):
+            image = pymupdf.Pixmap(document, document[0].get_images()[0][0])
+            self.assertEqual(frame.pixmap.reference, (image.width, image.height))
+            with pymupdf.open(stream=frame.pixmap.pdf, filetype="pdf") as snapshot:
+                self.assertEqual(pymupdf.Pixmap(snapshot, snapshot[0].get_images()[0][0]).samples, image.samples)
+
+        def text_pixels() -> set[int]:
+            # Inspect the fixture's text, excluding the canvas and page boundary.
+            point = QtCore.QPointF(viewer._bounds.width() * .32, viewer._bounds.height() * .72)
+            viewer.centerOn(point)
+            center = viewer.mapFromScene(point)
+            crop = viewer.viewport().grab(QtCore.QRect(center.x() - 56, center.y() - 32, 112, 64))
+            gray = crop.toImage().convertToFormat(QtGui.QImage.Format.Format_Grayscale8)
+            return set(bytes(gray.constBits()))
+
+        for zoom in (75, 100, 125, 318.33, 50, 318.33):
+            window.toolbar.zoom.setValue(zoom)
+            if zoom == 100:
+                self.assertAlmostEqual(viewer.transform().m11() * viewer.devicePixelRatioF(), 1)
+            if zoom >= 100:
+                self.assertEqual(text_pixels(), {0, 255})
+            else:
+                self.assertGreater(len(text_pixels()), 2)
+        window.original.setChecked(True)
+        wait_for(lambda: not window._preview_requested and not window.runner.busy)
+        self.assertGreater(len(text_pixels()), 2)
+        transform = viewer.viewportTransform()
+        for _ in range(4):
+            QtTest.QTest.keyPress(viewer, QtCore.Qt.Key.Key_Space)
+            self.assertTrue(window.original.isChecked())
+            self.assertEqual(viewer._original.reference, frame.pixmap.reference)
+            QtTest.QTest.keyRelease(viewer, QtCore.Qt.Key.Key_Space)
+        self.assertAlmostEqual(viewer.viewportTransform().dx(), transform.dx(), delta=1)
+        self.assertAlmostEqual(viewer.viewportTransform().dy(), transform.dy(), delta=1)
+        window.original.setChecked(False)
+        self.assertEqual(text_pixels(), {0, 255})
+        window.go_page(1)
+        wait_for(lambda: window._displayed_page == 1 and not window.runner.busy)
+        self.assertTrue(viewer._item.has_pdf)  # Cropped, rotated page.
+
+    def test_mixed_dpi_images_keep_their_placement_and_native_detail(self) -> None:
+        """The larger placement defines 100%. The smaller one resolves at 200%."""
+        source = self.folder / "mixed.pdf"
+        with pymupdf.open() as document:
+            page = document.new_page(width=216, height=144)
+            # The higher-resolution image comes first and has more samples.
+            with Image.new("1", (288, 288), 1) as stripes, io.BytesIO() as data:
+                painter = ImageDraw.Draw(stripes)
+                for x in range(0, 288, 2):
+                    painter.line((x, 0, x, 287), fill=0)
+                stripes.save(data, format="PNG")
+                page.insert_image(pymupdf.Rect(144, 0, 216, 72), stream=data.getvalue())
+            with Image.new("RGB", (288, 192), "red") as red, io.BytesIO() as data:
+                red.save(data, format="PNG")
+                page.insert_image(pymupdf.Rect(0, 0, 144, 96), stream=data.getvalue())
+            page.insert_text((15, 125), "Vector text")
+            workflow.Pdf.save_new(document, source)
+        window = self.window
+        window.project = Project.create(source, 1)
+        window.project.show_original = True
+        window._load_current_page()
+        window._schedule_preview(0)
+        wait_for(lambda: window._displayed_page == 0 and not window.runner.busy)
+        viewer = window.viewer
+        self.assertEqual(viewer._bounds.size(), QtCore.QSizeF(432, 288))
+        self.assertTrue(viewer._item.has_pdf)
+        viewer.actual_pixels()
+        viewer.centerOn(144, 96)
+        point = viewer.mapFromScene(144, 96)
+        image = viewer.viewport().grab().toImage()
+        self.assertEqual(image.pixelColor(point * image.devicePixelRatioF()), QtGui.QColor("red"))
+        window.navigation.setCurrentWidget(window.navigation.image_tab)
+        tree = window.navigation.images
+        point = tree.visualItemRect(tree.topLevelItem(0)).center()
+        def choose_zoom() -> None:
+            menu = QtWidgets.QApplication.activePopupWidget()
+            if isinstance(menu, QtWidgets.QMenu):
+                menu.setActiveAction(menu.actions()[0])
+                QtTest.QTest.keyClick(menu, QtCore.Qt.Key.Key_Return)
+
+        QtCore.QTimer.singleShot(0, choose_zoom)
+        tree.customContextMenuRequested.emit(point)
+        self.assertAlmostEqual(window.toolbar.zoom.value(), 200)
+        point = viewer.mapFromScene(360, 72)
+        image = viewer.viewport().grab().toImage()
+        middle = point * image.devicePixelRatioF()
+        samples = [image.pixelColor(middle.x() + dx, middle.y()).red() for dx in range(-48, 48)]
+        self.assertEqual(set(samples), {0, 255})
+        self.assertTrue(all(a != b for a, b in zip(samples, samples[1:])))
+
+    def test_original_transport_reuses_document_and_colored_boxes_are_overlay_only(self) -> None:
         window = self.window
         window.project.assign(DEFAULT_ID, "1")
         window.project.show_regions = True
         region_path = self.folder / "regions.json"
         region_path.write_text(json.dumps({"version": 1, "sha256": workflow.regions._identity(self.source),
-            "page_count": 3, "pages": {"1": [{"rect": [.25, .1, .75, .7], "mode": "keep"}]}}), encoding="utf-8")
+            "page_count": 3, "pages": {"1": [{"rect": [.25, .1, .75, .7], "mode": "keep"},
+                                             {"rect": [.25, .8, .75, .9], "color_text": "binary"},
+                                             {"rect": [.02, .1, .2, .4], "shaded_mode": "preserve", "reversed": True},
+                                             {"rect": [.02, .5, .2, .9], "shaded_mode": "gray4", "uncertain": True}]}}),
+                               encoding="utf-8")
         window.project.output.region_input = region_path
         window._load_current_page()
         window._schedule_preview(0)
         wait_for(lambda: window._displayed_page == 0 and not window.runner.busy)
         pixels = window.viewer._original.toImage()
-        self.assertEqual(len(window.viewer._region_items), 1)
+        colors = [workflow.regions.IMAGE_OUTLINE, workflow.regions.TEXT_OUTLINE,
+                  workflow.regions.SHADED_OUTLINE, workflow.regions.UNCERTAIN_OUTLINE]
+        self.assertIn("1-bit", window.viewer._region_items[2].toolTip())
+        self.assertIn("4-bit · Flate", window.viewer._region_items[3].toolTip())
+        self.assertEqual(window.viewer._region_items[3].pen().style(), QtCore.Qt.PenStyle.DashLine)
+        self.assertEqual([item.pen().color().name() for item in window.viewer._region_items], colors)
         rect = window.viewer._region_items[0].rect()
         self.assertAlmostEqual(rect.x(), window.viewer._bounds.width() * .25, delta=2)
         window.show_regions.setChecked(False)
@@ -1000,7 +1166,7 @@ class GuiTests(unittest.TestCase):
             window.go_page(0)
             window.show_regions.setChecked(True)
             self.assertEqual(window._displayed_page, 0)
-            self.assertEqual(len(window.viewer._region_items), 1)
+            self.assertEqual([item.pen().color().name() for item in window.viewer._region_items], colors)
             self.assertEqual(window.viewer._original.toImage(), pixels)
             start.assert_not_called()
         window.show_regions.setChecked(False)
@@ -1012,7 +1178,7 @@ class GuiTests(unittest.TestCase):
             request = {"operation": "preview", "project": project.to_data(), "pixel_buffer": buffer.name}
             with patch("personal_pdf_tools.binarizer.worker.Pdf.open_document", wraps=workflow.Pdf.open_document) as opened:
                 first = worker.run(request, lambda message: None)
-                copied = buffer.read(first["width"], first["height"]).toImage()
+                copied = buffer.read_frame(first).toImage()
                 project.current_page = 1
                 worker.run({**request, "project": project.to_data()}, lambda message: None)
                 self.assertEqual(opened.call_count, 1)
@@ -1076,15 +1242,46 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(window._displayed_page, 0)
         self.assertEqual(window.viewer._original.toImage(), after)
 
+    def test_short_space_press_from_original_keeps_late_result_off_screen(self) -> None:
+        window = self.window
+        window.original.setChecked(True)
+        wait_for(lambda: window._displayed_page == 0 and not window.runner.busy)
+        viewer = window.viewer
+        original = viewer._original.toImage()
+        viewer.setFocus()
+        QtTest.QTest.keyPress(viewer, QtCore.Qt.Key.Key_Space)
+        window._start_preview()
+        self.assertTrue(window.runner.busy)
+        QtTest.QTest.keyRelease(viewer, QtCore.Qt.Key.Key_Space)
+        wait_for(lambda: not window.runner.busy and not window._preview_requested)
+        self.assertTrue(window.original.isChecked())
+        self.assertEqual(viewer._original.toImage(), original)
+        with patch.object(window.runner, "start", wraps=window.runner.start) as start:
+            QtTest.QTest.keyPress(viewer, QtCore.Qt.Key.Key_Space)
+            self.assertNotEqual(viewer._original.toImage(), original)
+            QtTest.QTest.keyRelease(viewer, QtCore.Qt.Key.Key_Space)
+            self.assertEqual(viewer._original.toImage(), original)
+            start.assert_not_called()
+
     def test_original_turns_skip_delay_and_processed_original_caches_stay_separate(self) -> None:
         window = self.window
         window._schedule_preview(0)
         wait_for(lambda: window._displayed_page == 0 and not window.runner.busy)
         processed = window.viewer._original.toImage()
         window.original.setChecked(True)
+        self.assertFalse(window.preview_timer.isActive())
+        self.assertFalse(window._preview_requested)
         wait_for(lambda: not window._preview_requested and not window.runner.busy)
         original = window.viewer._original.toImage()
         self.assertNotEqual(original, processed)
+        with patch.object(window.runner, "start", wraps=window.runner.start) as start:
+            QtTest.QTest.keyPress(window.viewer, QtCore.Qt.Key.Key_Space)
+            self.assertEqual(window.viewer._original.toImage(), processed)
+            self.assertTrue(window.original.isChecked())
+            self.assertTrue(window.project.show_original)
+            QtTest.QTest.keyRelease(window.viewer, QtCore.Qt.Key.Key_Space)
+            self.assertEqual(window.viewer._original.toImage(), original)
+            start.assert_not_called()
         window.go_page(1)
         self.assertEqual(window.preview_timer.interval(), 0)
         wait_for(lambda: window._displayed_page == 1 and not window.runner.busy)

@@ -7,7 +7,7 @@ import uuid
 import numpy as np
 import pymupdf
 from utils import Pdf
-from .model import Result, Settings, Token
+from .model import RECOGNITION_MAX_PIXELS, Result, Settings, Token
 from .preprocessing import preprocess
 from .anchor_font import build_anchor_font, supplementary_unicode_map
 from .text_layout import TextLine, page_lines, text_blocks
@@ -23,7 +23,7 @@ def pdf_to_display(page: pymupdf.Page) -> pymupdf.Matrix:
 
 def recognition_image(page: pymupdf.Page, settings: Settings) -> np.ndarray:
     """Render RGB without annotations, masking existing native/OCR text to avoid duplicates."""
-    pixmap = Pdf.render_page(page, dpi=settings.dpi, max_pixels=24_000_000, annotations=False)
+    pixmap = Pdf.render_page(page, dpi=settings.dpi, max_pixels=RECOGNITION_MAX_PIXELS, annotations=False)
     pixels = np.frombuffer(pixmap.samples, dtype=np.uint8).reshape(pixmap.height, pixmap.width, 3).copy()
     pixels = preprocess(pixels, settings)
     scale = pymupdf.Matrix(pixmap.width / page.rect.width, pixmap.height / page.rect.height)

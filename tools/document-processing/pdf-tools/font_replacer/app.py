@@ -18,7 +18,7 @@ from ..common.jobs import EditorJobs
 from ..common.page_toolbar import set_preview_tab_order
 from ..common.task_buttons import TaskButtons
 from ..common.page_cache import PageCache, pixmap_bytes
-from ..common.preview_buffer import PreviewBuffer
+from ..common.preview_buffer import PageImage, PdfFrame, PreviewBuffer
 from ..common.protocol import Json
 from ..common.range_input import PageRangeDialog
 from ..common.tooltips import TooltipFilter
@@ -32,8 +32,8 @@ PREVIEW_DELAY_MS = 300
 class CachedPage:
     """One original and one latest processed view within a shared per-page budget."""
 
-    raw: QtGui.QPixmap | None = None
-    result: QtGui.QPixmap | None = None
+    raw: PageImage | None = None
+    result: PageImage | None = None
     revision: int = -1
     count: int = 0
     recolored_runs: int = 0
@@ -43,7 +43,7 @@ class CachedPage:
     match_key: str = ""
 
     def bytes(self) -> int:
-        """Count both retained pixmaps, including scanline alignment."""
+        """Count the retained previews, including embedded comparison pages."""
         return sum(pixmap_bytes(pixmap) for pixmap in (self.raw, self.result) if pixmap is not None)
 
 
@@ -106,6 +106,7 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
         self.toolbar.stepRequested.connect(lambda step: self.go_page(self.current_page + step))
         self.toolbar.pageRequested.connect(self.go_page)
         self.raw = QtWidgets.QCheckBox("Show original (raw)")
+        self.viewer.bind_original(self.raw, self._schedule_preview)
         self.raw.setToolTip("Display the unchanged input. The selection persists when turning pages; rules still apply on export.")
         self.raw.toggled.connect(self._schedule_preview)
         self.mark_matches = QtWidgets.QCheckBox("Mark matches")
@@ -360,7 +361,7 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
         set_text_style(self.raw, "orange" if self.raw.isChecked() else None, bold=True)
         if self.source is None or self.runner.blocks_editing:
             return
-        raw = self.raw.isChecked()
+        raw = self.viewer.showing_original
         marked = self.mark_matches.isChecked()
         try:
             match_key = self._match_request()[1] if marked else ""
@@ -373,6 +374,8 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
             pixmap = cached.raw if raw and not marked else cached.result if (
                 cached.revision == self.revision and cached.result_raw == raw and cached.marked == marked
                 and (not marked or (cached.mark_color == self.mark_color and cached.match_key == match_key))) else None
+            if raw and not marked and pixmap is None and isinstance(cached.result, PdfFrame):
+                pixmap = cached.result.comparison()
             if pixmap is not None:
                 self._show(pixmap, cached.count, cached.recolored_runs)
                 return
@@ -391,17 +394,17 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
                 self.viewer.clear()
                 self.status.setText(f"Invalid match filter: {exc}")
                 return
-            self._start({"operation": "preview", "page": self.current_page, "raw": self.raw.isChecked(),
+            self._start({"operation": "preview", "page": self.current_page, "raw": self.viewer.showing_original,
                 "mark_matches": self.mark_matches.isChecked(),
                 "mark_color": self.mark_color,
                 "match_rule": match_rule, "match_key": match_key,
                 "revision": self.revision, "rules": [rule.to_data() for rule in self.rules],
                 "pixel_buffer": self.preview_buffer.name})
 
-    def _show(self, pixmap: QtGui.QPixmap, count: int, recolored_runs: int = 0) -> None:
+    def _show(self, pixmap: PageImage, count: int, recolored_runs: int = 0) -> None:
         assert self.source is not None
         self.viewer.set_pdf_page(pixmap, self.source, self.current_page, self.runner.entry, self.password)
-        view = "Original — replacement rules are not shown" if self.raw.isChecked() else f"Processed — {self._result_summary(count, recolored_runs)}"
+        view = "Original — replacement rules are not shown" if self.viewer.showing_original else f"Processed — {self._result_summary(count, recolored_runs)}"
         if self.mark_matches.isChecked():
             view = f"Applied replacements + current matches — marked {self.mark_color.upper()} (this page only)"
         self.status.setText(f"Page {self.current_page} / {self.page_count} · {view}")
@@ -468,7 +471,7 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
             if message.get("revision") != self.revision or message.get("page") != self.current_page:
                 self._schedule_preview()
                 return
-            pixmap = self.preview_buffer.read(int(cast(int, message["width"])), int(cast(int, message["height"])))
+            pixmap = self.preview_buffer.read_frame(message)
             previous = self.cache.get(self.current_page) or CachedPage()
             raw = message.get("raw") is True
             marked = message.get("mark_matches") is True
@@ -485,11 +488,12 @@ class FontReplaceWindow(QtWidgets.QMainWindow, Ui_FontReplaceWindow):
             count = int(cast(int, message.get("count", 0)))
             recolored_runs = int(cast(int, message.get("recolored_runs", 0)))
             cached = replace(previous, raw=pixmap) if raw and not marked else replace(
-                previous, result=pixmap, revision=self.revision, count=count,
+                previous, raw=None if isinstance(pixmap, PdfFrame) and pixmap.original else previous.raw,
+                result=pixmap, revision=self.revision, count=count,
                 recolored_runs=recolored_runs, result_raw=raw, marked=marked, mark_color=mark_color,
                 match_key=match_key)
             self.cache.put(self.current_page, cached)
-            if (raw == self.raw.isChecked() and marked == self.mark_matches.isChecked()
+            if (raw == self.viewer.showing_original and marked == self.mark_matches.isChecked()
                     and (not marked or mark_color == self.mark_color)):
                 self._show(pixmap, count, recolored_runs)
             else:

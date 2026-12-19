@@ -1,6 +1,7 @@
 """Colored, numbered crop overlays on the shared zoom/pan/page-key viewer."""
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from ..common.preview_buffer import PageImage
 from ..common.viewer import PageViewer
 from ..common.viewer import ViewMode
 from .model import Box
@@ -28,7 +29,7 @@ class SplitViewer(PageViewer):
         self.clear_crops()
         super().clear()
 
-    def set_pixmap(self, pixmap: QtGui.QPixmap, token: object) -> None:
+    def set_pixmap(self, pixmap: PageImage, token: object) -> None:
         """Replace raster pixels; the host then installs the current page's crop plan."""
         self.clear_crops()
         super().set_pixmap(pixmap, token)

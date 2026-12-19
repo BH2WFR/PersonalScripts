@@ -15,7 +15,7 @@ from collections.abc import Callable
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtCore, QtGui, QtTest, QtWidgets
+from PySide6 import QtCore, QtGui, QtPdf, QtTest, QtWidgets
 import pymupdf
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,7 +23,9 @@ sys.path.insert(0, str(ROOT))
 from utils import *
 
 TOOLS = ROOT / "tools/document-processing"
-runpy.run_path(str(TOOLS / "pdf-binarizer.py"))["load_app"]("common.task_control")
+load_app = runpy.run_path(str(TOOLS / "pdf-binarizer.py"))["load_app"]
+preview_reply = load_app("common.pixel_transfer").preview_reply
+preview_buffer = load_app("common.preview_buffer")
 from personal_pdf_tools.binarizer.app import BinarizeWindow
 from personal_pdf_tools.ocr.app import OcrWindow
 from personal_pdf_tools.common.viewer import PageViewer
@@ -414,7 +416,7 @@ class TaskControlTests(unittest.TestCase):
                 self.assertIn("Save PDF", seen[0])
 
     def test_preview_shows_sharp_pixel_edges_at_high_zoom(self) -> None:
-        """Check the painted black/white boundary when crossing 200% in both directions."""
+        """Check the painted black/white boundary when crossing 100% in both directions."""
         viewer = PageViewer()
         self.addCleanup(viewer.close)
         viewer.resize(320, 320)
@@ -430,14 +432,132 @@ class TaskControlTests(unittest.TestCase):
             center = viewer.mapFromScene(12, 12) * image.devicePixelRatioF()
             return {image.pixelColor(center.x() + dx, center.y()).red() for dx in range(-5, 6)}
 
+        mode = QtCore.Qt.TransformationMode
         self.assertEqual(edge_values(), {0, 255})  # Fit enlarges this small image.
-        for zoom in (150, 200, 775, 199):
+        for zoom in (99.99, 100, 125, 150, 775, 75):
             with self.subTest(zoom=zoom):
                 viewer.set_zoom(zoom)
-                if zoom >= 200:
+                if zoom >= 100:
+                    self.assertEqual(viewer._item.transformationMode(), mode.FastTransformation)
                     self.assertEqual(edge_values(), {0, 255})
                 else:
-                    self.assertGreater(edge_values(), {0, 255})
+                    self.assertEqual(viewer._item.transformationMode(), mode.SmoothTransformation)
+
+        viewer.actual_pixels()
+        point = viewer.viewport().rect().center()
+        for delta, expected in ((-120, mode.SmoothTransformation), (120, mode.FastTransformation)):
+            event = QtGui.QWheelEvent(QtCore.QPointF(point), QtCore.QPointF(viewer.viewport().mapToGlobal(point)),
+                                      QtCore.QPoint(), QtCore.QPoint(0, delta), QtCore.Qt.MouseButton.NoButton,
+                                      QtCore.Qt.KeyboardModifier.NoModifier, QtCore.Qt.ScrollPhase.NoScrollPhase, False)
+            QtWidgets.QApplication.sendEvent(viewer.viewport(), event)
+            self.assertEqual(viewer._item.transformationMode(), expected)
+
+    def test_space_reuses_snapshots_and_keeps_position_and_export(self) -> None:
+        slot = preview_buffer.PreviewBuffer()
+        self.addCleanup(slot.close)
+        viewer = PageViewer()
+        self.addCleanup(viewer.close)
+        viewer.resize(420, 320)
+        viewer.show()
+        viewer.setFocus()
+        self.application.processEvents()
+
+        def sample(x: float) -> QtGui.QColor:
+            image = viewer.viewport().grab().toImage()
+            return image.pixelColor(round(image.width() * x), image.height() // 2)
+
+        red, blue = QtGui.QColor("red"), QtGui.QColor("blue")
+        with patch.object(Pdf, "render_page", side_effect=AssertionError("Unexpected full page raster")):
+            with pymupdf.open() as doc:
+                for color in ((1, 0, 0), (0, 0, 1)):
+                    page = doc.new_page(width=400, height=300)
+                    page.draw_rect(page.rect, fill=color, color=color)
+                message = preview_reply(doc[1], {"pixel_buffer": slot.name}, {}, original=doc[0])
+                frame = slot.read_frame(message)
+            self.assertIsInstance(frame, preview_buffer.PdfFrame)
+            viewer.set_pixmap(frame, 1)
+            viewer.set_zoom(180)
+            viewer.centerOn(230, 190)
+            transform = viewer.viewportTransform()
+            self.assertEqual(sample(.25), blue)
+            QtTest.QTest.keyPress(viewer, QtCore.Qt.Key.Key_Space)
+            self.assertEqual(sample(.75), red)
+            QtTest.QTest.keyRelease(viewer, QtCore.Qt.Key.Key_Space)
+            self.assertEqual(sample(.75), blue)
+            control = QtWidgets.QCheckBox()
+            def refresh() -> None:
+                viewer.set_pixmap(frame.comparison() if viewer.showing_original else frame, 1)
+
+            viewer.bind_original(control, refresh)
+            control.setChecked(True)
+            refresh()
+            self.assertEqual(sample(.75), red)
+            QtTest.QTest.keyPress(viewer, QtCore.Qt.Key.Key_Space)
+            self.assertEqual(sample(.75), blue)
+            self.assertTrue(control.isChecked())
+            QtTest.QTest.keyRelease(viewer, QtCore.Qt.Key.Key_Space)
+            self.assertEqual(sample(.75), red)
+            control.setChecked(False)
+            refresh()
+            QtTest.QTest.keyPress(viewer, QtCore.Qt.Key.Key_Space)
+            self.assertEqual(sample(.9), red)
+            self.application.sendEvent(viewer, QtGui.QFocusEvent(QtCore.QEvent.Type.FocusOut))
+            self.assertEqual(sample(.9), blue)
+            self.assertEqual(viewer.viewportTransform(), transform)
+        self.assertEqual(viewer._original.toImage().pixelColor(20, 20), blue)
+        viewer.clear()
+        self.assertIsNone(viewer._peek)
+
+    def test_preview_uses_rgb_only_when_snapshot_unavailable(self) -> None:
+        slot = preview_buffer.PreviewBuffer()
+        self.addCleanup(slot.close)
+        with pymupdf.open() as doc, patch("personal_pdf_tools.common.pixel_transfer._snapshot", return_value=b""):
+            page = doc.new_page(width=100, height=200)
+            message = preview_reply(page, {"pixel_buffer": slot.name}, {}, dpi=72)
+            self.assertNotIn("pdf_bytes", message)
+            frame = slot.read_frame(message)
+            self.assertIsInstance(frame, QtGui.QPixmap)
+            self.assertEqual(frame.size(), QtCore.QSize(100, 200))
+
+    def test_zoom_renders_visible_vector_paths_at_device_resolution(self) -> None:
+        source = self.folder / "vector.pdf"
+        with pymupdf.open() as document:
+            page = document.new_page(width=400, height=400)
+            page.draw_line((0, 0), (400, 400), width=2)
+            Pdf.save_new(document, source)
+        window = BookmarksWindow(TOOLS / "pdf-bookmark-editor.py")
+        self.addCleanup(self.close_window, window)
+        window.show()
+        window.open_path(source)
+        viewer = window.viewer
+        wait_for(lambda: viewer._pdf_page is not None and self.idle(window))
+        base = viewer._original.toImage()
+        viewer.set_zoom(1200)
+        viewer.centerOn(viewer._bounds.center())
+        calls = []
+        render = QtPdf.QPdfDocument.render
+
+        def record(doc: QtPdf.QPdfDocument, page: int, size: QtCore.QSize,
+                   options: QtPdf.QPdfDocumentRenderOptions) -> QtGui.QImage:
+            calls.append((size, options.scaledSize()))
+            return render(doc, page, size, options)
+
+        with patch.object(QtPdf.QPdfDocument, "render", record):
+            image = viewer.viewport().grab().toImage()
+        size, full = calls[-1]
+        self.assertLessEqual(size.width(), image.width() + 2)
+        self.assertLessEqual(size.height(), image.height() + 2)
+        self.assertAlmostEqual(viewer._bounds.width(), 400 * viewer.logicalDpiX() / 72)
+        self.assertEqual(full.width(), round(viewer._bounds.width() * 12 * image.devicePixelRatioF()))
+        row = [image.pixelColor(x, image.height() // 2).red() for x in range(image.width())]
+        self.assertIn(0, row)
+        self.assertIn(255, row)
+        self.assertLessEqual(sum(0 < value < 255 for value in row), 4)
+        self.assertEqual(viewer._original.toImage(), base)
+        with patch.object(QtPdf.QPdfDocument, "render", record):
+            viewer.set_regions([(.48, .48, .52, .52)])
+            viewer.viewport().grab()
+        self.assertEqual(len(calls), 1)
 
     def test_preview_context_menu_outputs_in_all_five_tools(self) -> None:
         """Drive real viewport menus and check the content of each output format."""
@@ -465,6 +585,7 @@ class TaskControlTests(unittest.TestCase):
                 wait_for(lambda: window.viewer._pdf_page is not None and
                          window.viewer._pdf_page.number == 2 and self.idle(window))
                 viewer = window.viewer
+                self.assertTrue(viewer._item.has_pdf)
                 viewer.set_zoom(10)
                 viewer.set_regions([(.1, .1, .5, .5)])
                 expected = viewer._original.toImage().convertToFormat(QtGui.QImage.Format.Format_RGB888)

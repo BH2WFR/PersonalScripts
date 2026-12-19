@@ -1,14 +1,54 @@
 """Threshold and encode image layers without mutating PDF objects."""
 
 from contextlib import ExitStack
+from dataclasses import replace
 from functools import partial
-from PIL import Image, ImageFilter
+import math
+
+import cv2
 import numpy as np
 from numpy.typing import NDArray
+from PIL import Image, ImageFilter
+
 from ..common.image_stream import encode_bitonal
-from . import regions
+from . import regions, shaded
 from .settings import *
 from .settings import _Processing, _BinarizeMode
+
+_MAX_ENLARGED_CROP_PIXELS = 8_000_000
+
+
+def _lettering(crop: Image.Image) -> Image.Image:
+    """Preserve light strokes inside dark badges as well as dark ink on paper."""
+    rgb = np.asarray(crop.convert("RGB"))
+    gray = np.asarray(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY), dtype=np.uint8)
+    chroma = rgb.max(axis=2) - rgb.min(axis=2)
+    # JPEG color can bleed across a small counter. Luminance retains finer
+    # detail, so only darken bright, strongly colored ink on light paper.
+    local = np.asarray(cv2.GaussianBlur(gray, (0, 0), 1.5), dtype=np.int16)
+    detail = gray - local
+    values = gray + detail
+    bright_ink = (chroma > 65) & (local >= 190) & (detail <= 0)
+    values[bright_ink] -= chroma[bright_ink] // 2
+    # Boost pale strokes and suppress compression noise in the surrounding fill.
+    dark_fill = (local < 155) & (chroma > 35)
+    values[dark_fill & (detail > 14)] += 40
+    values[dark_fill & (detail <= 14) & (gray < 135)] = 0
+    return Image.fromarray(values.clip(0, 255).astype(np.uint8))
+
+
+def _enhance_crop(crop: Image.Image, region: regions._Region, scale: int) -> Image.Image:
+    """Enlarge soft scans and sharpen at the source stroke scale before reducing colors."""
+    if region.enlarge and scale > 1:
+        scale = min(scale, max(1, math.isqrt(_MAX_ENLARGED_CROP_PIXELS // (crop.width * crop.height))))
+    else:
+        scale = 1
+    if scale > 1:
+        crop = crop.resize((crop.width * scale, crop.height * scale), Image.Resampling.LANCZOS)
+    if region.sharpen:
+        return crop.filter(ImageFilter.UnsharpMask(radius=.85 * scale, percent=region.sharpen, threshold=5))
+    return crop
+
 
 def _window_mean(values: NDArray[np.float64], window: int) -> NDArray[np.float64]:
     """Return valid square-window means using a strip-local integral image."""
@@ -76,9 +116,30 @@ def _threshold_image(gray: Image.Image, threshold: int, processing: _Processing)
         threshold_lut = [0 if value < threshold else 255 for value in range(GRAY_LEVELS)]
         return working.point(threshold_lut, mode="1")
 
+
+def _output(layer: regions._Layer) -> str:
+    """Report the filter selected by the encoder, including automatic compression."""
+    codec = {"/FlateDecode": "Flate", "/DCTDecode": "JPEG", "/CCITTFaxDecode": "CCITT Group 4",
+             "[/FlateDecode /CCITTFaxDecode]": "CCITT Group 4 + Flate"}.get(layer.stream.filters, layer.stream.filters)
+    return f"{layer.bits}-bit · {codec}"
+
+
+def _clean_shaded(crop: Image.Image, binary: Image.Image, target: regions._Box,
+                  region: regions._Region) -> Image.Image:
+    """Prepare a local one-bit replacement in text pixels, using the original tonal range."""
+    assert region.shaded_mode is not None
+    a, b, c, d = target
+    with (crop.convert("L") as gray, gray.resize((c - a, d - b), Image.Resampling.LANCZOS) as resized,
+          binary.crop(target) as original, original.convert("L") as fallback):
+        values = shaded.clean(np.asarray(resized), np.asarray(fallback), binary.width / regions._ANALYSIS_WIDTH,
+                              reverse=region.reversed, mode=region.shaded_mode, contrast=region.contrast,
+                              stroke=region.stroke, rules=region.rules)
+        return Image.fromarray(values).convert("1", dither=Image.Dither.NONE)
+
+
 def _encode_page(
     rendered: Image.Image, dpi: int, threshold: int, processing: _Processing = DEFAULT_PROCESSING,
-    overrides: tuple[regions._Region, ...] | None = None,
+    overrides: tuple[regions._Region, ...] | None = None, *, optimize_crops: bool = True,
 ) -> regions._Page:
     """Threshold a rendered image and encode its layers independently.
 
@@ -88,37 +149,42 @@ def _encode_page(
     settings = processing.regions
     encode_binary = partial(encode_bitonal, codec=processing.binary_codec, flate_level=processing.flate_level)
     with rendered, ExitStack() as images:
-        boxes = overrides if overrides is not None else (regions._detect(rendered, settings) if settings.enabled else ())
-        panels = regions._text_panels(rendered) if settings.clean_background else ()
-        if overrides is None:
-            # Leave imported page lists authoritative, including explicit [].
-            # Existing protected illustrations take priority over panel guesses.
-            for panel in panels:
-                box = regions._pixel_box(panel.rect, rendered.size)
-                if not panel.reliable and not any(
-                    regions._intersection(box, regions._pixel_box(region.rect, rendered.size)) > 0 for region in boxes
-                ):
-                    boxes += (regions._Region(panel.rect, mode=settings.mode, dither=settings.dither,
-                                              quality=settings.quality, codec=settings.codec,
-                                              white_point=settings.white_point if settings.whiten else 255),)
-        layers: list[regions._Layer] = []
-        # Crops retain their native rendered resolution, unaffected by text-only
-        # levels, enlargement and sharpening. Map bounds to the enlarged base.
+        boxes = overrides if overrides is not None else regions._resolve(rendered, settings)
         output_size = (rendered.width * processing.upscale, rendered.height * processing.upscale)
+        gray = images.enter_context(rendered.convert("L"))
         for region in boxes:
-            box = regions._pixel_box(region.rect, rendered.size)
-            with rendered.crop(box) as crop:
-                layer = regions._encode_crop(crop, regions._pixel_box(region.rect, output_size), region, encode_binary)
+            if region.color_text is regions._ColorTextMode.BINARY:
+                box = regions._pixel_box(region.rect, rendered.size)
+                with rendered.crop(box) as crop, _lettering(crop) as ink:
+                    gray.paste(ink, box)
+        binary = images.enter_context(_threshold_image(gray, threshold, processing))
+        layers: list[regions._Layer] = []
+        results: list[regions._Layer | None] = []
+        for region in boxes:
+            if region.color_text is regions._ColorTextMode.BINARY:
+                results.append(None)
+                continue
+            target = regions._pixel_box(region.rect, output_size)
+            with rendered.crop(regions._pixel_box(region.rect, rendered.size)) as crop:
+                if region.shaded_mode and region.shaded_mode.binary:
+                    with _clean_shaded(crop, binary, target, region) as cleaned:
+                        # Inset text must paint above an enclosing illustration.
+                        if not any(regions._intersection(layer.box, target) for layer in layers):
+                            binary.paste(cleaned, target)
+                            results.append(None)
+                            continue
+                        layer = regions._Layer.binary(cleaned, target, encode_binary)
+                else:
+                    with _enhance_crop(crop, region, processing.upscale) as prepared:
+                        layer = regions._encode_crop(prepared, target, region, encode_binary,
+                                                     optimize=optimize_crops)
                 layers.append(layer)
-        with rendered.convert("L") as gray:
-            binary = images.enter_context(_threshold_image(gray, threshold, processing))
-            if settings.clean_background:
-                original = images.enter_context(gray.resize(output_size, Image.Resampling.LANCZOS))
-                binary = images.enter_context(regions._clean_background(original, binary, panels))
-            if settings.denoise:
-                binary = images.enter_context(regions._denoise(binary, dpi * processing.upscale, settings))
-            for region in boxes:
-                binary.paste(1, regions._pixel_box(region.rect, output_size))
-            base = regions._Layer.binary(binary, (0, 0, *output_size), encode_binary)
+                results.append(layer)
+        if settings.denoise:
+            binary = images.enter_context(regions._denoise(binary, dpi * processing.upscale, settings))
+        for layer in layers:
+            binary.paste(1, layer.box)
+        base = regions._Layer.binary(binary, (0, 0, *output_size), encode_binary)
+        boxes = tuple(replace(region, output=_output(layer or base)) for region, layer in zip(boxes, results, strict=True))
         annotation = regions._annotation(rendered, boxes) if settings.preview_dir else None
         return regions._Page(base, dpi * processing.upscale, tuple(layers), boxes, annotation)

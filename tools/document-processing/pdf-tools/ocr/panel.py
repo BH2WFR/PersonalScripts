@@ -1,11 +1,13 @@
 """OCR controls that commit numeric edits on focus loss or completed keyboard entry."""
 
 import numpy as np
+from dataclasses import replace
 from collections.abc import Sequence
 from PySide6 import QtCore, QtGui, QtWidgets
 from utils.qt_button_icons import ButtonIcon
 from utils.qt_styles import color_swatch_icon
 from utils.qt_widgets import NoWheelSpinBox, NoWheelDoubleSpinBox, on_layout_metrics_change, with_cjk_fallbacks
+from ..common.preview_buffer import PageImage, PdfFrame
 from .models import inventory
 from .model import LANGUAGES, LANGUAGE_LABELS, MANUAL_ANGLE_LIMIT, Result, Settings
 from .text_layout import TableRow, TextLine, page_lines, text_blocks
@@ -446,12 +448,12 @@ def _group_outline(group: list[TextLine], page: np.ndarray, scale: np.ndarray) -
     return transform.map(path.simplified())
 
 
-def overlay_analysis(pixmap: QtGui.QPixmap, page_size: QtCore.QSizeF, matrix: Sequence[float],
-                     supporting: Sequence[Sequence[float]], excluded: Sequence[Sequence[float]]) -> QtGui.QPixmap:
+def overlay_analysis(pixmap: PageImage, page_size: QtCore.QSizeF, matrix: Sequence[float],
+                     supporting: Sequence[Sequence[float]], excluded: Sequence[Sequence[float]]) -> PageImage:
     """Mark the actual deskew votes and excluded areas on the transformed preview."""
     if not supporting and not excluded:
         return pixmap
-    rendered = pixmap.copy()
+    rendered = QtGui.QPicture() if isinstance(pixmap, PdfFrame) else pixmap.copy()
     painter = QtGui.QPainter(rendered)
     try:
         scale = QtGui.QTransform.fromScale(pixmap.width() / page_size.width(), pixmap.height() / page_size.height())
@@ -469,17 +471,20 @@ def overlay_analysis(pixmap: QtGui.QPixmap, page_size: QtCore.QSizeF, matrix: Se
             painter.drawLines([QtCore.QLineF(*line) for line in supporting])
     finally:
         painter.end()
+    if isinstance(rendered, QtGui.QPicture):
+        assert isinstance(pixmap, PdfFrame)
+        return replace(pixmap, overlay=rendered)
     return rendered
 
 
-def overlay_text(pixmap: QtGui.QPixmap, result: Result, font: QtGui.QFont,
+def overlay_text(pixmap: PageImage, result: Result, font: QtGui.QFont,
                  color: QtGui.QColor, settings: Settings, page_size: QtCore.QSizeF,
-                 matrix: Sequence[float] | None = None, *, applied: Sequence[float] | None = None) -> QtGui.QPixmap:
+                 matrix: Sequence[float] | None = None, *, applied: Sequence[float] | None = None) -> PageImage:
     """Outline each export group in its reading direction and overlay the detected glyphs."""
     if not result.tokens:
         return pixmap
     font = with_cjk_fallbacks(font)
-    rendered = pixmap.copy()
+    rendered = QtGui.QPicture() if isinstance(pixmap, PdfFrame) else pixmap.copy()
     painter = QtGui.QPainter(rendered)
     try:
         # Group in PDF page units, as for export, before scaling to the rounded preview size.
@@ -520,4 +525,7 @@ def overlay_text(pixmap: QtGui.QPixmap, result: Result, font: QtGui.QFont,
             painter.drawText(QtCore.QPointF(0, metrics.ascent()), token.text)
     finally:
         painter.end()
+    if isinstance(rendered, QtGui.QPicture):
+        assert isinstance(pixmap, PdfFrame)
+        return replace(pixmap, overlay=rendered)
     return rendered

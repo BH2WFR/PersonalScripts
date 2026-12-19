@@ -94,6 +94,8 @@ class PdfUtilityTests(unittest.TestCase):
             before = page.read_contents()
             for rotation in (0, 2.5, 45, 90, -175):
                 pixmap = Pdf.render_page(page, dpi=600, rotation=rotation, max_pixels=10_000)
+                self.assertEqual(Pdf.render_size(page.rect, dpi=600, rotation=rotation, max_pixels=10_000),
+                                 (pixmap.width, pixmap.height))
                 self.assertLessEqual(pixmap.width * pixmap.height, 10_000)
                 self.assertEqual(pixmap.n, 3)
                 self.assertFalse(pixmap.alpha)

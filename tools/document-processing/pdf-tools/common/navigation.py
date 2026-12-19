@@ -117,6 +117,7 @@ class NavigationPane(QtWidgets.QTabWidget):
 
     pageRequested = QtCore.Signal(int)
     imageSelected = QtCore.Signal(object)  # Normalized visible bounds, or None.
+    nativePixelsRequested = QtCore.Signal(object, int)  # Bounds and page width at the image's DPI.
     contextActionsRequested = QtCore.Signal(object, object, object)  # Menu, tree, local point.
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
@@ -137,16 +138,22 @@ class NavigationPane(QtWidgets.QTabWidget):
         self.images = QtWidgets.QTreeWidget()
         self.images.setHeaderLabels(["Image / pixels", "Format", "DPI", "Position (pt)"])
         self.images.setRootIsDecorated(False)
-        self.images.setToolTip("Images on the displayed page. Click to outline one in blue; click again, empty space, or Esc to clear.")
+        self.images.setToolTip("Click to outline an image. Right-click to inspect its native pixels. "
+                               "Click again, empty space, or Esc to clear.")
+        self.images.headerItem().setToolTip(1, "Encoding of the cached preview. Export uses the current settings.")
+        self.images.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
+        self.images.customContextMenuRequested.connect(self._image_menu)
+        self._image_data: tuple[ImageElement, ...] = ()
+        self._image_page_size: tuple[float, float] | None = None
         self.image_tab = QtWidgets.QWidget()
         image_layout = QtWidgets.QVBoxLayout(self.image_tab)
         image_layout.setContentsMargins(6, 6, 6, 6)
         image_layout.setSpacing(3)
         self.page_size_label = QtWidgets.QLabel("Page: —")
         self.scan_dpi_label = QtWidgets.QLabel("Main scan: —")
-        self.preview_dpi_label = QtWidgets.QLabel("Preview: —")
-        self.scan_dpi_label.setToolTip("Effective DPI of an image covering at least 80% of the page. PDF pages have no intrinsic DPI.")
-        self.preview_dpi_label.setToolTip("Actual preview pixels divided by the PDF page size; the display renderer may cap pixel count.")
+        self.preview_dpi_label = QtWidgets.QLabel("Image export: —")
+        self.scan_dpi_label.setToolTip("Effective DPI of the largest displayed image. PDF pages have no intrinsic DPI.")
+        self.preview_dpi_label.setToolTip("Resolution used for copying and image export, independent of preview zoom.")
         for label in (self.page_size_label, self.scan_dpi_label, self.preview_dpi_label):
             label.setWordWrap(True)
             image_layout.addWidget(label)
@@ -230,13 +237,19 @@ class NavigationPane(QtWidgets.QTabWidget):
                     page_size: tuple[float, float] | None = None,
                     preview_pixels: tuple[int, int] | None = None) -> None:
         """Replace the displayed page's summary and images; clear its outline."""
-        self.images.clearSelection()
-        self.images.clear()
+        unchanged = images is self._image_data and page_size == self._image_page_size
+        with QtCore.QSignalBlocker(self.images):
+            if unchanged:
+                self.images.clearSelection()
+            else:
+                self.images.clear()
         self._last_image_click = None
         self.imageSelected.emit(None)
+        self._image_data = images
+        self._image_page_size = page_size
         self.page_size_label.setText("Page: —")
         self.scan_dpi_label.setText("Main scan: —")
-        self.preview_dpi_label.setText("Preview: —")
+        self.preview_dpi_label.setText("Image export: —")
         if page_size is not None and all(math.isfinite(value) and value > 0 for value in page_size):
             width, height = page_size
             self.page_size_label.setText(
@@ -244,15 +257,15 @@ class NavigationPane(QtWidgets.QTabWidget):
             if preview_pixels is not None:
                 px_width, px_height = preview_pixels
                 self.preview_dpi_label.setText(
-                    f"Preview: {self._dpi_text(px_width * 72 / width, px_height * 72 / height)} DPI"
+                    f"Image export: {self._dpi_text(px_width * 72 / width, px_height * 72 / height)} DPI"
                     f" · {px_width} × {px_height} px")
-            dominant = max(images, key=lambda image: (image.bounds[2] - image.bounds[0])
-                           * (image.bounds[3] - image.bounds[1]), default=None)
+            dominant = max(images, key=lambda image: image.coverage, default=None)
             if dominant is not None:
-                coverage = (dominant.bounds[2] - dominant.bounds[0]) * (dominant.bounds[3] - dominant.bounds[1])
-                if coverage >= .8:
-                    self.scan_dpi_label.setText(
-                        f"Main scan: {self._dpi_text(dominant.dpi_x, dominant.dpi_y)} DPI")
+                self.scan_dpi_label.setText(
+                    f"Main scan: {self._dpi_text(dominant.dpi_x, dominant.dpi_y)} DPI")
+        if unchanged or not images:
+            return
+        items: list[QtWidgets.QTreeWidgetItem] = []
         for number, image in enumerate(images, 1):
             x0, y0, x1, y1 = image.position
             dpi = self._dpi_text(image.dpi_x, image.dpi_y)
@@ -261,9 +274,23 @@ class NavigationPane(QtWidgets.QTabWidget):
                 f"{x0:.1f}, {y0:.1f} · {x1 - x0:.1f} × {y1 - y0:.1f}"])
             item.setData(0, PAGE_ROLE, image.bounds)
             item.setToolTip(3, f"x={x0:.2f}, y={y0:.2f}, width={x1-x0:.2f}, height={y1-y0:.2f} pt")
-            self.images.addTopLevelItem(item)
+            items.append(item)
+        self.images.addTopLevelItems(items)
         for column in range(3):
             self.images.resizeColumnToContents(column)
+
+    def _image_menu(self, point: QtCore.QPoint) -> None:
+        item = self.images.itemAt(point)
+        if item is None or self._image_page_size is None:
+            return
+        images = self._image_data
+        image = images[self.images.indexOfTopLevelItem(item)]
+        width, _ = image.reference_pixels(*self._image_page_size)
+        menu = QtWidgets.QMenu(self.images)
+        zoom = menu.addAction("Zoom to native pixels")
+        if menu.exec(self.images.viewport().mapToGlobal(point)) is zoom and images is self._image_data:
+            self.nativePixelsRequested.emit(image.bounds, width)
+        menu.deleteLater()
 
     def _image_selection_changed(self) -> None:
         self._last_image_click = None

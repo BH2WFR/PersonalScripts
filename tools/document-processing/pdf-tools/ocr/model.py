@@ -11,6 +11,7 @@ LANGUAGE_LABELS = {"chinese": "Chinese", "english": "English", "japanese": "Japa
                    **{key: title for key, (title, _) in EXTENSIONS.items()}}
 AngleMode = Literal["off", "limited", "full"]
 MANUAL_ANGLE_LIMIT = 30.
+RECOGNITION_MAX_PIXELS = 24_000_000
 
 
 @dataclass(frozen=True)

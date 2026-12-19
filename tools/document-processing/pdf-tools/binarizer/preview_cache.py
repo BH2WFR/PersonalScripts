@@ -1,16 +1,11 @@
-"""Bounded desktop preview cache with one latest result per page and view.
+"""Bounded page previews. Region boxes and processed content depend on the pixel settings."""
 
-Qt pixmaps stay in the GUI process. Original pixels are independent of processing
-settings; detected boxes and processed pixels require matching configuration.
-The owning window clears the cache when adopting another PDF.
-"""
-
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from PySide6.QtGui import QPixmap
-
+from ..common.preview_buffer import PageImage, PdfFrame
 from ..common.pdf_images import ImageElement
+from ..common.viewer import RegionStyle
 from .project import Config, Project, SKIP_ID
 from ..common.page_cache import CACHE_BYTES, CACHE_PAGES, PageCache, pixmap_bytes
 
@@ -33,21 +28,38 @@ class PreviewState:
         profile = project.profiles[project.assignments[project.current_page]]
         skipped = profile.id == SKIP_ID
         return cls(project.current_page, project.show_original or skipped,
-                   None if skipped else profile.config,
+                   None if skipped else profile.config.preview_key(),
                    None if skipped else project.output.region_input,
                    project.show_regions and not skipped)
 
 
 @dataclass(frozen=True)
 class PreviewFrame:
-    """Detached pixels, region boxes and displayed image metadata."""
+    """Page content, region boxes and image placements for both views."""
 
     state: PreviewState
-    pixmap: QPixmap
+    pixmap: PageImage
     regions: tuple[Rectangle, ...]
     regions_available: bool
     images: tuple[ImageElement, ...] = ()
     page_size: tuple[float, float] | None = None
+    original_images: tuple[ImageElement, ...] = ()
+    region_styles: tuple[RegionStyle, ...] = ()
+
+    def __post_init__(self) -> None:
+        if isinstance(self.pixmap, PdfFrame):
+            main = max(self.images, key=lambda image: image.coverage, default=None)
+            reference = main.reference_pixels(*self.pixmap.points) if main else self.pixmap.pixels
+            object.__setattr__(self, "pixmap", replace(self.pixmap, reference=reference))
+
+    def original_view(self) -> "PreviewFrame | None":
+        """Reuse the unedited stream retained for the original-page toggle."""
+        if not isinstance(self.pixmap, PdfFrame) or not self.pixmap.original:
+            return None
+        before = self.pixmap.comparison()
+        assert before is not None
+        return replace(self, state=replace(self.state, original=True), pixmap=before,
+                       images=self.original_images, original_images=())
 
     def matches_regions(self, state: PreviewState) -> bool:
         """Whether these boxes were calculated with the requested processing inputs."""
@@ -56,15 +68,15 @@ class PreviewFrame:
 
     @property
     def size(self) -> int:
-        """Estimated pixel storage in bytes, including 32-bit scanline alignment."""
+        """Retained page data in bytes."""
         return pixmap_bytes(self.pixmap)
 
 
 class PreviewCache:
-    """Keep at most 100 physical pages and 512 MiB of decoded preview pixels.
+    """Keep at most 100 physical pages and 512 MiB of page data.
 
     Args:
-        max_bytes: Pixel-memory budget; defaults to 512 MiB.
+        max_bytes: Preview memory budget.
         max_pages: Physical-page budget, counting both views together; defaults to 100.
 
     Reads refresh page recency. Inserting a view replaces its previous settings
@@ -79,7 +91,7 @@ class PreviewCache:
 
     @property
     def size(self) -> int:
-        """Return the current retained pixel storage in bytes."""
+        """Return the retained preview data in bytes."""
         return self._store.size
 
     def clear(self) -> None:
@@ -88,7 +100,11 @@ class PreviewCache:
 
     def get(self, state: PreviewState) -> PreviewFrame | None:
         """Return compatible pixels immediately, or None when rendering is required."""
-        frame = (self._store.get(state.page) or {}).get(state.original)
+        views = self._store.get(state.page) or {}
+        frame = views.get(state.original)
+        if state.original and (frame is None or state.show_regions and not frame.matches_regions(state)):
+            if processed := views.get(False):
+                frame = processed.original_view()
         if frame is None:
             return None
         if not state.original and (frame.state.config != state.config
@@ -102,6 +118,8 @@ class PreviewCache:
         """Replace this page's same-view result and enforce memory/page bounds."""
         page, original = frame.state.page, frame.state.original
         views = dict(self._store.get(page) or {})
+        if not original and isinstance(frame.pixmap, PdfFrame) and frame.pixmap.original:
+            views.pop(True, None)
         views[original] = frame
         self._store.max_bytes, self._store.max_pages = self.max_bytes, self.max_pages
         self._store.put(page, views)

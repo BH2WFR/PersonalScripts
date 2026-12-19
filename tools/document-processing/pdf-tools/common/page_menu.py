@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from utils.qt_images import copy_image_to_clipboard, save_png
+from .preview_buffer import PageImage
 from .file_actions import choose_output, show_pdf_output
 from .jobs import JobRunner
 from .protocol import Json, Overwrite, REPLACE_SOURCE
@@ -51,7 +52,7 @@ class _PageSaveDialog(QtWidgets.QDialog):
         self.result_message = message
         self.accept()
 
-    def save(self, page: DisplayedPage, output: Path, overwrite: Overwrite, pixels: QtGui.QPixmap | None) -> bool:
+    def save(self, page: DisplayedPage, output: Path, overwrite: Overwrite, pixels: PageImage | None) -> bool:
         """Run a cancellable single-page export and release the captured raster after completion."""
         request: dict[str, Json] = {"operation": "export-page", "path": str(page.source),
             "page": page.source_number, "password": page.password, "output": str(output), "overwrite": overwrite}
@@ -72,7 +73,7 @@ class _PageSaveDialog(QtWidgets.QDialog):
 
 
 def show_page_menu(parent: QtWidgets.QWidget, position: QtCore.QPoint, page: DisplayedPage,
-                   pixels: QtGui.QPixmap, *, can_replace_source: Callable[[], bool],
+                   pixels: PageImage, *, can_replace_source: Callable[[], bool],
                    release_source: Callable[[], None], reload_source: Callable[[Path], None]) -> QtGui.QAction | None:
     """Act on the captured frame, or return a selected tool-specific action to its owner."""
     menu = QtWidgets.QMenu(parent)

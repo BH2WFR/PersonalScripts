@@ -1,5 +1,6 @@
 """Three-column local OCR desktop with explicit recognition and cached previews."""
 
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
@@ -17,11 +18,11 @@ from ..common.page_toolbar import set_preview_tab_order
 from ..common.navigation import PAGE_ROLE
 from ..common.page_cache import PageCache, pixmap_bytes
 from ..common.preferences import choose_pdf_input, read_preferences, save_preferences, remember_directory
-from ..common.preview_buffer import PreviewBuffer
+from ..common.preview_buffer import PageImage, PdfFrame, PreviewBuffer
 from ..common.protocol import Json
 from ..common.range_input import PageRangeDialog
 from ..common.tooltips import TooltipFilter
-from .model import Result, Settings, adjusted_result
+from .model import RECOGNITION_MAX_PIXELS, Result, Settings, adjusted_result
 from .panel import overlay_analysis, overlay_text, preview_legend
 from .model_dialog import ModelDialog
 from .ui_pdf_mainwindow import Ui_OcrWindow
@@ -51,7 +52,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self.runner = EditorJobs(entry, self, refresh=self._enabled, completed=self._completed,
                                  progress=self._progress)
         self.preview_buffer = PreviewBuffer()
-        self.cache = PageCache[tuple[QtGui.QPixmap, QtCore.QSizeF, tuple, dict[str, Json]]](
+        self.cache = PageCache[tuple[PageImage, QtCore.QSizeF, tuple, dict[str, Json]]](
             lambda frame: pixmap_bytes(frame[0]))
         self.timer = QtCore.QTimer(self)
         self.timer.setSingleShot(True)
@@ -103,6 +104,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self.toolbar.stepRequested.connect(lambda step: self.go_page(self.current_page + step))
         self.toolbar.pageRequested.connect(self.go_page)
         self.original = QtWidgets.QCheckBox("Show original")
+        self.viewer.bind_original(self.original, self._refresh_preview)
         self.original.setToolTip("Hide text outlines and deskew analysis to see the original page.")
         self.original.toggled.connect(self._refresh_preview)
         self.tool_toolbar.addWidget(self.original)
@@ -379,7 +381,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         self._enabled()
 
     def _preview_key(self) -> tuple:
-        if not self.settings.deskew or self.original.isChecked() or self.current_page - 1 in self.ignored:
+        if not self.settings.deskew or self.viewer.showing_original or self.current_page - 1 in self.ignored:
             return ()
         if self.current_page in self.manual_angles:
             return ("manual", self.manual_angles[self.current_page], self.settings.deskew_method,
@@ -389,8 +391,11 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
         return (*self.settings.deskew_key(), self.layer_policy, self.current_page in self.results)
 
     def _refresh_preview(self, *_args: object) -> None:
-        if self.source and not self._show_cached():
-            self.timer.start()
+        if self.source:
+            if self._show_cached():
+                self.timer.stop()
+            else:
+                self.timer.start()
 
     def _legend_visibility(self) -> None:
         self.legend_action.setVisible(bool(self.legend.text()) and self.tabs.currentWidget() is self.viewer)
@@ -402,16 +407,27 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
 
     def _show_cached(self, *_args: object) -> bool:
         frame = self.cache.get(self.current_page)
-        if frame is None or frame[2] != self._preview_key():
+        if frame is None:
             return False
-        raw, page_size, _, geometry = frame
+        raw, page_size, cached_key, geometry = frame
+        key = self._preview_key()
+        if cached_key != key:
+            if key or not isinstance(raw, PdfFrame) or (before := raw.comparison()) is None:
+                return False
+            raw, geometry = before, {}
+        if isinstance(raw, PdfFrame):
+            import pymupdf
+
+            reference = Pdf.render_size(pymupdf.Rect(0, 0, *raw.points), dpi=self.settings.dpi,
+                                        max_pixels=RECOGNITION_MAX_PIXELS)
+            raw = replace(raw, reference=reference)
         result = self.results.get(self.current_page)
         if "supporting" in geometry:
             self._set_legend(preview_legend(self.settings, analysis=True))
             shown = overlay_analysis(raw, page_size, cast(list[float], geometry["matrix"]),
                                      cast(list[list[float]], geometry["supporting"]),
                                      cast(list[list[float]], geometry["excluded"]))
-        elif self.original.isChecked() or result is None or not result.tokens:
+        elif self.viewer.showing_original or result is None or not result.tokens:
             self._set_legend("")
             shown = raw
         else:
@@ -549,7 +565,7 @@ class OcrWindow(QtWidgets.QMainWindow, Ui_OcrWindow):
                 self._edit("clear")
         elif kind == "preview":
             number = int(cast(int, message["page"]))
-            pixmap = self.preview_buffer.read(int(cast(int, message["width"])), int(cast(int, message["height"])))
+            pixmap = self.preview_buffer.read_frame(message)
             page_size = QtCore.QSizeF(float(cast(float, message["page_width"])), float(cast(float, message["page_height"])))
             key = tuple(cast(list, self._request.get("preview_key", [])))
             fields = ("angle", "matrix", "lines", "manual", "supporting", "excluded", "estimated_angle")

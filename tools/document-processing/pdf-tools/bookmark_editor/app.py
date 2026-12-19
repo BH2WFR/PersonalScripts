@@ -29,7 +29,7 @@ from ..common.task_buttons import TaskButtons
 from ..common.preferences import choose_pdf_input, read_preferences, remember_directory, save_preferences
 from ..common.protocol import Json
 from ..common.page_cache import PageCache, pixmap_bytes
-from ..common.preview_buffer import PreviewBuffer
+from ..common.preview_buffer import PageImage, PreviewBuffer
 from ..common.range_input import RangeInput
 from .recognition import SYSTEM_PROMPT, build_request
 from .model import MAX_DRAFT, Bookmark, BookSession, ConversationTurn, NeedsInformation, Status, TocPage
@@ -73,7 +73,7 @@ class BookmarksWindow(LlmWindow[EditorJobs], Ui_BookmarksWindow):
         self._undo: list[list[Bookmark]] = []
         self.runner = EditorJobs(entry, self, refresh=self._enabled, completed=self._completed)
         self.preview_buffer = PreviewBuffer()
-        self.preview_cache = PageCache[tuple[float, QtGui.QPixmap]](lambda frame: pixmap_bytes(frame[1]))
+        self.preview_cache = PageCache[tuple[float, PageImage]](lambda frame: pixmap_bytes(frame[1]))
         self._init_api_clients()
         self.draft_timer = QtCore.QTimer(self)
         self.draft_timer.setSingleShot(True)
@@ -834,7 +834,7 @@ class BookmarksWindow(LlmWindow[EditorJobs], Ui_BookmarksWindow):
         task = self.session.toc.get(page)
         return page, task.angle if task else 0
 
-    def _show_preview(self, page: int, angle: float, pixmap: QtGui.QPixmap) -> None:
+    def _show_preview(self, page: int, angle: float, pixmap: PageImage) -> None:
         assert self.session is not None
         self.viewer.set_pdf_page(pixmap, self.session.source, page, self.runner.entry, self.password,
                                  source_number=self.session.source_pages[page - 1],
@@ -1364,7 +1364,7 @@ class BookmarksWindow(LlmWindow[EditorJobs], Ui_BookmarksWindow):
         elif kind == "preview" and self.session:
             page = int(cast(int, message["page"]))
             angle = float(cast(float, message["angle"]))
-            pixmap = self.preview_buffer.read(int(cast(int, message["width"])), int(cast(int, message["height"])))
+            pixmap = self.preview_buffer.read_frame(message)
             self.preview_cache.put(page, (angle, pixmap))
             if (page, angle) == self._current_preview():
                 self._show_preview(page, angle, pixmap)

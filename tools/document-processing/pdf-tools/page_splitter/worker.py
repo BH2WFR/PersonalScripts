@@ -74,10 +74,8 @@ class Worker:
             if not 1 <= number <= source.page_count:
                 raise ValueError("Page is outside the PDF.")
             page = source[number - 1]
-            pixmap = Pdf.render_page(page)
-            return preview_reply({"kind": "preview", "page": number, "width": pixmap.width,
-                "height": pixmap.height, "page_width": page.rect.width, "page_height": page.rect.height},
-                pixmap.samples if request.get("pixel_buffer") else pixmap.tobytes("png"), request)
+            return preview_reply(page, request, {"page": number, "page_width": page.rect.width,
+                                                 "page_height": page.rect.height})
         if operation == "export":
             output_path = Path(str(request["output"]))
             if output_path.resolve() == path.resolve() or (output_path.exists() and output_path.samefile(path)):

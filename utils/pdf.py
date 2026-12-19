@@ -195,10 +195,23 @@ class Pdf:
         """
         import pymupdf
 
+        matrix = Pdf._render_matrix(page.rect, dpi, rotation, max_pixels)
+        return page.get_pixmap(matrix=matrix, colorspace=pymupdf.csRGB, alpha=False, annots=annotations)
+
+    @staticmethod
+    def render_size(rect: "pymupdf.Rect", *, dpi: float = 200, rotation: float = 0,
+                    max_pixels: int = 12_000_000) -> tuple[int, int]:
+        """Return the exact pixel dimensions of render_page for page.rect without decoding any content."""
+        bounds = (rect * Pdf._render_matrix(rect, dpi, rotation, max_pixels)).irect
+        return bounds.width, bounds.height
+
+    @staticmethod
+    def _render_matrix(rect: "pymupdf.Rect", dpi: float, rotation: float, max_pixels: int) -> "pymupdf.Matrix":
+        import pymupdf
+
         if (not math.isfinite(dpi) or dpi <= 0 or not math.isfinite(rotation)
                 or not -180 <= rotation <= 180 or type(max_pixels) is not int or max_pixels < 4):
             raise ValueError("Use positive DPI, at least four pixels and rotation between -180 and 180 degrees.")
-        rect = page.rect
         if rect.is_empty or rect.is_infinite:
             raise ValueError("Cannot render a page with invalid dimensions.")
         scale = dpi / 72
@@ -212,9 +225,8 @@ class Pdf:
             bounds = (rect * matrix).irect
             pixels = bounds.width * bounds.height
             if pixels <= max_pixels:
-                break
+                return matrix
             scale *= min(.999, math.sqrt(max_pixels / pixels))
-        return page.get_pixmap(matrix=matrix, colorspace=pymupdf.csRGB, alpha=False, annots=annotations)
 
     @staticmethod
     def read_bookmarks(document: "pymupdf.Document") -> list[PdfBookmark]:

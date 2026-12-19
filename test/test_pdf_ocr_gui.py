@@ -349,6 +349,23 @@ class OcrGuiTests(unittest.TestCase):
         first = window.cache.get(1)[3]
         self.assertEqual(first["manual"], 1.25)
         self.assertGreater(first["matrix"][1], 0)
+        corrected = window.viewer._original
+        self.assertEqual(corrected.angle, 0)
+        self.assertEqual(corrected.reference,
+                         Pdf.render_size(pymupdf.Rect(0, 0, 400, 200), dpi=window.settings.dpi, max_pixels=24_000_000))
+        self.assertTrue(corrected.original)
+        with patch.object(window.runner, "start", wraps=window.runner.start) as start:
+            window.original.setChecked(True)
+            self.assertEqual(window.viewer._original.pdf, corrected.original)
+            QtTest.QTest.keyPress(window.viewer, QtCore.Qt.Key.Key_Space)
+            self.assertIs(window.viewer._original.pdf, corrected.pdf)
+            self.assertTrue(window.original.isChecked())
+            QtTest.QTest.keyRelease(window.viewer, QtCore.Qt.Key.Key_Space)
+            self.assertEqual(window.viewer._original.pdf, corrected.original)
+            window.original.setChecked(False)
+            self.assertIs(window.viewer._original.pdf, corrected.pdf)
+            self.assertFalse(window.timer.isActive())
+            start.assert_not_called()
         window.go_page(2)
         self.assertFalse(panel.manual_override.isChecked())
         panel.manual_override.click()  # Zero deliberately skips this page.

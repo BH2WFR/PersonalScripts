@@ -11,7 +11,7 @@
    </rect>
   </property>
   <property name="currentIndex">
-   <number>1</number>
+   <number>0</number>
   </property>
   <widget class="QScrollArea" name="text_scroll">
    <property name="widgetResizable">
@@ -359,6 +359,269 @@
     </layout>
    </widget>
   </widget>
+  <widget class="QScrollArea" name="special_scroll">
+   <property name="widgetResizable">
+    <bool>true</bool>
+   </property>
+   <attribute name="title">
+    <string>Special text</string>
+   </attribute>
+   <widget class="QWidget" name="special_page">
+    <property name="geometry">
+     <rect>
+      <x>0</x>
+      <y>0</y>
+      <width>359</width>
+      <height>699</height>
+     </rect>
+    </property>
+    <layout class="QVBoxLayout" name="special_layout">
+     <property name="spacing">
+      <number>5</number>
+     </property>
+     <property name="leftMargin">
+      <number>4</number>
+     </property>
+     <property name="topMargin">
+      <number>4</number>
+     </property>
+     <property name="rightMargin">
+      <number>4</number>
+     </property>
+     <property name="bottomMargin">
+      <number>4</number>
+     </property>
+     <item>
+      <widget class="QGroupBox" name="regions_clean_background_group">
+       <property name="title">
+        <string>Shaded text</string>
+       </property>
+       <layout class="QFormLayout" name="regions_clean_background_form">
+        <property name="fieldGrowthPolicy">
+         <enum>QFormLayout::FieldGrowthPolicy::AllNonFixedFieldsGrow</enum>
+        </property>
+        <property name="rowWrapPolicy">
+         <enum>QFormLayout::RowWrapPolicy::WrapLongRows</enum>
+        </property>
+        <property name="leftMargin">
+         <number>7</number>
+        </property>
+        <property name="topMargin">
+         <number>8</number>
+        </property>
+        <property name="rightMargin">
+         <number>7</number>
+        </property>
+        <property name="bottomMargin">
+         <number>7</number>
+        </property>
+        <item row="0" column="0" colspan="2">
+         <widget class="QCheckBox" name="regions_clean_background_editor">
+          <property name="text">
+           <string>Detect shaded text</string>
+          </property>
+         </widget>
+        </item>
+        <item row="1" column="0">
+         <widget class="QLabel" name="regions_shaded_mode_label">
+          <property name="text">
+           <string>Processing mode</string>
+          </property>
+         </widget>
+        </item>
+        <item row="1" column="1">
+         <widget class="NoWheelComboBox" name="regions_shaded_mode_editor"/>
+        </item>
+        <item row="2" column="0">
+         <widget class="QLabel" name="regions_shaded_threshold_label">
+          <property name="text">
+           <string>Detection threshold</string>
+          </property>
+         </widget>
+        </item>
+        <item row="2" column="1">
+         <widget class="NoWheelDoubleSpinBox" name="regions_shaded_threshold_editor"/>
+        </item>
+        <item row="3" column="0">
+         <widget class="QLabel" name="regions_shaded_contrast_label">
+          <property name="text">
+           <string>Local contrast</string>
+          </property>
+         </widget>
+        </item>
+        <item row="3" column="1">
+         <widget class="NoWheelDoubleSpinBox" name="regions_shaded_contrast_editor"/>
+        </item>
+        <item row="4" column="0">
+         <widget class="QLabel" name="regions_shaded_stroke_label">
+          <property name="text">
+           <string>Stroke adjustment</string>
+          </property>
+         </widget>
+        </item>
+        <item row="4" column="1">
+         <widget class="NoWheelSpinBox" name="regions_shaded_stroke_editor"/>
+        </item>
+        <item row="5" column="0" colspan="2">
+         <widget class="QCheckBox" name="regions_shaded_rules_editor">
+          <property name="text">
+           <string>Preserve borders and dividers</string>
+          </property>
+         </widget>
+        </item>
+        <item row="6" column="0">
+         <widget class="QLabel" name="regions_shaded_fallback_label">
+          <property name="text">
+           <string>Uncertain regions</string>
+          </property>
+         </widget>
+        </item>
+        <item row="6" column="1">
+         <widget class="NoWheelComboBox" name="regions_shaded_fallback_editor"/>
+        </item>
+       </layout>
+      </widget>
+     </item>
+     <item>
+      <widget class="QFrame" name="regions_color_text_mode_line">
+       <property name="frameShape">
+        <enum>QFrame::Shape::HLine</enum>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QGroupBox" name="regions_color_text_mode_group">
+       <property name="title">
+        <string>Colored text</string>
+       </property>
+       <layout class="QFormLayout" name="regions_color_text_mode_form">
+        <property name="fieldGrowthPolicy">
+         <enum>QFormLayout::FieldGrowthPolicy::AllNonFixedFieldsGrow</enum>
+        </property>
+        <property name="rowWrapPolicy">
+         <enum>QFormLayout::RowWrapPolicy::WrapLongRows</enum>
+        </property>
+        <property name="leftMargin">
+         <number>7</number>
+        </property>
+        <property name="topMargin">
+         <number>8</number>
+        </property>
+        <property name="rightMargin">
+         <number>7</number>
+        </property>
+        <property name="bottomMargin">
+         <number>7</number>
+        </property>
+        <item row="0" column="0" colspan="2">
+         <widget class="QCheckBox" name="regions_color_text_enabled_editor">
+          <property name="text">
+           <string>Detect colored text</string>
+          </property>
+         </widget>
+        </item>
+        <item row="1" column="0">
+         <widget class="QLabel" name="regions_color_text_threshold_label">
+          <property name="text">
+           <string>Detection threshold</string>
+          </property>
+         </widget>
+        </item>
+        <item row="1" column="1">
+         <widget class="NoWheelDoubleSpinBox" name="regions_color_text_threshold_editor"/>
+        </item>
+        <item row="2" column="0">
+         <widget class="QLabel" name="regions_color_text_mode_label">
+          <property name="text">
+           <string>Processing mode</string>
+          </property>
+         </widget>
+        </item>
+        <item row="2" column="1">
+         <widget class="NoWheelComboBox" name="regions_color_text_mode_editor"/>
+        </item>
+        <item row="3" column="0">
+         <widget class="QLabel" name="regions_color_text_contrast_label">
+          <property name="text">
+           <string>Text crop contrast (1 = off)</string>
+          </property>
+         </widget>
+        </item>
+        <item row="3" column="1">
+         <widget class="NoWheelDoubleSpinBox" name="regions_color_text_contrast_editor"/>
+        </item>
+        <item row="4" column="0" colspan="2">
+         <widget class="QCheckBox" name="regions_color_text_whiten_editor">
+          <property name="text">
+           <string>Whiten text crop background</string>
+          </property>
+         </widget>
+        </item>
+        <item row="5" column="0">
+         <widget class="QLabel" name="regions_color_text_white_point_label">
+          <property name="text">
+           <string>Text crop white point</string>
+          </property>
+         </widget>
+        </item>
+        <item row="5" column="1">
+         <widget class="QWidget" name="regions_color_text_white_point_row" native="true">
+          <layout class="QHBoxLayout" name="regions_color_text_white_point_layout" stretch="1,0">
+           <property name="leftMargin">
+            <number>0</number>
+           </property>
+           <property name="topMargin">
+            <number>0</number>
+           </property>
+           <property name="rightMargin">
+            <number>0</number>
+           </property>
+           <property name="bottomMargin">
+            <number>0</number>
+           </property>
+           <item>
+            <widget class="QSlider" name="regions_color_text_white_point_slider">
+             <property name="orientation">
+              <enum>Qt::Orientation::Horizontal</enum>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="NoWheelSpinBox" name="regions_color_text_white_point_editor"/>
+           </item>
+          </layout>
+         </widget>
+        </item>
+        <item row="6" column="0" colspan="2">
+         <widget class="QLabel" name="image_hint">
+          <property name="text">
+           <string>Set 1-bit compression on the Text tab.
+Reduced-color text uses lossless Flate.</string>
+          </property>
+          <property name="wordWrap">
+           <bool>true</bool>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </widget>
+     </item>
+     <item>
+      <spacer name="special_stretch">
+       <property name="orientation">
+        <enum>Qt::Orientation::Vertical</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>0</width>
+         <height>0</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+    </layout>
+   </widget>
+  </widget>
   <widget class="QScrollArea" name="images_scroll">
    <property name="widgetResizable">
     <bool>true</bool>
@@ -485,6 +748,23 @@
         </item>
         <item row="0" column="1">
          <widget class="NoWheelComboBox" name="regions_mode_editor"/>
+        </item>
+        <item row="1" column="0" colspan="2">
+         <widget class="QCheckBox" name="regions_enlarge_editor">
+          <property name="text">
+           <string>Enlarge images to match text</string>
+          </property>
+         </widget>
+        </item>
+        <item row="2" column="0">
+         <widget class="QLabel" name="regions_sharpen_label">
+          <property name="text">
+           <string>Image sharpening (%)</string>
+          </property>
+         </widget>
+        </item>
+        <item row="2" column="1">
+         <widget class="NoWheelSpinBox" name="regions_sharpen_editor"/>
         </item>
        </layout>
       </widget>
@@ -699,113 +979,6 @@
       </widget>
      </item>
      <item>
-      <widget class="QFrame" name="regions_color_text_mode_line">
-       <property name="frameShape">
-        <enum>QFrame::Shape::HLine</enum>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QGroupBox" name="regions_color_text_mode_group">
-       <property name="title">
-        <string>Colored text</string>
-       </property>
-       <layout class="QFormLayout" name="regions_color_text_mode_form">
-        <property name="fieldGrowthPolicy">
-         <enum>QFormLayout::FieldGrowthPolicy::AllNonFixedFieldsGrow</enum>
-        </property>
-        <property name="rowWrapPolicy">
-         <enum>QFormLayout::RowWrapPolicy::WrapLongRows</enum>
-        </property>
-        <property name="leftMargin">
-         <number>7</number>
-        </property>
-        <property name="topMargin">
-         <number>8</number>
-        </property>
-        <property name="rightMargin">
-         <number>7</number>
-        </property>
-        <property name="bottomMargin">
-         <number>7</number>
-        </property>
-        <item row="0" column="0">
-         <widget class="QLabel" name="regions_color_text_mode_label">
-          <property name="text">
-           <string>Colored text mode</string>
-          </property>
-         </widget>
-        </item>
-        <item row="0" column="1">
-         <widget class="NoWheelComboBox" name="regions_color_text_mode_editor"/>
-        </item>
-        <item row="1" column="0">
-         <widget class="QLabel" name="regions_color_text_contrast_label">
-          <property name="text">
-           <string>Text crop contrast (1 = off)</string>
-          </property>
-         </widget>
-        </item>
-        <item row="1" column="1">
-         <widget class="NoWheelDoubleSpinBox" name="regions_color_text_contrast_editor"/>
-        </item>
-        <item row="2" column="0" colspan="2">
-         <widget class="QCheckBox" name="regions_color_text_whiten_editor">
-          <property name="text">
-           <string>Whiten text crop background</string>
-          </property>
-         </widget>
-        </item>
-        <item row="3" column="0">
-         <widget class="QLabel" name="regions_color_text_white_point_label">
-          <property name="text">
-           <string>Text crop white point</string>
-          </property>
-         </widget>
-        </item>
-        <item row="3" column="1">
-         <widget class="QWidget" name="regions_color_text_white_point_row" native="true">
-          <layout class="QHBoxLayout" name="regions_color_text_white_point_layout" stretch="1,0">
-           <property name="leftMargin">
-            <number>0</number>
-           </property>
-           <property name="topMargin">
-            <number>0</number>
-           </property>
-           <property name="rightMargin">
-            <number>0</number>
-           </property>
-           <property name="bottomMargin">
-            <number>0</number>
-           </property>
-           <item>
-            <widget class="QSlider" name="regions_color_text_white_point_slider">
-             <property name="orientation">
-              <enum>Qt::Orientation::Horizontal</enum>
-             </property>
-            </widget>
-           </item>
-           <item>
-            <widget class="NoWheelSpinBox" name="regions_color_text_white_point_editor"/>
-           </item>
-          </layout>
-         </widget>
-        </item>
-        <item row="4" column="0" colspan="2">
-         <widget class="QLabel" name="image_hint">
-          <property name="text">
-           <string>Set 1-bit compression on the Text tab.
-Reduced-color crops use lossless Flate.</string>
-          </property>
-          <property name="wordWrap">
-           <bool>true</bool>
-          </property>
-         </widget>
-        </item>
-       </layout>
-      </widget>
-     </item>
-     <item>
       <spacer name="images_stretch">
        <property name="orientation">
         <enum>Qt::Orientation::Vertical</enum>
@@ -903,47 +1076,6 @@ Reduced-color crops use lossless Flate.</string>
         </item>
         <item row="2" column="1">
          <widget class="NoWheelSpinBox" name="regions_denoise_distance_editor"/>
-        </item>
-       </layout>
-      </widget>
-     </item>
-     <item>
-      <widget class="QFrame" name="regions_clean_background_line">
-       <property name="frameShape">
-        <enum>QFrame::Shape::HLine</enum>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QGroupBox" name="regions_clean_background_group">
-       <property name="title">
-        <string>Shaded text</string>
-       </property>
-       <layout class="QFormLayout" name="regions_clean_background_form">
-        <property name="fieldGrowthPolicy">
-         <enum>QFormLayout::FieldGrowthPolicy::AllNonFixedFieldsGrow</enum>
-        </property>
-        <property name="rowWrapPolicy">
-         <enum>QFormLayout::RowWrapPolicy::WrapLongRows</enum>
-        </property>
-        <property name="leftMargin">
-         <number>7</number>
-        </property>
-        <property name="topMargin">
-         <number>8</number>
-        </property>
-        <property name="rightMargin">
-         <number>7</number>
-        </property>
-        <property name="bottomMargin">
-         <number>7</number>
-        </property>
-        <item row="0" column="0" colspan="2">
-         <widget class="QCheckBox" name="regions_clean_background_editor">
-          <property name="text">
-           <string>Clean shaded text (Sauvola)</string>
-          </property>
-         </widget>
         </item>
        </layout>
       </widget>
