@@ -173,17 +173,12 @@ def _inspect_input_path(path: str) -> tuple[InputPathKind, Optional[FileInput]]:
 def _collect_file_inputs(paths: list[str]) -> list[FileInput]:
     """Keep hashable inputs and print a reason for every skipped path."""
     file_inputs: list[FileInput] = []
-    for path in paths:
+    for path in Progress.track(paths, "Checking inputs", "path", label=os.path.basename):
         path_kind, file_input = _inspect_input_path(path)
         if file_input is not None:
             file_inputs.append(file_input)
-            if file_input.is_symlink:
-                print(
-                    f"  {FLCyan}Symlink:{CRst} {FGray}{file_input.input_path}{CRst} "
-                    f"-> {file_input.resolved_path}"
-                )
-            continue
-        print(f"  {FLYellow}Skipped ({path_kind.value}):{CRst} {FGray}{path}{CRst}")
+        else:
+            Progress.write(f"  {FLYellow}Skipped ({path_kind.value}):{CRst} {FGray}{path}{CRst}")
     return file_inputs
 
 
@@ -285,15 +280,12 @@ def _calculate_all(
     """Calculate every file/algorithm combination with task-count progress."""
     results: list[HashResult] = []
     total_tasks = len(file_inputs) * len(algorithms)
-    task_index = 0
-    for file_input in file_inputs:
-        for algorithm in algorithms:
-            task_index += 1
-            print(
-                f"  {FGray}[{task_index}/{total_tasks}]{CRst} "
-                f"{FLCyan}{algorithm}{CRst} {file_input.input_path}"
-            )
-            results.append(_calculate_hash(executable, file_input, algorithm))
+    with Progress("Hashing", "digest", total_tasks) as progress:
+        for file_input in file_inputs:
+            for algorithm in algorithms:
+                progress.status(f"{algorithm} {os.path.basename(file_input.input_path)}")
+                results.append(_calculate_hash(executable, file_input, algorithm))
+                progress.update()
     return results
 
 

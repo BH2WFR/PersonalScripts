@@ -65,20 +65,12 @@ def run(
     )
 
 
-def step(text: str) -> None:
-    print(f"  {FLCyan}[*]{CRst} {text}")
-
-
-def ok_msg() -> None:
-    print(f"      {FLGreen}OK{CRst}")
-
-
 def skip_msg(reason: str) -> None:
-    print(f"      {FGray}SKIP{CRst} {reason}")
+    Progress.write(f"      {FGray}SKIP{CRst} {reason}")
 
 
 def warn_msg(text: str) -> None:
-    print(f"  {FLYellow}[!]{CRst} {text}")
+    Progress.write(f"  {FLYellow}[!]{CRst} {text}")
 
 
 def err_msg(text: str) -> None:
@@ -88,9 +80,10 @@ def err_msg(text: str) -> None:
 def prompt_yes_no(prompt: str, *, default: bool = False) -> bool:
     suffix = "Y/n" if default else "y/N"
     try:
-        reply = input(f"{prompt} ({suffix}) ").strip().lower()
+        with Progress.external_output():
+            reply = input(f"{prompt} ({suffix}) ").strip().lower()
     except EOFError:
-        print()
+        Progress.write("")
         return False
     if not reply:
         return default
@@ -441,25 +434,17 @@ def main() -> None:
 
     start_time = time.time()
 
-    if not args.skip_shell_history and confirm_section(args, "Section 1: Explorer / Shell history"):
-        step("Section 1: Explorer / Shell history")
-        clear_shell_history()
-        ok_msg()
-
-    if not args.skip_event_logs and confirm_section(args, "Section 2: Windows Event Logs"):
-        step("Section 2: Windows Event Logs")
-        clear_event_logs()
-        ok_msg()
-
-    if not args.skip_dns_cache and confirm_section(args, "Section 3: DNS cache"):
-        step("Section 3: DNS cache")
-        clear_dns_cache()
-        ok_msg()
-
-    if not args.skip_additional and confirm_section(args, "Section 4: additional cleanup"):
-        step("Section 4: Additional cleanup")
-        clear_additional(args)
-        ok_msg()
+    sections: list[tuple[bool, str, SectionFunc]] = [
+        (args.skip_shell_history, "Section 1: Explorer / Shell history", clear_shell_history),
+        (args.skip_event_logs, "Section 2: Windows Event Logs", clear_event_logs),
+        (args.skip_dns_cache, "Section 3: DNS cache", clear_dns_cache),
+        (args.skip_additional, "Section 4: additional cleanup", lambda: clear_additional(args)),
+    ]
+    for _, title, clean in Progress.track(
+        [section for section in sections if not section[0]], "Cleanup", "section", label=lambda item: item[1],
+    ):
+        if confirm_section(args, title):
+            clean()
 
     elapsed = time.time() - start_time
     print()

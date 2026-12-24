@@ -51,12 +51,14 @@ def main() -> int:
         print(f"{FLYellow}Cancelled by user.{CRst}")
         return 0
 
-    for link in candidates:
+    repaired = 0
+    for link in Progress.track(candidates, "Repairing links", "link", label=lambda item: item.path):
         try:
             repair_directory_link(link)
-            print(f"  {FLGreen}Fixed:{CRst} {link.path} -> {link.target}")
+            repaired += 1
         except OSError as exc:
-            print(f"  {FLRed}Failed to convert:{CRst} {link.path}. Error: {exc}")
+            Progress.write(f"  {FLRed}Failed to convert:{CRst} {link.path}. Error: {exc}")
+    print(f"{FLGreen}Repaired {repaired} of {len(candidates)} links.{CRst}")
     return 0
 
 

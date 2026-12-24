@@ -21,6 +21,7 @@ import socket
 from .ansi import *
 from .cmd_check import CmdCheck
 from .console import Console
+from .progress import Progress
 from .environment import Environment, PythonEnvironment, RuntimeKind
 from .system import DiskInfo, DiskScan, LinuxGui, System
 from .paths import Paths
@@ -53,7 +54,7 @@ __all__ = [
     "CCursorSave", "CCursorRestore", "CCursorHide", "CCursorShow",
     "CEraseDisplay", "CEraseDisplayToEnd", "CEraseDisplayToStart",
     "CEraseDisplayAllScroll", "CEraseLine", "CEraseLineToEnd",
-    "CEraseLineToStart", "CmdCheck", "Console", "Environment", "LinuxGui",
+    "CEraseLineToStart", "CmdCheck", "Console", "Progress", "Environment", "LinuxGui",
     "System", "Paths", "Input", "RangeParity", "Cursor", "MenuOption", "Menu", "RuntimeKind", "PythonEnvironment", "Pdf",
     "Font", "FontFace", "FontStyle", "DiskInfo", "DiskScan", "PdfBookmark", "PdfPasswordRequired", "PdfProtection",
     "Llm", "LlmResponse", "LlmSettings", "LlmProfile", "LlmProfiles", "LlmReasoning",

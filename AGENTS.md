@@ -209,8 +209,11 @@ can print `HELP` directly. Private implementation modules do not need a CLI.
 - Reuse `Input` for prompts and validation, `Menu`/`MenuOption` for choices,
   and `Input.input_password()` for masked password entry. Use the shared path
   and range input helpers instead of writing new interactive validators.
-- Use `tqdm` for repeated work with meaningful units/totals, disable redraws
-  outside interactive terminals, and use `tqdm.write()` for messages during a bar.
+- For Python CLI progress, prefer the [shared tqdm bar](utils/docs/terminal.md#batch-progress)
+  (`Progress.track()` or `with Progress(...)`) with meaningful units and known totals.
+  Never append a line per progress update. Refresh dynamic details in place with
+  `progress.status()` or shared ANSI controls, disable redraws outside terminals,
+  and use `Progress.write()` or `tqdm.write()` for persistent messages during a bar.
 - For project console-encoding diagnosis, `Console.set_locale_utf8()` supplies
   the shared Windows setup and prints a diagnostic line; do not duplicate that
   setup or call it unconditionally in every entry.

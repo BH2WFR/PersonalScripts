@@ -271,6 +271,7 @@ class PdfBinarizeTests(unittest.TestCase):
             with (
                 patch.object(Pdf, "save_new", side_effect=slow_write),
                 patch.object(workflow, "PROGRESS_INTERVAL_SECONDS", 0.01),
+                patch.object(output, "isatty", return_value=True),
                 contextlib.redirect_stdout(output),
                 self.assertRaisesRegex(OSError, "write failed"),
             ):
@@ -281,9 +282,17 @@ class PdfBinarizeTests(unittest.TestCase):
         self.assertNotIn("Final PDF written in", output.getvalue())
         self.assertFalse(any(thread.name == "pdf-write-progress" for thread in threading.enumerate()))
 
-    def test_finalization_stages_are_reported(self) -> None:
+    def test_redirected_output_keeps_summary_without_progress_frames(self) -> None:
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
+            workflow._binarize_pdf(self.source, self.output, 72, 180, 2)
+        self.assertIn("Final PDF written in", output.getvalue())
+        self.assertNotIn("\r", output.getvalue())
+        self.assertNotIn("100%", output.getvalue())
+
+    def test_finalization_stages_are_reported(self) -> None:
+        output = io.StringIO()
+        with patch.object(output, "isatty", return_value=True), contextlib.redirect_stdout(output):
             workflow._binarize_pdf(self.source, self.output, 72, 180, 2)
         for message in ("Processing pages", "Preserving document metadata and exact bookmark destinations", "Writing final PDF",
                         "Copying output:", "100%", "Cleaning up temporary files"):

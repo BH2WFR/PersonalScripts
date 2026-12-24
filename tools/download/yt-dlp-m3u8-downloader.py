@@ -85,33 +85,33 @@ def main() -> int:
         )
 
         #* 下载
-        print(f"{FLGreen}Starting downloads...{CRst}\n")
         succeedCnt: int = 0
         failedCnt: int = 0
 
-        for idx, url in enumerate(URLS):
-            current_output_path = os.path.join(OUTPUT_DIR, FILENAME_TEMPLATE)
-            args = [
-                "yt-dlp",
-                url,
-                "--output", current_output_path,
-                "--restrict-filenames",
-                "--retries", "3",
-                "--embed-metadata",
-            ]
-            if CUSTOM_HEADER:
-                args += ["--add-header", CUSTOM_HEADER]
+        with Progress("Downloading", "URL", len(URLS)) as progress:
+            for url in URLS:
+                progress.status(url)
+                current_output_path = os.path.join(OUTPUT_DIR, FILENAME_TEMPLATE)
+                args = [
+                    "yt-dlp",
+                    url,
+                    "--output", current_output_path,
+                    "--restrict-filenames",
+                    "--retries", "3",
+                    "--embed-metadata",
+                ]
+                if CUSTOM_HEADER:
+                    args += ["--add-header", CUSTOM_HEADER]
 
-            print(f"{FLYellow}=====[ Downloading {idx + 1}/{len(URLS)} ]====={CRst}")
-            print(f"{FLYellow}Executing command:{CRst} {' '.join(args)}\n")
-            res = subprocess.run(args).returncode
+                args += ["--newline", "--progress"]
+                res = progress.run(args)
 
-            if res != 0:
-                print(f"{FLRed}Download failed for URL: {url}{CRst}\n")
-                failedCnt += 1
-            else:
-                print(f"{FLGreen}Download completed for URL: {url}{CRst}\n")
-                succeedCnt += 1
+                if res != 0:
+                    Progress.write(f"{FLRed}Download failed for URL: {url}{CRst}")
+                    failedCnt += 1
+                else:
+                    succeedCnt += 1
+                progress.update()
 
         print(f"{FLGreen}All downloads completed.{CRst} {FLGreen}Succeed: {succeedCnt}{CRst}, {FLRed}Failed: {failedCnt}{CRst}, {FLYellow}Total: {len(URLS)}{CRst}\n")
         Console.print_separator()

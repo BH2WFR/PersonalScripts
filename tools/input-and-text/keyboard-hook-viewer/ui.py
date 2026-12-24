@@ -22,7 +22,6 @@ _SCROLL_ARROWS = {
     "down+left": "↙", "down": "↓", "down+right": "↘",
 }
 _output_lock = Lock()
-_sgr = re.compile(r"\x1b\[[0-9;]*m")
 _GestureKind = Literal["scroll", "rotate", "magnify", "pressure"]
 
 
@@ -56,8 +55,7 @@ def _write_record(
                 prefix = f"{Cursor.prev_line(previous.rows)}{CEraseDisplayToEnd}"
             print(f"{prefix}{line}", file=stream, flush=True)
             if kind is not None:
-                width = Console.display_width(_sgr.sub("", line))
-                rows = max(1, (width + columns - 1) // columns)
+                rows = Console.display_rows(line, columns)
                 _last_gesture = _GestureLine(kind, direction, stream, columns, rows)
         else:
             print(line, file=stream)

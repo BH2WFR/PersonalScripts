@@ -337,7 +337,7 @@ tasks:
       preferred-mode: sync           # optional [default: no menu preference]
 
       # ---- progress -------------------------------------------------
-      progress: true                 # show live progress with -P     [default: true]
+      progress: true                 # show live progress in terminal [default: true]
 
       # ---- transfer -------------------------------------------------
       transfer: 16                   # parallel transfers, 1-64       [default: 4]

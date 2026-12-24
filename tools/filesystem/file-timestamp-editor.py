@@ -225,6 +225,8 @@ def main() -> int:
                 k32.CloseHandle(handle)
 
 
+    warned_creation_time = False
+
     class FileNode():
         path : str
         timeInfo : FileTimeInfo
@@ -238,7 +240,7 @@ def main() -> int:
         def load_file_time_info(self) -> None:
             timeInfo = FileTimeInfo()
             if(os.path.lexists(self.path) == False):
-                print(f"{FLRed}File does not exist: {self.path}{CRst}")
+                Progress.write(f"{FLRed}File does not exist: {self.path}{CRst}")
                 return None
             stat_info = os.stat(self.path, follow_symlinks=g_isFollowSymlinks)
             # st_birthtime exists on macOS and some BSDs; it is typically missing on Linux.
@@ -250,7 +252,7 @@ def main() -> int:
 
         def print_times(self):
             if(os.path.lexists(self.path) == False):
-                print(f"{FLRed}File does not exist: {self.path}{CRst}")
+                Progress.write(f"{FLRed}File does not exist: {self.path}{CRst}")
                 return
             extra = f"{FLYellow}[LINK]{CRst}" if Paths.is_symlink_or_junction(self.path) else ""
             if(os.path.isfile(self.path)):
@@ -261,17 +263,6 @@ def main() -> int:
             print(f"  -> Created Time: {FLCyan}{created_str}{CRst}")
             print(f"  -> Modified Time: {FLCyan}{self.timeInfo.modifiedTime}{CRst}")
             print(f"  -> Opened Time: {FLCyan}{self.timeInfo.openedTime}{CRst}")
-
-        def print_path(self):
-            extra = ""
-            path = self.path
-            if Paths.is_symlink_or_junction(path):
-                extra = f"{FLYellow}[L]{CRst}"
-            if(os.path.isfile(path)):
-                extra = f"{extra}{FLGreen}[F]{CRst}"
-            elif(os.path.isdir(path)):
-                extra = f"{extra}{FLCyan}[D]{CRst}"
-            print(f"   -> {extra}{path}")
 
         def apply_new_time(self, timeConfig: newTimeConfig) -> None:
             # Apply each field independently; empty input means "keep unchanged".
@@ -287,8 +278,9 @@ def main() -> int:
                 self.shouldWriteCreatedTime = True
 
         def write_file_time_info(self) -> bool:
+            nonlocal warned_creation_time
             if(os.path.lexists(self.path) == False):
-                print(f"{FLRed}File does not exist: {self.path}{CRst}")
+                Progress.write(f"{FLRed}File does not exist: {self.path}{CRst}")
                 return False
 
             atime = self.timeInfo.openedTime.timestamp() if self.timeInfo.openedTime is not None else None
@@ -303,10 +295,10 @@ def main() -> int:
                 try:
                     os.utime(self.path, (atime, mtime), follow_symlinks=g_isFollowSymlinks)
                 except Exception as e:
-                    print(f"{FLRed}Failed to set modified and accessed time for file: {self.path}. Error: {e}{CRst}")
+                    Progress.write(f"{FLRed}Failed to set modified and accessed time for file: {self.path}. Error: {e}{CRst}")
                     ret = False
             else:
-                print(f"{FLRed}Invalid time info for file: {self.path}. openedTime and modifiedTime must be provided.{CRst}")
+                Progress.write(f"{FLRed}Invalid time info for file: {self.path}. openedTime and modifiedTime must be provided.{CRst}")
                 ret = False
 
             if self.shouldWriteCreatedTime and self.timeInfo.createdTime is not None:
@@ -314,10 +306,11 @@ def main() -> int:
                     try:
                         _set_creation_time_windows(self.path, self.timeInfo.createdTime, follow_symlinks=g_isFollowSymlinks)
                     except Exception as e:
-                        print(f"{FLRed}Failed to set creation time for file: {self.path}. Error: {e}{CRst}")
+                        Progress.write(f"{FLRed}Failed to set creation time for file: {self.path}. Error: {e}{CRst}")
                         return False
-                else:
-                    print(f"{FLYellow}Note: creation time is not supported on this platform; ignoring for: {self.path}{CRst}")
+                elif not warned_creation_time:
+                    Progress.write(f"{FLYellow}Creation time is not supported on this platform and will be ignored.{CRst}")
+                    warned_creation_time = True
 
             return ret
 
@@ -325,7 +318,7 @@ def main() -> int:
     def load_file_nodes_from_directory(directory:str, recursive:bool) -> list[FileNode]:
         fileNodes = []
         if not os.path.lexists(directory):
-            print(f"{FLRed}Directory does not exist: {directory}{CRst}")
+            Progress.write(f"{FLRed}Directory does not exist: {directory}{CRst}")
             return fileNodes
         fileNodes.append(FileNode(directory))
         if not os.path.isdir(directory) or (
@@ -351,7 +344,7 @@ def main() -> int:
 
     def backup_file_times(fileNodes: list[FileNode], backupPath: str) -> bool:
         backupData = {}
-        for node in fileNodes:
+        for node in Progress.track(fileNodes, "Backing up times", "path", label=lambda item: item.path):
             if node.timeInfo is None:
                 node.load_file_time_info()
             isFormatZZZ = True
@@ -366,7 +359,7 @@ def main() -> int:
             print(f"{FLGreen}File times backed up successfully to: {backupPath}{CRst}")
             return True
         except Exception as e:
-            print(f"{FLRed}Failed to backup file times to: {backupPath}. Error: {e}{CRst}")
+            Progress.write(f"{FLRed}Failed to backup file times to: {backupPath}. Error: {e}{CRst}")
             return False
 
 
@@ -375,12 +368,12 @@ def main() -> int:
             with open(backupPath, "r", encoding="utf-8") as f:
                 backupData = json.load(f)
         except Exception as e:
-            print(f"{FLRed}Failed to read backup file: {backupPath}. Error: {e}{CRst}")
+            Progress.write(f"{FLRed}Failed to read backup file: {backupPath}. Error: {e}{CRst}")
             return 0
         succeedCnt = 0
-        for path, times in backupData.items():
+        for path, times in Progress.track(backupData.items(), "Restoring times", "path", label=lambda pair: pair[0]):
             if not os.path.lexists(path):
-                print(f"{FLRed}File does not exist: {path}{CRst}")
+                Progress.write(f"{FLRed}File does not exist: {path}{CRst}")
                 continue
             node = FileNode(path)
             try:
@@ -389,7 +382,7 @@ def main() -> int:
                 node.timeInfo.openedTime = parse_dt(times.get("openedTime"))
                 node.shouldWriteCreatedTime = node.timeInfo.createdTime is not None
             except ValueError as e:
-                print(f"{FLRed}Invalid time format in backup for {path}: {e}{CRst}")
+                Progress.write(f"{FLRed}Invalid time format in backup for {path}: {e}{CRst}")
                 continue
             isSucceed = node.write_file_time_info()
             if isSucceed:
@@ -397,7 +390,7 @@ def main() -> int:
                 # print(f"{FLGreen}Restored times for file/folder: {path}{CRst}")
                 pass
             else:
-                print(f"{FLRed}Failed to restore times for file/folder: {path}{CRst}")
+                Progress.write(f"{FLRed}Failed to restore times for file/folder: {path}{CRst}")
                 continue
 
         return succeedCnt
@@ -509,11 +502,11 @@ def main() -> int:
         g_fileNodes = load_file_nodes_from_directory(g_path, g_isRecursive)
 
     if(g_feature == Feature.MODIFY_TIMES):
-        for node in g_fileNodes:
-            node.print_path()
+        succeeded = 0
+        for node in Progress.track(g_fileNodes, "Modifying times", "path", label=lambda item: item.path):
             node.apply_new_time(g_newTimeConfig)
-            node.write_file_time_info()
-        print(f"{FLGreen}File times modified successfully for {len(g_fileNodes)} files/directories.{CRst}")
+            succeeded += node.write_file_time_info()
+        print(f"{FLGreen}File times modified successfully for {succeeded} files/directories.{CRst}")
 
     elif g_feature == Feature.BACKUP_TIMES:
         if isinstance(g_backupPath, str):

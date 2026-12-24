@@ -421,7 +421,7 @@ def save_generated_patterns(output_dir: str | Path, patterns: Sequence[Generated
     output_path.mkdir(parents=True, exist_ok=True)
 
     written: list[str] = []
-    for pattern in patterns:
+    for pattern in Progress.track(patterns, "Saving patterns", "image", label=lambda item: item.filename):
         image_path = output_path / pattern.filename
         if not _imwrite_unicode(str(image_path), pattern.image):
             raise RuntimeError(f"Failed to write {image_path}")

@@ -148,12 +148,12 @@ def _display_path_mtimes(
         local_dt = info.mtime.astimezone()  # local timezone
         return f"{CRst}{local_dt.strftime('%Y-%m-%d %H:%M:%S')}{CRst}"
 
-    print()
-    print(f"  {FLYellow}Path modification times:{CRst}")
-    print(f"  {FLGreen}Local :{CRst}  {_fmt(local_info)}  {FGray}{local_path}{CRst}")
-    print(f"  {FLCyan}Remote:{CRst}  {_fmt(remote_info)}  {FGray}{remote_path}{CRst}")
+    Progress.write("")
+    Progress.write(f"  {FLYellow}Path modification times:{CRst}")
+    Progress.write(f"  {FLGreen}Local :{CRst}  {_fmt(local_info)}  {FGray}{local_path}{CRst}")
+    Progress.write(f"  {FLCyan}Remote:{CRst}  {_fmt(remote_info)}  {FGray}{remote_path}{CRst}")
     if task.path_type == models.PathType.DIRECTORY:
-        print(f"  {FGray}Directory times are hints only; they do not guarantee which files are newer.{CRst}")
+        Progress.write(f"  {FGray}Directory times are hints only; they do not guarantee which files are newer.{CRst}")
 
     # Missing endpoints need first-sync guidance, not an unavailable-time warning.
     if models.PathState.MISSING in {local_info.state, remote_info.state}:
@@ -172,7 +172,7 @@ def _display_path_mtimes(
                 )
             else:
                 operation = "upload" if direction == "push" else "download"
-                print(
+                Progress.write(
                     f"  {FLCyan}First {operation}: the {target_side} path does not exist yet. "
                     f"The destination will be created when data is transferred.{CRst}"
                 )
@@ -183,7 +183,7 @@ def _display_path_mtimes(
                 f"  {FLYellow}WARNING: The {missing_side} path is missing. "
                 f"For first sync, initialize it with a one-way {initialize} before checking or using bisync.{CRst}"
             )
-        print()
+        Progress.write("")
         return warnings
 
     # Show which side is more recent, and collect a directional danger warning
@@ -191,13 +191,13 @@ def _display_path_mtimes(
         delta = local_mtime - remote_mtime
         delta_sec = delta.total_seconds()
         if abs(delta_sec) < 1:
-            print(f"  {FGray}  -> times match (same second){CRst}")
+            Progress.write(f"  {FGray}  -> times match (same second){CRst}")
         elif delta_sec > 0:
             mins = int(delta_sec // 60) if abs(delta_sec) >= 60 else 0
             if mins:
-                print(f"  {FGray}  -> {FLGreen}local{FGray} is{CRst} {mins}m {FLYellow}newer{CRst} {FGray}than {FLCyan}remote{CRst}")
+                Progress.write(f"  {FGray}  -> {FLGreen}local{FGray} is{CRst} {mins}m {FLYellow}newer{CRst} {FGray}than {FLCyan}remote{CRst}")
             else:
-                print(f"  {FGray}  -> {FLGreen}local{FGray} is{CRst} {int(delta_sec)}s {FLYellow}newer{CRst} {FGray}than {FLCyan}remote{CRst}")
+                Progress.write(f"  {FGray}  -> {FLGreen}local{FGray} is{CRst} {int(delta_sec)}s {FLYellow}newer{CRst} {FGray}than {FLCyan}remote{CRst}")
             # local newer + pull: directory times suggest a possible overwrite.
             if direction == "pull":
                 if task.path_type == models.PathType.DIRECTORY:
@@ -211,9 +211,9 @@ def _display_path_mtimes(
         else:
             mins = int(abs(delta_sec) // 60) if abs(delta_sec) >= 60 else 0
             if mins:
-                print(f"  {FGray}  -> {FLCyan}remote{FGray} is{CRst} {mins}m {FLYellow}newer{CRst} {FGray}than {FLGreen}local{CRst}")
+                Progress.write(f"  {FGray}  -> {FLCyan}remote{FGray} is{CRst} {mins}m {FLYellow}newer{CRst} {FGray}than {FLGreen}local{CRst}")
             else:
-                print(f"  {FGray}  -> {FLCyan}remote{FGray} is{CRst} {int(abs(delta_sec))}s {FLYellow}newer{CRst} {FGray}than {FLGreen}local{CRst}")
+                Progress.write(f"  {FGray}  -> {FLCyan}remote{FGray} is{CRst} {int(abs(delta_sec))}s {FLYellow}newer{CRst} {FGray}than {FLGreen}local{CRst}")
             # remote newer + push: directory times suggest a possible overwrite.
             if direction == "push":
                 if task.path_type == models.PathType.DIRECTORY:
@@ -225,10 +225,10 @@ def _display_path_mtimes(
                     warnings.append(f"  {FLRed}  ⚠ WARNING: push would overwrite newer{CRst} {FLCyan}remote{CRst}"
                                     f" {FLRed}data with older{CRst} {FLCyan}local{CRst} {FLRed}data!{CRst}")
     elif local_mtime is not None:
-        print(f"  {FGray}  -> (remote time unavailable for comparison){CRst}")
+        Progress.write(f"  {FGray}  -> (remote time unavailable for comparison){CRst}")
     elif remote_mtime is not None:
-        print(f"  {FGray}  -> (local time unavailable for comparison){CRst}")
-    print()
+        Progress.write(f"  {FGray}  -> (local time unavailable for comparison){CRst}")
+    Progress.write("")
     return warnings
 
 

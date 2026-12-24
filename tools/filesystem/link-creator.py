@@ -108,8 +108,7 @@ def main() -> int:
             directory = sources.directories[0]
             print(f"\n{FLYellow}  -> scanning contents of: {directory}{CRst}")
             sources = directory_sources(directory, mode)
-            for path in sources.skipped:
-                print(f"  {FGray}SKIP (special): {path}{CRst}")
+            other_count = len(sources.skipped)
             print(f"  Files: {len(sources.files)}, Dirs: {len(sources.directories)}")
             if not sources.files and not sources.directories:
                 print(f"{FLRed}No linkable contents found.{CRst}")
@@ -149,23 +148,28 @@ def main() -> int:
         print(f"{FLYellow}Cancelled.{CRst}")
         return 0
 
-    succeeded = failed = 0
-    for result in create_links(sources, destination, file_type, dir_type, path_mode, on_conflict=choose_conflict):
-        link_path = result.path
-        if result.relative_target:
-            link_path += f"  {CBold}{FBlue}Relative:{CRst} {result.relative_target}"
-        if result.warning:
-            print(f"  {FLYellow}{result.warning}{CRst}")
-        if result.skipped:
-            print(f"  {FGray}SKIP: {result.path}{CRst}")
-        elif result.error:
-            print(f"  {CBold}{FLRed}FAIL:{CRst} {link_path} -> {result.error}")
-        else:
-            print(f"  {FLGreen}OK:{CRst} {link_path}")
-            succeeded += 1
-            continue
-        failed += 1
-    print(f"\n{FLGreen}Done. Succeed: {succeeded}{CRst}, {FLRed}Failed: {failed}{CRst}, Total: {succeeded + failed}")
+    succeeded = failed = skipped = 0
+    total = len(sources.files) + (len(sources.directories) if dir_type else 0)
+    with Progress("Creating links", "link", total) as progress:
+        def resolve_conflict(path: str) -> ConflictAction:
+            progress.clear()
+            return choose_conflict(path)
+
+        for result in create_links(sources, destination, file_type, dir_type, path_mode, on_conflict=resolve_conflict):
+            progress.status(result.path)
+            if result.warning:
+                Progress.write(f"  {FLYellow}{result.warning}{CRst}")
+            if result.skipped:
+                skipped += 1
+            elif result.error:
+                failed += 1
+                target = f" -> {result.relative_target}" if result.relative_target else ""
+                Progress.write(f"  {CBold}{FLRed}FAIL:{CRst} {result.path}{target} -> {result.error}")
+            else:
+                succeeded += 1
+            progress.update()
+    print(f"\n{FLGreen}Done. Succeed: {succeeded}{CRst}, Skipped: {skipped}, "
+          f"{FLRed}Failed: {failed}{CRst}, Total: {succeeded + skipped + failed}")
     return 0
 
 

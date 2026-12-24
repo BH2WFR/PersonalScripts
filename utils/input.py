@@ -10,8 +10,10 @@ import sys
 import typing
 
 from .ansi import *
+from .console import Console
 from .menu import Menu
 from .menu_option import MenuOption
+from .path_text import TerminalPathBatch
 from .paths import Paths
 
 
@@ -20,6 +22,36 @@ class RangeParity(StrEnum):
 
     ODD = "odd"
     EVEN = "even"
+
+
+class _PathExpansionChoice:
+    """Remember how to handle existing names that also expand, for one input batch."""
+
+    def __init__(self, *, batch: bool = False) -> None:
+        self._batch = batch
+        self._literal: bool | None = None
+
+    def prefer_literal(self, path: str, expansion: str) -> bool:
+        """Only apply the choice where an existing path would be replaced."""
+        if not os.path.lexists(path):
+            return False
+        if not expansion:
+            return True
+        if self._literal is None:
+            if not Console.has_interactive_input():
+                self._literal = True
+                return True
+            print(f"{FLYellow}Existing path:{CRst} {FGray}{path}{CRst}")
+            print(f"{FLYellow}Expansion:{CRst} {FGray}{expansion}{CRst}")
+            self._literal = Input._select_path_action(
+                [
+                    MenuOption(["L", "LITERAL"], "Use the existing path", "literal"),
+                    MenuOption(["E", "EXPAND"], "Expand", "expand"),
+                ],
+                prompt="Choose for all expansion conflicts in this list" if self._batch else "Choose a path",
+                default_key="L",
+            ) == "literal"
+        return self._literal
 
 
 class Input:
@@ -144,6 +176,7 @@ class Input:
         transform: typing.Optional[typing.Callable[[str], str]] = None,
         separator: None = None,
         deduplicate: bool = False,
+        strip: bool = True,
     ) -> str: ...
 
     @typing.overload
@@ -165,6 +198,7 @@ class Input:
         transform: typing.Optional[typing.Callable[[str], str]] = None,
         separator: typing.Optional[str] = None,
         deduplicate: bool = False,
+        strip: bool = True,
     ) -> typing.Union[str, list[str]]:
         """Prompt for text, optionally splitting it into a list.
 
@@ -178,6 +212,9 @@ class Input:
                 return behavior.
             deduplicate: Remove duplicate items while preserving input order.
                 Only applies when *separator* is set.
+            strip: Trim a single text value before transforming it. Set False
+                when the parser needs escaped whitespace. Blank input still
+                selects the default.
 
         Returns:
             The user's input (or *default* if empty), either as a string or a
@@ -186,7 +223,12 @@ class Input:
         if separator == "":
             raise ValueError("separator cannot be empty")
 
-        value = input(prompt_text).strip() or default
+        raw = input(prompt_text)
+        value = raw.strip()
+        if not value:
+            value = default
+        elif not strip:
+            value = raw
         if separator is None:
             return transform(value) if transform is not None else value
 
@@ -824,15 +866,24 @@ class Input:
             user_path = Input.prompt(
                 f"{FLYellow}{prompt}{default_hint}: {CRst}",
                 default=default_path,
+                strip=False,
             )
-            if user_path:
-                break
-            print(f"{FLRed}Input is required.{CRst}")
-        return Input._normalize_path(
-            user_path,
-            base_dir=os.path.dirname(default_path) or ".",
-            expand_env_vars=expand_env_vars,
-        )
+            paths = Input._decode_path_input(
+                [user_path], single=True, interactive=Console.has_interactive_input(),
+            )
+            if paths is None:
+                continue
+            if not paths:
+                print(f"{FLRed}Input is required.{CRst}")
+                continue
+            try:
+                return Input._normalize_path(
+                    paths[0],
+                    base_dir=os.path.dirname(default_path) or ".",
+                    expand_env_vars=expand_env_vars,
+                )
+            except ValueError as exc:
+                print(f"{FLRed}Invalid path: {exc}{CRst}")
 
     @staticmethod
     def _normalize_path(
@@ -840,11 +891,16 @@ class Input:
         *,
         base_dir: str,
         expand_env_vars: bool,
+        expansion_choice: _PathExpansionChoice | None = None,
     ) -> str:
-        """Normalize one path without checking its existence or type."""
-        normalized = os.path.expanduser(path.strip("'\""))
-        if expand_env_vars:
-            normalized = Paths.resolve_vars(normalized)
+        """Resolve a decoded path, checking for a literal name only if expansion changes it."""
+        normalized = Paths.resolve_vars(path) if expand_env_vars else os.path.expanduser(path)
+        if normalized != path:
+            literal = path if os.path.dirname(path) else os.path.join(base_dir, path)
+            if (expansion_choice or _PathExpansionChoice()).prefer_literal(literal, normalized):
+                return os.path.abspath(literal)
+        if not normalized:
+            raise ValueError(f"Path expands to an empty string: {path!r}")
         if os.path.dirname(normalized) == "":
             normalized = os.path.join(base_dir, normalized)
         return os.path.abspath(normalized)
@@ -884,6 +940,7 @@ class Input:
         *,
         prompt: str,
         default_key: str,
+        inline: bool = True,
     ) -> str:
         """Display a path-resolution action menu and return its action value."""
         action = Menu.select(
@@ -891,7 +948,7 @@ class Input:
             prompt=prompt,
             required=True,
             default_key=default_key,
-            inline=True,
+            inline=inline,
             separator=False,
         )
         if not isinstance(action, str):
@@ -1018,7 +1075,7 @@ class Input:
         prompt: str           = "Enter input path",
         path_type: str        = "file",  # ``"file"``, ``"dir"``, ``"link"``, or ``"any"`` (only checks existence)
         expand_env_vars: bool = True,    # whether to expand environment variables in the input path, use ``$VAR``/``${VAR}``/``%VAR%`` syntax
-        validate_exists: bool = True    # whether to check that the path exists; if False, accepts any path without validation
+        validate_exists: bool = True,
     ) -> str:
         """Interactive input path resolution with existence and type validation.
 
@@ -1028,8 +1085,7 @@ class Input:
             path_type: ``"file"``, ``"dir"``, ``"link"``, or ``"any"`` (only checks existence).
             expand_env_vars: If True (default), expand ``$VAR``/``${VAR}``,
                         ``%VAR%``, ``$ENV:VAR`` and ``${ENV:VAR}`` variables.
-            validate_exists: If True (default), check path existence and type.
-                             If False, accept any path including non-existing ones.
+            validate_exists: Check existence and type. Path syntax is always validated.
 
         Returns the final absolute path, or calls ``sys.exit(0)`` if the user chooses to quit.
         """
@@ -1077,53 +1133,136 @@ class Input:
 
 
     @staticmethod
-    def resolve_input_paths_multi(
-        prompt_text: str    = "Enter paths (one per line)",
-        path_type: str      = "any",  # `file`, `dir`, `link`, or `any`
-        expand_env_vars: bool = True,   # whether to expand environment variables in the input paths, use `$VAR` `${VAR}` `%VAR%` syntax
-        validate_exists: bool = True, # whether to check that each path exists and matches the specified type; if False, accepts any paths without validation
-        glob: bool          = False   # whether to expand glob patterns (`*` `?` `[abc]`) in the input paths; when True, patterns with no matches are kept as-is, and matched paths are validated individually
-    ) -> list[str]:
-        """Read multiple paths interactively from stdin (EOF-terminated).
+    def _read_path_fields(prompt_text: str) -> list[str]:
+        """Ask once about ambiguous lines and retry syntax errors before filesystem work."""
+        interactive = Console.has_interactive_input()
+        if interactive:
+            prompt_text += "\nYou can also drop paths together. Quote paths that contain spaces."
+        while True:
+            # str.splitlines() also splits on characters valid inside filenames.
+            text = Input.read_stdin_multiline(prompt_text, raw=True, strip_trailing_newline=False)
+            lines = re.split(r"\r\n?|\n", text)
+            paths = Input._decode_path_input(lines, single=False, interactive=interactive)
+            if paths is not None:
+                return paths
+            print(f"{FLYellow}Please enter the path list again.{CRst}")
 
-        - De-duplicates input
-        - Expands glob patterns (``*``/``?``/``[abc]``) when *glob* is True
-        - Validates each path (existence + type) unless *validate_exists* is False
-        - For non-existing or wrong-type paths, prompts to keep or drop each one
-        - Prints the final count of accepted paths
-        - Exits with ``sys.exit(1)`` if no paths remain
-        - Returns list of absolute paths
+    @staticmethod
+    def _decode_path_input(lines: list[str], *, single: bool, interactive: bool) -> list[str] | None:
+        """Resolve the input format before filesystem work. None asks the reader to retry."""
+        batch = TerminalPathBatch(lines, platform=sys.platform, allow_split=interactive and not single)
+        while True:
+            choice = Input._choose_path_format(batch) if interactive and batch.ambiguous_count else "single"
+            if choice == "retry":
+                return None
+            split = choice in ("multiple", "multiple_literal")
+            try:
+                return batch.decode(
+                    split_ambiguous=split,
+                    decode_escapes=choice not in ("literal", "multiple_literal"),
+                )
+            except ValueError as exc:
+                print(f"{FLRed}{exc}{CRst}")
+                if single:
+                    return None
+                if not interactive:
+                    sys.exit(1)
+                if not batch.has_separators:
+                    return None
+                # Escape decoding cannot repair malformed quotes or drive syntax.
+                # Offer the same text again only if changing the split can help.
+                try:
+                    batch.decode(split_ambiguous=not split)
+                except ValueError:
+                    return None
+
+    @staticmethod
+    def _choose_path_format(batch: TerminalPathBatch) -> str:
+        """Apply one choice to all ambiguous lines without discarding the input."""
+        count = batch.ambiguous_count
+        target = "one ambiguous line" if count == 1 else f"{count} ambiguous lines"
+        if batch.has_separators:
+            default = "M" if batch.prefer_multiple else "S"
+            suffix = ", decode escapes" if batch.has_escapes else ""
+            split_label = "Split on unquoted spaces or tabs"
+            if batch.has_escapes:
+                split_label = "Split outside quotes and escapes"
+            options = [
+                MenuOption(["S", "SINGLE", "1"], "One path per line" + suffix, "single"),
+                MenuOption(["M", "MULTIPLE", "2"], split_label + suffix, "multiple"),
+            ]
+            if batch.has_escapes:
+                options.extend([
+                    MenuOption(["L", "LITERAL"], "One path per line, keep backslashes", "literal"),
+                    MenuOption(["B"], split_label + ", keep backslashes", "multiple_literal"),
+                ])
+        else:
+            default = "E"
+            options = [
+                MenuOption(["E", "ESCAPES"], "Decode backslash escapes", "single"),
+                MenuOption(["L", "LITERAL"], "Keep backslashes", "literal"),
+            ]
+        options.append(MenuOption(["R", "RETRY"], "Re-enter", "retry"))
+        return Input._select_path_action(
+            options,
+            prompt=f"Choose a format for {target}",
+            default_key=default,
+            inline=not batch.has_separators,
+        )
+
+    @staticmethod
+    def resolve_input_paths_multi(
+        prompt_text: str = "Enter paths (one per line)",
+        path_type: str = "any",
+        expand_env_vars: bool = True,
+        validate_exists: bool = True,
+        glob: bool = False,
+    ) -> list[str]:
+        """Read paths until EOF and return distinct absolute paths in input order.
+
+        Terminal input accepts one or more paths per line. One choice applies
+        to all ambiguous lines. Redirected input expects one path per line.
+        Prompt to keep or drop missing or wrong-type paths when validating.
+        Exit with status 1 for malformed redirected input or no accepted paths.
 
         Args:
             prompt_text: Description of what to enter.
             path_type: ``"file"``, ``"dir"``, ``"link"``, or ``"any"``.
             expand_env_vars: If True (default), expand ``$VAR``/``${VAR}``,
                 ``%VAR%``, ``$ENV:VAR`` and ``${ENV:VAR}`` variables.
-            validate_exists: If True (default), check path existence and type.
-                If False, accept any path including non-existing ones.
+            validate_exists: Check existence and type. Path syntax is always validated.
             glob: If True, expand wildcard patterns (``*``/``?``/``[abc]``).
                 Patterns with no matches are kept as-is.
         """
-        paths = Input.read_stdin_multiline(prompt_text)
+        paths = Input._read_path_fields(prompt_text)
         if not paths:
             print(f"{FLRed}No paths provided.{CRst}")
             sys.exit(1)
 
         accepted: list[str] = []
         processed: set[str] = set()
-        for raw_path in dict.fromkeys(paths):
-            normalized = Input._normalize_path(
-                raw_path,
-                base_dir=os.getcwd(),
-                expand_env_vars=expand_env_vars,
-            )
-
+        base_dir = os.getcwd()
+        expansion_choice = _PathExpansionChoice(batch=True)
+        for path_text in dict.fromkeys(paths):
+            try:
+                normalized = Input._normalize_path(
+                    path_text,
+                    base_dir=base_dir,
+                    expand_env_vars=expand_env_vars,
+                    expansion_choice=expansion_choice,
+                )
+            except ValueError as exc:
+                print(f"{FLRed}{exc}{CRst}")
+                sys.exit(1)
             candidates = [normalized]
             if glob and glob_module.has_magic(normalized):
-                candidates = sorted(glob_module.glob(normalized)) or candidates
+                matches = sorted(glob_module.iglob(normalized))
+                if matches and matches != candidates:
+                    description = matches[0] if len(matches) == 1 else f"{len(matches)} matches, including {matches[0]}"
+                    if not expansion_choice.prefer_literal(normalized, description):
+                        candidates = matches
 
             for path in candidates:
-                path = os.path.abspath(path)
                 if path in processed:
                     continue
                 processed.add(path)
@@ -1146,6 +1285,8 @@ class Input:
                         f"was expected: {FGray}{path}{CRst}"
                     )
 
+                if not Console.has_interactive_input():
+                    sys.exit(1)
                 action = Input._select_path_action(
                     [
                         MenuOption(["K", "KEEP"], "Keep", "keep", FLGreen),

@@ -79,27 +79,29 @@ def main() -> int:
         answer = input(f"{FLYellow}Delete {scope}? (y/N): {CRst}")
         if answer.strip().lower() == "y":
             remove = remove_scanned_link if args.delete_all else remove_broken_link
-            failed = False
-            for link in deletions:
+            failed = 0
+            for link in Progress.track(deletions, "Removing links", "link", label=lambda item: item.path):
                 try:
                     remove(link)
-                    print(f"  {FLGreen}Deleted link:{CRst} {link.path}")
                 except OSError as exc:
-                    failed = True
-                    print(f"  {FLRed}Failed to remove:{CRst} {link.path}. Error: {exc}")
+                    failed += 1
+                    Progress.write(f"  {FLRed}Failed to remove:{CRst} {link.path}. Error: {exc}")
+            print(f"{FLGreen}Deleted {len(deletions) - failed} of {len(deletions)} links.{CRst}")
             if args.delete_all:
-                return int(failed)
+                return int(bool(failed))
         if args.delete_all:
             return 0
     if repairable:
         answer = input(f"{FLYellow}Found {len(repairable)} symlinks pointing to directories. Convert them to symlinkd? (y/n): {CRst}")
         if answer.strip().lower() == "y":
-            for link in repairable:
+            repaired = 0
+            for link in Progress.track(repairable, "Repairing links", "link", label=lambda item: item.path):
                 try:
                     repair_directory_link(link)
-                    print(f"  {FLGreen}Fixed to symlinkd:{CRst} {link.path} -> {link.target}")
+                    repaired += 1
                 except OSError as exc:
-                    print(f"  {FLRed}Failed to convert:{CRst} {link.path}. Error: {exc}")
+                    Progress.write(f"  {FLRed}Failed to convert:{CRst} {link.path}. Error: {exc}")
+            print(f"{FLGreen}Repaired {repaired} of {len(repairable)} links.{CRst}")
     return 0
 
 

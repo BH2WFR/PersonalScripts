@@ -3,11 +3,13 @@
 import argparse
 import datetime
 import os
+import re
 import sys
 import typing
 
 from .ansi import *
 
+_SGR = re.compile(r"\x1b\[[0-9;]*m")
 _ENABLE_PROCESSED_OUTPUT = 0x0001
 _ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
 
@@ -175,6 +177,16 @@ class Console:
         return w
 
     @staticmethod
+    def display_rows(text: str, columns: int) -> int:
+        """Count terminal rows occupied by colored text, including soft wraps.
+
+        Exclude the newline printed after the text. Blank lines occupy one row.
+        """
+        columns = max(1, columns)
+        return sum(max(1, (Console.display_width(line) + columns - 1) // columns)
+                   for line in _SGR.sub("", text).split("\n"))
+
+    @staticmethod
     def print_banner(title: str, width: int = 60, color_ansi_esc: typing.Optional[str] = f"{FLYellow}") -> None:
         """Print *title* centered inside a double-line box-drawing banner.
 
@@ -220,10 +232,10 @@ class Console:
         print(f"{' ' * indent}{color_ansi_esc}{'─' * width}{CRst}")
 
     @staticmethod
-    def print_error_and_exit(msg: str, code: int = 1) -> None:
+    def print_error_and_exit(msg: str, code: int = 1) -> typing.NoReturn:
         """Print a red error message and call ``exit(code)``."""
         print(f"{FLRed}Error: {msg}{CRst}")
-        exit(code)
+        raise SystemExit(code)
 
     @staticmethod
     def print_keyboard_interrupt_message_and_exit(key : str = "Ctrl+C") -> None:

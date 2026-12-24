@@ -49,7 +49,7 @@ def _print_help() -> None:
 def _build_ebook_cmd(gs_binary: str, input_path: Path, output_path: Path) -> list[str]:
     """Build the Ghostscript command line for Ebook compression."""
     return [
-        gs_binary, "-sDEVICE=pdfwrite",
+        gs_binary, "-q", "-sDEVICE=pdfwrite",
         "-dCompatibilityLevel=1.4",
         "-dPDFSETTINGS=/ebook",
         "-dNOPAUSE", "-dBATCH", "-dSAFER",
@@ -95,7 +95,7 @@ def _build_custom_cmd(gs_binary: str, input_path: Path, output_path: Path) -> li
     ))
     print()
     return [
-        gs_binary, "-sDEVICE=pdfwrite",
+        gs_binary, "-q", "-sDEVICE=pdfwrite",
         "-dCompatibilityLevel=1.4",
         "-dNOPAUSE", "-dBATCH", "-dSAFER",
         "-dDetectDuplicateImages=true",
@@ -135,15 +135,21 @@ def _compress_document(
         compressed = Path(folder) / "compressed.pdf"
         Pdf.save_new(document, prepared, compact=False)
         cmd = build_command(gs_binary, prepared, compressed)
-        print(f"\n{FGray}Running:{CRst} {' '.join(cmd)}\n")
-        subprocess.run(cmd, check=True)
-        with Pdf.open_document(compressed, interactive=False) as (result, _):
-            if output_path.exists() and output_path.samefile(input_path):
-                if not overwrite or release_source is None:
-                    raise FileExistsError(f"Source overwrite requires confirmation: {input_path}")
-                release_source()
-                output_path = output_path.resolve()
-            Pdf.save_new(result, output_path, overwrite=overwrite)
+        with Progress("Compressing PDF", "stage", 3) as progress:
+            progress.status("Ghostscript")
+            subprocess.run(cmd, check=True)
+            progress.update()
+            progress.status("Validating", force=True)
+            with Pdf.open_document(compressed, interactive=False) as (result, _):
+                progress.update()
+                progress.status("Saving", force=True)
+                if output_path.exists() and output_path.samefile(input_path):
+                    if not overwrite or release_source is None:
+                        raise FileExistsError(f"Source overwrite requires confirmation: {input_path}")
+                    release_source()
+                    output_path = output_path.resolve()
+                Pdf.save_new(result, output_path, overwrite=overwrite)
+                progress.update()
     out_size = output_path.stat().st_size
     ratio = (1 - out_size / in_size) * 100 if in_size > 0 else 0
     print(f"\n{FLGreen}Compressed successfully.{CRst}")

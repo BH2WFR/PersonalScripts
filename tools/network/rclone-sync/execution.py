@@ -13,7 +13,6 @@ from . import endpoints as endpoint_ops
 from . import models
 from . import rclone as backend
 from . import schema as schema_ops
-from . import ui as terminal
 from utils import *
 
 
@@ -23,6 +22,7 @@ def _notify(title: str, body: str) -> None:
 
 def _run_task_command(
     task: schema_ops.SyncTask, cmd: list[str], rclone_exe: str, direction: str,
+    *, progress: Progress | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Validate volume identity and file endpoints immediately before a command.
 
@@ -31,6 +31,7 @@ def _run_task_command(
         cmd: Transfer/check command, optionally containing --dry-run.
         rclone_exe: Executable for endpoint metadata checks.
         direction: Selected push/pull direction.
+        progress: Active path-pair bar for transfer statistics.
 
     Returns:
         Rclone's result, or exit code 1 without execution if validation fails.
@@ -46,9 +47,9 @@ def _run_task_command(
         endpoint_ops._validate_volume_endpoints(task, direction)
         backend._validate_file_endpoints(task, rclone_exe, direction)
     except ValueError as exc:
-        print(f"{FLRed}{exc}{CRst}")
+        Progress.write(f"{FLRed}{exc}{CRst}")
         return subprocess.CompletedProcess(cmd, 1)
-    return backend._run_interruptible(cmd)
+    return backend._run_interruptible(cmd, progress=progress)
 
 
 def _run_path_batch(
@@ -75,44 +76,47 @@ def _run_path_batch(
         OperationCancelled: User cancellation; remaining pairs are not started.
 
     Side effects:
-        Prints numbered progress and executes rclone sequentially; successful
+        Tracks path pairs and executes rclone sequentially; successful
         earlier transfers are not rolled back when a later pair fails.
     """
-    for index in range(start, len(tasks)):
-        task, command = tasks[index], commands[index]
-        print(f"\n{FLCyan}[{index + 1}/{len(tasks)}]{CRst} {FLYellow}{task.name}{CRst}")
-        try:
-            if precheck and not dry_run and task.mode in models._DIRECTIONAL_MODES and task.check_before_sync:
-                endpoint_ops._validate_volume_endpoints(task, direction)
-                print(f"{FLCyan}Running pre-sync check...{CRst}")
-                check_cmd = backend.to_check_command(task, rclone_exe, direction=direction)
-                terminal._print_cmd(check_cmd, f"[{index + 1}/{len(tasks)}] Pre-sync")
-                result = backend._run_interruptible(check_cmd)
-                if result.returncode != 0:
-                    print(f"{FLYellow}  -> Pre-sync check reported differences or an error.{CRst}")
-                    if task.stop_on_check_failure:
-                        print(f"{FLRed}  -> Stopped because stop-on-check-failure is enabled.{CRst}")
-                        return result.returncode, index
-                terminal._print_cmd(command, f"[{index + 1}/{len(tasks)}]")
-            run_command = [*command, "--dry-run"] if dry_run else command
-            result = _run_task_command(task, run_command, rclone_exe, direction)
-        except (OSError, ValueError) as exc:
-            print(f"{FLRed}Could not execute pair [{index + 1}/{len(tasks)}]: {exc}{CRst}")
-            return 1, index
-        if result.returncode != 0:
-            print(f"{FLRed}Pair [{index + 1}/{len(tasks)}] failed; remaining pairs were not started.{CRst}")
-            return result.returncode, index
-        if not dry_run:
-            # Initialization belongs to each pair, including pairs completed on retry.
-            commands[index] = [arg for arg in command if arg != "--resync"]
-            _, destination = backend.source_dest(task, direction)
-            if precheck and task.mode in models._DIRECTIONAL_MODES and task.links and os.path.exists(destination):
-                try:
+    with Progress("Dry run" if dry_run else "Running", "pair", len(tasks), initial=start,
+                  enabled=bool(tasks and tasks[0].progress)) as progress:
+        for index in range(start, len(tasks)):
+            task, command = tasks[index], commands[index]
+            progress.status(task.name)
+            try:
+                if precheck and not dry_run and task.mode in models._DIRECTIONAL_MODES and task.check_before_sync:
                     endpoint_ops._validate_volume_endpoints(task, direction)
-                except ValueError as exc:
-                    print(f"{FLRed}{exc}{CRst}")
-                    return 1, index
-                _fix_windows_symlinkd(destination)
+                    progress.status(f"Checking {task.name}", force=True)
+                    check_cmd = backend.to_check_command(task, rclone_exe, direction=direction)
+                    with Progress.external_output():
+                        result = backend._run_interruptible(check_cmd)
+                    if result.returncode != 0:
+                        Progress.write(f"{FLYellow}  -> Pre-sync check reported differences or an error.{CRst}")
+                        if task.stop_on_check_failure:
+                            Progress.write(f"{FLRed}  -> Stopped because stop-on-check-failure is enabled.{CRst}")
+                            return result.returncode, index
+                    progress.status(task.name, force=True)
+                run_command = [*command, "--dry-run"] if dry_run else command
+                result = _run_task_command(task, run_command, rclone_exe, direction, progress=progress)
+            except (OSError, ValueError) as exc:
+                Progress.write(f"{FLRed}Could not execute pair [{index + 1}/{len(tasks)}]: {exc}{CRst}")
+                return 1, index
+            if result.returncode != 0:
+                Progress.write(f"{FLRed}Pair [{index + 1}/{len(tasks)}] failed; remaining pairs were not started.{CRst}")
+                return result.returncode, index
+            if not dry_run:
+                # Initialization belongs to each pair, including pairs completed on retry.
+                commands[index] = [arg for arg in command if arg != "--resync"]
+                _, destination = backend.source_dest(task, direction)
+                if precheck and task.mode in models._DIRECTIONAL_MODES and task.links and os.path.exists(destination):
+                    try:
+                        endpoint_ops._validate_volume_endpoints(task, direction)
+                    except ValueError as exc:
+                        Progress.write(f"{FLRed}{exc}{CRst}")
+                        return 1, index
+                    _fix_windows_symlinkd(destination)
+            progress.update()
     return 0, len(tasks)
 
 
@@ -148,4 +152,4 @@ def _fix_windows_symlinkd(local_path: str) -> None:
             except OSError:
                 pass
     if count:
-        print(f"{FLYellow}  -> Fixed {count} broken symlinkd entries{CRst}")
+        Progress.write(f"{FLYellow}  -> Fixed {count} broken symlinkd entries{CRst}")

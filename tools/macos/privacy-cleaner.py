@@ -93,20 +93,12 @@ def delete_plist_keys(domain: str, keys: list[str]) -> None:
         run(["defaults", "delete", domain, key])
 
 
-def step(text: str) -> None:
-    print(f"  {FLCyan}[*]{CRst} {text}")
-
-
-def ok_msg() -> None:
-    print(f"      {FLGreen}OK{CRst}")
-
-
 def skip_msg(reason: str) -> None:
-    print(f"      {FGray}SKIP{CRst} {reason}")
+    Progress.write(f"      {FGray}SKIP{CRst} {reason}")
 
 
 def warn_msg(text: str) -> None:
-    print(f"  {FLYellow}[!]{CRst} {text}")
+    Progress.write(f"  {FLYellow}[!]{CRst} {text}")
 
 
 def err_msg(text: str) -> None:
@@ -116,9 +108,10 @@ def err_msg(text: str) -> None:
 def prompt_yes_no(prompt: str, *, default: bool = False) -> bool:
     suffix = "Y/n" if default else "y/N"
     try:
-        reply = input(f"{prompt} ({suffix}) ").strip().lower()
+        with Progress.external_output():
+            reply = input(f"{prompt} ({suffix}) ").strip().lower()
     except EOFError:
-        print()
+        Progress.write("")
         return False
     if not reply:
         return default
@@ -455,8 +448,7 @@ def main() -> None:
 
     start_time = time.time()
 
-    if not args.skip_recent and confirm_section(args, "Section 1: recent items / Finder / shell history"):
-        step("Section 1: Recent items / Finder state / shell history")
+    def recent() -> None:
         clear_recent_items()
         clear_finder_state()
         clear_shell_history()
@@ -464,10 +456,8 @@ def main() -> None:
         clear_notification_center()
         clear_dock_recent_apps()
         clear_ds_store_traces()
-        ok_msg()
 
-    if not args.skip_caches and confirm_section(args, "Section 2: caches / temp files"):
-        step("Section 2: Caches / temp files")
+    def caches() -> None:
         clear_caches()
         clear_temp_files()
         clear_quicklook_cache()
@@ -477,10 +467,8 @@ def main() -> None:
             clear_homebrew_cache()
         else:
             skip_msg("Homebrew cache")
-        ok_msg()
 
-    if not args.skip_browsers and confirm_section(args, "Section 3: browser data"):
-        step("Section 3: Browser data")
+    def browsers() -> None:
         warn_msg(
             "Browser cleanup target: "
             f"{FGray}Safari{CRst}, {FGray}Chrome{CRst}, {FGray}Edge{CRst}, "
@@ -489,10 +477,8 @@ def main() -> None:
         )
         clear_safari()
         clear_chromium_browsers()
-        ok_msg()
 
-    if not args.skip_system and confirm_section(args, "Section 4: system traces"):
-        step("Section 4: System traces")
+    def system() -> None:
         if System.is_elevated():
             clear_dns_cache()
             clear_event_logs()
@@ -505,10 +491,8 @@ def main() -> None:
             clear_launch_services_db()
         else:
             skip_msg("LaunchServices reset")
-        ok_msg()
 
-    if not args.skip_apps and confirm_section(args, "Section 5: application MRU / developer traces"):
-        step("Section 5: Application MRU / developer traces")
+    def apps() -> None:
         clear_app_mru()
         clear_clipboard()
         if args.force or prompt_yes_no(f"{FLYellow}Also clear Xcode derived data and simulator caches?{CRst}"):
@@ -519,7 +503,19 @@ def main() -> None:
             clear_python_pycache()
         else:
             skip_msg("Python cache files")
-        ok_msg()
+
+    sections = [
+        (args.skip_recent, "Section 1: recent items / Finder / shell history", recent),
+        (args.skip_caches, "Section 2: caches / temp files", caches),
+        (args.skip_browsers, "Section 3: browser data", browsers),
+        (args.skip_system, "Section 4: system traces", system),
+        (args.skip_apps, "Section 5: application MRU / developer traces", apps),
+    ]
+    for _, title, clean in Progress.track(
+        [section for section in sections if not section[0]], "Cleanup", "section", label=lambda item: item[1],
+    ):
+        if confirm_section(args, title):
+            clean()
 
     elapsed = time.time() - start_time
     print()

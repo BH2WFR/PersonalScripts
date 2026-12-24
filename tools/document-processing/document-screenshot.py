@@ -15,8 +15,8 @@ from utils import *  # noqa: E402
 
 HELP = f"""{FLYellow}DOCUMENT SCREENSHOT{CRst}
 
-Automatically turn document pages and save screenshots of a selected screen region. Circumventing copyright
-protections or infringing copyright is not welcomed;
+Automatically turn document pages and save screenshots of a selected screen region.
+Respect copyright and access restrictions.
 
 {FLYellow}Requirements:{CRst}
   mss, pynput, Pillow; Windows, macOS or Linux X11 desktop.
@@ -79,7 +79,6 @@ def main() -> int:
         def on_press(key: typing.Any) -> None:
             nonlocal listener
             if key == stop_key:
-                print(f"\n{FLRed}[STOP] F9 detected, stopping capture...{CRst}")
                 stop_event.set()
                 if listener is not None:
                     listener.stop()
@@ -303,33 +302,33 @@ def main() -> int:
 
     captured_count = 0
     try:
-        for i in range(Config.capture_count):
-        # for i in range(1):
-            # start_time = time.time()
-            if stop_event.is_set():
-                break
-
-            with create_mss() as sct:
-                # monitor = sct.monitors[Config.monitor_index]
-                region = {
-                    "left": Region.left,
-                    "top": Region.top,
-                    "width": Region.width,
-                    "height": Region.height,
-                }
-                img = sct.grab(region)
-                path = os.path.join(Config.output_dir, f"screenshot_{i+1}.png")
-                img_pil = Image.frombytes("RGB", img.size, img.rgb)
-                img_processed = image_color_processing(img_pil, Config.compression_mode)
-                img_processed.save(path, optimize=True, compress_level=Config.compression_level)
-
-            captured_count += 1
-            print(f"  idx: {FLYellow}{i+1}{CRst}/{Config.capture_count}, saved to: {FLGreen}{path}{CRst}")
-
-            if i < (Config.capture_count - 1) and not stop_event.is_set():
-                if not interrupted_sleep(Config.capture_interval_s):
+        with Progress("Capturing", "image", Config.capture_count) as progress:
+            for i in range(Config.capture_count):
+                if stop_event.is_set():
                     break
-                click_and_send_pagedown(Region.center_x, Region.center_y, Config.sleep_time_ms / 1000)
+
+                with create_mss() as sct:
+                    # monitor = sct.monitors[Config.monitor_index]
+                    region = {
+                        "left": Region.left,
+                        "top": Region.top,
+                        "width": Region.width,
+                        "height": Region.height,
+                    }
+                    img = sct.grab(region)
+                    path = os.path.join(Config.output_dir, f"screenshot_{i+1}.png")
+                    img_pil = Image.frombytes("RGB", img.size, img.rgb)
+                    img_processed = image_color_processing(img_pil, Config.compression_mode)
+                    img_processed.save(path, optimize=True, compress_level=Config.compression_level)
+
+                captured_count += 1
+                progress.status(os.path.basename(path))
+                progress.update()
+
+                if i < (Config.capture_count - 1) and not stop_event.is_set():
+                    if not interrupted_sleep(Config.capture_interval_s):
+                        break
+                    click_and_send_pagedown(Region.center_x, Region.center_y, Config.sleep_time_ms / 1000)
     finally:
         stop_listener.stop()
 

@@ -81,25 +81,28 @@ def main() -> int:
     #* 开始裁剪
     succeedCnt : int = 0
     failedCnt : int = 0
-    for input_filepath in INPUT_PATHS:
-        output_filename_splitted = os.path.splitext(os.path.basename(input_filepath))
-        output_filename = f"{output_filename_splitted[0]}{output_filename_splitted[1]}" #* 新文件名
-        output_path = os.path.join(output_dir, os.path.basename(input_filepath))
-        cmd = f'ffmpeg -ss {start_time} -to {end_time} -i "{input_filepath}" '
-        if(not is_change_codec):
-            cmd += f' -c copy '
-        cmd += f'"{output_path}" '
-        print(f"{FLYellow}Executing command:{CRst} {cmd}\n")
+    with Progress("Trimming", "video", len(INPUT_PATHS)) as progress:
+        for input_filepath in INPUT_PATHS:
+            name = os.path.basename(input_filepath)
+            output_path = os.path.join(output_dir, name)
+            cmd = ["ffmpeg", "-hide_banner", "-ss", start_time, "-to", end_time, "-i", input_filepath]
+            if not is_change_codec:
+                cmd += ["-c", "copy"]
+            if os.path.exists(output_path):
+                # Keep FFmpeg's overwrite prompt visible and interactive.
+                progress.clear()
+                res = subprocess.run([*cmd, "-loglevel", "error", "-nostats", output_path]).returncode
+            else:
+                progress.status(name)
+                res = progress.run([*cmd, output_path])
+            if res != 0:
+                Progress.write(f"{FLRed}Conversion failed: {input_filepath}{CRst}")
+                failedCnt += 1
+            else:
+                succeedCnt += 1
+            progress.update()
 
-        res = os.system(cmd)
-        if(res != 0):
-            print(f"{FLRed}Conversion failed. {CRst}\n")
-            failedCnt += 1
-        else:
-            print(f"{FLGreen}Conversion succeeded. Output file: {output_path}{CRst}\n")
-            succeedCnt += 1
-
-
+    print(f"{FLGreen}Output directory:{CRst} {FGray}{output_dir}{CRst}")
     print(f"{FLGreen}All conversions completed.{CRst} {FLGreen}Succeed: {succeedCnt}{CRst}, {FLRed}Failed: {failedCnt}{CRst}, {FLYellow}Total: {len(INPUT_PATHS)}{CRst}\n")
     return 0
 

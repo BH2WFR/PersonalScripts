@@ -1,6 +1,6 @@
-"""Lexical conversions for a single pasted path, independent of the host OS."""
+"""Lexical operations on pasted paths, independent of the host OS."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 import os
 import ntpath
 import posixpath
@@ -19,6 +19,17 @@ DIRECTORY_VARIABLES = (
     "PUBLIC", "OneDrive", "OneDriveConsumer", "OneDriveCommercial", "TEMP", "TMP", "HOME",
 )
 _DRIVE = re.compile(r"^[A-Za-z]:")
+# GLib/KShell and shlex.quote respectively close a single-quoted segment,
+# insert one literal apostrophe, then resume the quoted path.
+_APOSTROPHE = re.compile(r"""'\\''|'"'"'""")
+_SINGLE_QUOTED = rf"""'[^'"]*(?:(?:{_APOSTROPHE.pattern})[^'"]*)*'"""
+_QUOTED_FIELD = re.compile(rf"""(?:"[^"]*"|{_SINGLE_QUOTED})(?=[ \t]|$)""")
+_PATH_FIELD = re.compile(_QUOTED_FIELD.pattern + r"|[^ \t]+")
+# Terminals can escape shell punctuation as well as whitespace. Keep ordinary
+# backslashes literal and reserve double quotes for complete path wrappers.
+_ESCAPABLE = "\\ \t!#$%&'()*,:;<=>?[]`{|}~"
+_POSIX_ESCAPE = re.compile(rf"\\[{re.escape(_ESCAPABLE)}]")
+_POSIX_PATH_FIELD = re.compile(_QUOTED_FIELD.pattern + rf"|(?:{_POSIX_ESCAPE.pattern}|[^ \t])+")
 _MSYS_DRIVE = re.compile(r"^/([a-zA-Z])(?:/|$)")
 _VARIABLE = re.compile(
     r"^(?:%([a-z_]\w*)%|\$\{(?:env:)?([a-z_]\w*)\}|\$(?:env:)?([a-z_]\w*))(?=[\\/]|$)",
@@ -26,14 +37,122 @@ _VARIABLE = re.compile(
 )
 
 
-def remove_quotes(line: str, allowed: str = "\"'") -> str:
-    """Peel matching outer pairs. Preserve interior spaces and unmatched input."""
+def remove_quotes(line: str, allowed: str = "\"'", *, recursive: bool = True) -> str:
+    """Peel matching outer pairs, or just one pair when recursive is false."""
     result = line
     while len(candidate := result.strip()) >= 2:
         if candidate[0] != candidate[-1] or candidate[0] not in allowed:
             break
         result = candidate[1:-1]
+        if not recursive:
+            break
     return result
+
+
+def split_terminal_paths(line: str, *, platform: str) -> list[str]:
+    """Split one terminal line into raw path fields, preserving quotes and escapes.
+
+    Only unquoted spaces and tabs can separate paths. On POSIX a backslash
+    protects the following separator. Pass sys.platform for the local terminal.
+    Call decode_terminal_path() after choosing the whole line or its fields.
+    """
+    if platform != "win32" and ("\\ " in line or "\\\t" in line):
+        return _POSIX_PATH_FIELD.findall(line)
+    if '"' in line or "'" in line or "\t" in line:
+        return _PATH_FIELD.findall(line)
+    return list(filter(None, line.split(" ")))
+
+
+def decode_terminal_path(field: str, *, platform: str, decode_escapes: bool = True) -> str:
+    """Decode exactly one path before expanding variables or touching the filesystem.
+
+    Set decode_escapes to False to keep backslashes in unquoted clipboard text.
+    Quoted fields and Windows paths always preserve literal backslashes.
+
+    Raises:
+        ValueError: A quote is misplaced, the path contains a null character,
+            or a Windows path has multiple colons.
+    """
+    if "\0" in field:
+        raise ValueError("A path cannot contain a null character.")
+    field = field.lstrip(" \t")
+    path = field.rstrip(" \t")
+    # A trailing escaped space belongs to the filename. A terminal may append
+    # another (unescaped) space after the last item in a drop.
+    if platform != "win32" and path.endswith("\\") and len(field) > len(path):
+        if (len(path) - len(path.rstrip("\\"))) % 2:
+            path += field[len(path)]
+    if path.startswith(("'", '"')):
+        if not _QUOTED_FIELD.fullmatch(path):
+            raise ValueError("Quotes must surround one complete path.")
+        single_quoted = path.startswith("'")
+        path = remove_quotes(path, recursive=False)
+        if single_quoted and "'" in path:
+            path = _APOSTROPHE.sub("'", path)
+    elif '"' in path or " '" in path or "\t'" in path:
+        raise ValueError("Quotes must surround one complete path.")
+    elif decode_escapes and platform != "win32" and "\\" in path:
+        path = _POSIX_ESCAPE.sub(lambda match: match[0][1], path)
+    if platform == "win32" and path.count(":") > 1:
+        raise ValueError("A Windows path cannot contain more than one colon (:).")
+    return path
+
+
+class TerminalPathBatch:
+    """Classify separators and escapes without changing the original path text.
+
+    Args:
+        lines: Input lines in order, including blank lines for error reporting.
+        platform: The terminal's sys.platform value.
+        allow_split: Set to False for the single-path prompt or redirected input.
+    """
+
+    def __init__(self, lines: Sequence[str], *, platform: str, allow_split: bool = True) -> None:
+        self._lines = lines
+        self._platform = platform
+        self._splits: dict[int, list[str]] = {}
+        self.ambiguous_count = 0
+        self.has_escapes = False
+        self.prefer_multiple = False
+        for index, line in enumerate(lines):
+            fields = None
+            if allow_split and (" " in line or "\t" in line):
+                fields = split_terminal_paths(line, platform=platform)
+            escaped = platform != "win32" and "\\" in line and any(
+                not field.lstrip(" \t").startswith(("'", '"')) and _POSIX_ESCAPE.search(field)
+                for field in fields or (line,)
+            )
+            if escaped:
+                self.has_escapes = True
+            if fields and len(fields) > 1:
+                self._splits[index] = fields
+                if not self.prefer_multiple:
+                    self.prefer_multiple = (
+                        platform == "win32" and line.count(":") > 1
+                        or any(field.startswith(("'", '"')) for field in fields)
+                    )
+            elif not escaped:
+                continue
+            self.ambiguous_count += 1
+
+    @property
+    def has_separators(self) -> bool:
+        """Return whether any line could be split into multiple fields."""
+        return bool(self._splits)
+
+    def decode(self, *, split_ambiguous: bool, decode_escapes: bool = True) -> list[str]:
+        """Decode all nonempty fields in order, raising ValueError with the offending line."""
+        paths: list[str] = []
+        for index, line in enumerate(self._lines):
+            fields = self._splits.get(index) if split_ambiguous else None
+            for field in fields or (line,):
+                try:
+                    path = decode_terminal_path(field, platform=self._platform, decode_escapes=decode_escapes)
+                except ValueError as exc:
+                    raise ValueError(f"Invalid path on line {index + 1}: {exc} ({field!r})") from exc
+                if path:
+                    paths.append(path)
+        return paths
 
 
 def add_quotes(line: str, mark: str) -> str:

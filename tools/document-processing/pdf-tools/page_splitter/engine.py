@@ -239,7 +239,8 @@ def _split_document(
 ) -> tuple[int, int]:
     """Copy/crop pages and remap navigation in memory; return warning counts."""
     has_forms = bool(source.is_form_pdf)
-    with tqdm(total=source.page_count, desc="Splitting pages", unit="page", disable=not progress) as bar:
+    with tqdm(total=source.page_count, desc="Splitting pages", unit="page",
+              disable=None if progress else True, dynamic_ncols=True) as bar:
         for index, pieces in enumerate(plan):
             page = source[index]
             # Reusing a widget across crops makes clipping one copy mutate the next.

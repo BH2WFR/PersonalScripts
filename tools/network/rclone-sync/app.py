@@ -644,13 +644,15 @@ def main(script_dir: str | None = None) -> int:
         else:
             print(f"\n{FLCyan}Checking path modification times...{CRst} {FGray}{cancel_hint}{CRst}")
             try:
-                for index, pair in enumerate(pair_tasks, 1):
-                    print(f"{FLCyan}[{index}/{len(pair_tasks)}]{CRst} {FLYellow}{pair.name}{CRst}")
-                    pair_warnings = terminal._display_path_mtimes(pair, rclone_exe, direction if directional else "")
-                    warnings.extend(
-                        f"[{index}/{len(pair_tasks)}] {warning}" if len(pair_tasks) > 1 else warning
-                        for warning in pair_warnings
-                    )
+                with Progress("Checking times", "pair", len(pair_tasks), enabled=final_task.progress) as progress:
+                    for index, pair in enumerate(pair_tasks, 1):
+                        progress.status(pair.name)
+                        pair_warnings = terminal._display_path_mtimes(pair, rclone_exe, direction if directional else "")
+                        warnings.extend(
+                            f"[{index}/{len(pair_tasks)}] {warning}" if len(pair_tasks) > 1 else warning
+                            for warning in pair_warnings
+                        )
+                        progress.update()
             except backend.OperationCancelled:
                 if cli_auto:
                     return 130

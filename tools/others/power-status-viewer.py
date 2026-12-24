@@ -585,11 +585,28 @@ def key_pressed_posix() -> bool:
     return bool(select.select([sys.stdin], [], [], 0)[0])
 
 
+def _live_frame(report: str, footer: str, columns: int, lines: int) -> str:
+    """Keep repeated frames inside the viewport, reserving a row for the cursor."""
+    frame = f"{report}\n\n{footer}"
+    if Console.display_rows(frame, columns) < lines:
+        return frame
+
+    hint = "More with --once. Press any key to exit."[:max(1, columns - 1)]
+    available = lines - 2
+    visible: list[str] = []
+    for line in report.split("\n"):
+        available -= Console.display_rows(line, columns)
+        if available < 0:
+            break
+        visible.append(line)
+    return "\n".join([*visible, hint])
+
+
 def live_report(verbose: bool, interval: float) -> int:
-    if not sys.stdin.isatty() or not sys.stdout.isatty():
+    if not Console.has_interactive_input() or not Console.enable_ansi_output(sys.stdout):
         return print_report(verbose)
 
-    previous_lines = 0
+    previous_output = ""
     exit_code = 0
     old_settings = None
     use_msvcrt = False
@@ -619,12 +636,14 @@ def live_report(verbose: bool, interval: float) -> int:
                 banner_printed = True
             blink_char = "█" if blink else " "
             blink = not blink
-            output = f"{report}\n\n{FGray}Press any key to exit. Refresh interval: {interval:g}s{CRst} {blink_char}"
-            if previous_lines:
-                print(f"{Cursor.prev_line(previous_lines)}{CEraseDisplayToEnd}", end="")
-            print(output)
-            previous_lines = output.count("\n") + 1
-            sys.stdout.flush()
+            columns, lines = shutil.get_terminal_size()
+            footer = f"{FGray}Press any key to exit. Refresh interval: {interval:g}s{CRst} {blink_char}"
+            output = _live_frame(report, footer, columns, lines)
+            if previous_output:
+                rows = Console.display_rows(previous_output, columns)
+                print(f"{Cursor.prev_line(rows)}{CEraseDisplayToEnd}", end="")
+            print(output, flush=True)
+            previous_output = output
 
             start = time.monotonic()
             while time.monotonic() - start < interval:

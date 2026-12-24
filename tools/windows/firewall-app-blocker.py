@@ -505,6 +505,7 @@ class _ExecutableScanner:
 
     def __init__(self) -> None:
         self._link_policy = _LinkPolicy.ASK
+        self._progress = Progress("Scanning", "dir")
         self._visited_directories: set[tuple[int, int]] = set()
         self._visited_paths: set[str] = set()
         self._executables: dict[str, _ExecutableCandidate] = {}
@@ -521,17 +522,17 @@ class _ExecutableScanner:
             the scan. Directory links are followed only after user approval.
 
         Side effects:
-            Prompts for directory-link traversal decisions and prints skipped
-            links, duplicate directories, and inaccessible paths.
+            Prompts for directory-link traversal decisions and reports inaccessible paths.
         """
-        root_kind = _directory_link_kind(root)
-        if root_kind is not None:
-            target = _resolved_link_target(root)
-            if not self._should_enter_link(root, target, root_kind):
-                return _ScanResult((), ())
-            self._walk(target, Path(root.name or target.name))
-        else:
-            self._walk(root, Path())
+        with self._progress:
+            root_kind = _directory_link_kind(root)
+            if root_kind is not None:
+                target = _resolved_link_target(root)
+                if not self._should_enter_link(root, target, root_kind):
+                    return _ScanResult((), ())
+                self._walk(target, Path(root.name or target.name))
+            else:
+                self._walk(root, Path())
 
         executables = tuple(
             sorted(
@@ -544,20 +545,18 @@ class _ExecutableScanner:
 
     def _should_enter_link(self, link: Path, target: Path, kind: str) -> bool:
         """Apply the current traversal policy to one directory link."""
-        print()
-        print(f"  {FLYellow}Directory link detected:{CRst} {kind}")
-        print(f"  {FLCyan}Link:{CRst}   {FGray}{link}{CRst}")
-        print(f"  {FLCyan}Target:{CRst} {FGray}{target}{CRst}")
         if not target.is_dir():
-            print(f"  {FLRed}Target is missing or is not a directory; ignored.{CRst}")
+            Progress.write(f"  {FLRed}Missing directory link target:{CRst} {link} -> {target}")
             return False
         if self._link_policy is _LinkPolicy.ENTER_ALL:
-            print(f"  {FGray}enter all selected; entering target{CRst}")
             return True
         if self._link_policy is _LinkPolicy.IGNORE_ALL:
-            print(f"  {FGray}ignore all selected; ignored{CRst}")
             return False
 
+        self._progress.clear()
+        print(f"\n  {FLYellow}Directory link detected:{CRst} {kind}")
+        print(f"  {FLCyan}Link:{CRst}   {FGray}{link}{CRst}")
+        print(f"  {FLCyan}Target:{CRst} {FGray}{target}{CRst}")
         selected = cast(
             _LinkDecision,
             Menu.select(
@@ -588,23 +587,23 @@ class _ExecutableScanner:
             actual_directory = Path(os.path.abspath(os.path.realpath(directory)))
             info = actual_directory.stat()
         except OSError as exc:
-            print(f"  {FLRed}Cannot access directory:{CRst} {FGray}{directory}{CRst} ({exc})")
+            Progress.write(f"  {FLRed}Cannot access directory:{CRst} {FGray}{directory}{CRst} ({exc})")
             return
 
         identity = (int(info.st_dev), int(info.st_ino))
         normalized = _normalize_windows_path(actual_directory)
         if identity in self._visited_directories or normalized in self._visited_paths:
-            print(f"  {FGray}duplicate or cyclic directory, skip: {actual_directory}{CRst}")
             return
         self._visited_directories.add(identity)
         self._visited_paths.add(normalized)
         self._included_directories[normalized] = actual_directory
+        self._progress.status(actual_directory.name)
 
         try:
             with os.scandir(actual_directory) as iterator:
                 entries = sorted(iterator, key=lambda item: item.name.casefold())
         except OSError as exc:
-            print(f"  {FLRed}Cannot enumerate directory:{CRst} {FGray}{actual_directory}{CRst} ({exc})")
+            Progress.write(f"  {FLRed}Cannot enumerate directory:{CRst} {FGray}{actual_directory}{CRst} ({exc})")
             return
 
         for entry in entries:
@@ -618,7 +617,6 @@ class _ExecutableScanner:
                         self._walk(target, logical_path)
                     continue
                 if entry.is_symlink():
-                    print(f"  {FGray}file symlink ignored: {entry_path}{CRst}")
                     continue
                 if entry.is_dir(follow_symlinks=False):
                     self._walk(entry_path, logical_path)
@@ -631,7 +629,9 @@ class _ExecutableScanner:
                         _ExecutableCandidate(actual_file, str(logical_path)),
                     )
             except OSError as exc:
-                print(f"  {FLRed}Cannot inspect path:{CRst} {FGray}{entry_path}{CRst} ({exc})")
+                Progress.write(f"  {FLRed}Cannot inspect path:{CRst} {FGray}{entry_path}{CRst} ({exc})")
+
+        self._progress.update()
 
 
 def _confirm_file_symlink(path: Path) -> Optional[Path]:
@@ -774,21 +774,6 @@ def _rule_request(
         program=candidate.path,
         direction=direction,
     )
-
-
-def _matching_full_rule(
-    rules: Sequence[_FirewallRule],
-    program: Path,
-    direction: _Direction,
-) -> Optional[_FirewallRule]:
-    """Return an existing complete block rule for program and direction."""
-    wanted_program = _normalize_windows_path(program)
-    for rule in rules:
-        if not rule.is_full_block or rule.direction != direction.value:
-            continue
-        if _normalize_windows_path(rule.program) == wanted_program:
-            return rule
-    return None
 
 
 def _mutation_results(value: object) -> tuple[_MutationResult, ...]:
@@ -960,17 +945,11 @@ def _add_workflow(powershell: str) -> int:
 
     pending: list[_RuleRequest] = []
     skipped = 0
-    for candidate in target.executables:
+    blocked = {(_normalize_windows_path(rule.program), rule.direction) for rule in existing_rules if rule.is_full_block}
+    for candidate in Progress.track(target.executables, "Checking rules", "app", label=lambda item: item.path.name):
+        program = _normalize_windows_path(candidate.path)
         for direction in directions:
-            existing = _matching_full_rule(existing_rules, candidate.path, direction)
-            if existing is not None:
-                print(
-                    f"  {FGray}existed, skip: {candidate.path}{CRst} "
-                    f"{_format_direction(direction, bracketed=True)} "
-                    f"{FGray}({CRst}"
-                    f"{_colorize_direction_words(existing.display_name)}"
-                    f"{FGray}){CRst}"
-                )
+            if (program, direction.value) in blocked:
                 skipped += 1
                 continue
             pending.append(_rule_request(prefix, target, candidate, direction))

@@ -125,64 +125,68 @@ def main() -> int:
             return 0
 
         #* 下载
-        print(f"{FLGreen}Starting downloads...{CRst}\n")
         succeedCnt: int = 0
         failedCnt: int = 0
-        for idx, url in enumerate(URLS):
-            print(f"{FLYellow}=====[ Downloading video {idx+1}/{len(URLS)} ]====={CRst}")
-            cmd = f'BBDown "{url}" --work-dir "{OUTPUT_DIR}" --skip-ai false --ffmpeg-path "{FFMPEG_PATH}" -mt true --force-http true '
-            if USE_ARIA2C:
-                cmd += ' --use-aria2c'
-                cmd += f' --aria2c-path "{ARIA2C_PATH}"'
+        with Progress("Downloading", "URL", len(URLS)) as progress:
+            for url in URLS:
+                progress.status(url)
+                cmd = [
+                    "BBDown", url, "--work-dir", OUTPUT_DIR, "--skip-ai", "false",
+                    "--ffmpeg-path", FFMPEG_PATH, "-mt", "true", "--force-http", "true",
+                ]
+                if USE_ARIA2C:
+                    cmd += ["--use-aria2c", "--aria2c-path", ARIA2C_PATH]
 
-            if API_TYPE == E_API_TYPE.TV:
-                cmd += ' --use-tv-api'
-            elif API_TYPE == E_API_TYPE.APP:
-                cmd += ' --use-app-api'
-            elif API_TYPE == E_API_TYPE.INTL:
-                cmd += ' --use-intl-api'
+                if API_TYPE == E_API_TYPE.TV:
+                    cmd.append("--use-tv-api")
+                elif API_TYPE == E_API_TYPE.APP:
+                    cmd.append("--use-app-api")
+                elif API_TYPE == E_API_TYPE.INTL:
+                    cmd.append("--use-intl-api")
 
-            if BITRATE == E_DOWNLOAD_TYPE.SHOW_INFO_ONLY:
-                cmd += ' --only-show-info'
-            elif BITRATE == E_DOWNLOAD_TYPE.AUDIO_ONLY:
-                cmd += ' --audio-only'
-            elif BITRATE == E_DOWNLOAD_TYPE.DANMAKU_ONLY:
-                cmd += ' --danmaku-only'
-            elif BITRATE == E_DOWNLOAD_TYPE.SUBTITLE_ONLY:
-                cmd += ' --sub-only'
-            else:
-                if BITRATE == E_DOWNLOAD_TYPE.VIDEO_1080P:
-                    bitrate_arg = '1080P 高码率,1080P 高清,720P 高清,480P 清晰,360P 流畅'
-                elif BITRATE == E_DOWNLOAD_TYPE.VIDEO_720P:
-                    bitrate_arg = '720P 高清,480P 清晰,360P 流畅'
-                elif BITRATE == E_DOWNLOAD_TYPE.VIDEO_480P:
-                    bitrate_arg = '480P 清晰,360P 流畅'
-                elif BITRATE == E_DOWNLOAD_TYPE.VIDEO_360P:
-                    bitrate_arg = '360P 流畅'
+                if BITRATE == E_DOWNLOAD_TYPE.SHOW_INFO_ONLY:
+                    cmd.append("--only-show-info")
+                elif BITRATE == E_DOWNLOAD_TYPE.AUDIO_ONLY:
+                    cmd.append("--audio-only")
+                elif BITRATE == E_DOWNLOAD_TYPE.DANMAKU_ONLY:
+                    cmd.append("--danmaku-only")
+                elif BITRATE == E_DOWNLOAD_TYPE.SUBTITLE_ONLY:
+                    cmd.append("--sub-only")
                 else:
-                    print(f"{FLRed}Invalid bitrate option. EXIT...{CRst}\n")
-                    return 1
-                cmd += f' --dfn-priority "{bitrate_arg}"'
+                    if BITRATE == E_DOWNLOAD_TYPE.VIDEO_1080P:
+                        bitrate_arg = '1080P 高码率,1080P 高清,720P 高清,480P 清晰,360P 流畅'
+                    elif BITRATE == E_DOWNLOAD_TYPE.VIDEO_720P:
+                        bitrate_arg = '720P 高清,480P 清晰,360P 流畅'
+                    elif BITRATE == E_DOWNLOAD_TYPE.VIDEO_480P:
+                        bitrate_arg = '480P 清晰,360P 流畅'
+                    elif BITRATE == E_DOWNLOAD_TYPE.VIDEO_360P:
+                        bitrate_arg = '360P 流畅'
+                    else:
+                        Progress.write(f"{FLRed}Invalid bitrate option. EXIT...{CRst}\n")
+                        return 1
+                    cmd += ["--dfn-priority", bitrate_arg]
 
-            if PART_INPUT == "CURRENT":
-                part_arg = ''
-            elif PART_INPUT == "ALL":
-                part_arg = 'ALL'
-            else:
-                part_arg = PART_INPUT
-            if part_arg:
-                cmd += f' --select-page "{part_arg}"'
+                if PART_INPUT == "CURRENT":
+                    part_arg = ''
+                elif PART_INPUT == "ALL":
+                    part_arg = 'ALL'
+                else:
+                    part_arg = PART_INPUT
+                if part_arg:
+                    cmd += ["--select-page", part_arg]
 
-            #* 执行命令
-            print(f"{FLCyan}Executing command:{CRst}\n{cmd}\n")
-            res = os.system(cmd)
+                if BITRATE == E_DOWNLOAD_TYPE.SHOW_INFO_ONLY:
+                    progress.clear()
+                    res = subprocess.run(cmd).returncode
+                else:
+                    res = progress.run(cmd)
 
-            if res != 0:
-                print(f"{FLRed}Download failed for URL: {url}{CRst}\n")
-                failedCnt += 1
-            else:
-                print(f"{FLGreen}Download completed for URL: {url}{CRst}\n")
-                succeedCnt += 1
+                if res != 0:
+                    Progress.write(f"{FLRed}Download failed for URL: {url}{CRst}")
+                    failedCnt += 1
+                else:
+                    succeedCnt += 1
+                progress.update()
 
         print(f"{FLGreen}All downloads completed.{CRst} {FLGreen}Succeed: {succeedCnt}{CRst}, {FLRed}Failed: {failedCnt}{CRst}, {FLYellow}Total: {len(URLS)}{CRst}\n")
         Console.print_separator()

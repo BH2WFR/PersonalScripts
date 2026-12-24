@@ -233,24 +233,23 @@ def _execute_action(action: Action, options: Options, *, assume_yes: bool) -> in
 
     # ── bounded execution and result summary ────────────────
     failures: list[str] = []
-    for index, step in enumerate(steps, start=1):
-        print(f"\n{FLCyan}[{index}/{len(steps)}] {step.label}{CRst}", flush=True)
+    for step in Progress.track(steps, "Running commands", "command", label=lambda item: item.label):
         executable = checks[step.command[0]].path
         if executable is None:
             failures.append(step.label)
-            print(f"{FLRed}Executable unavailable: {step.command[0]}{CRst}")
+            Progress.write(f"{FLRed}{step.label}: Executable unavailable: {step.command[0]}{CRst}")
             continue
         try:
-            result = subprocess.run([executable, *step.command[1:]], check=False, timeout=step.timeout)
+            # Diagnosis and partial-reset messages are results users must see.
+            with Progress.external_output():
+                result = subprocess.run([executable, *step.command[1:]], check=False, timeout=step.timeout)
         except (OSError, subprocess.TimeoutExpired) as exc:
             failures.append(step.label)
-            print(f"{FLRed}Command failed: {exc}{CRst}")
+            Progress.write(f"{FLRed}{step.label}: Command failed: {exc}{CRst}")
             continue
         if result.returncode:
             failures.append(step.label)
-            print(f"{FLRed}Command exited with code {result.returncode}.{CRst}")
-        else:
-            print(f"{FLGreen}Command reported success.{CRst}")
+            Progress.write(f"{FLRed}{step.label}: Command exited with code {result.returncode}.{CRst}")
     print(f"\nCommands reporting success: {len(steps) - len(failures)}/{len(steps)}")
     for label in failures:
         print(f"  {FLRed}Failed: {label}{CRst}")

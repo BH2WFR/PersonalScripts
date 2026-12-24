@@ -50,7 +50,10 @@ def main() -> int:
 
     #============ 扫描并删除 ===========
     deleted_count = 0
-    for dirpath, dirnames, filenames in os.walk(root, topdown=True):
+    failed_count = 0
+    for dirpath, dirnames, filenames in Progress.track(
+        os.walk(root, topdown=True), "Cleaning", "dir", label=lambda entry: entry[0],
+    ):
         # 跳过 __MACOSX__ 目录本身（作为文件夹整体删除）
         to_remove_dirs = [d for d in dirnames if d in JUNK_NAMES]
         for d in to_remove_dirs:
@@ -60,10 +63,10 @@ def main() -> int:
                     shutil.rmtree(full)
                 else:
                     os.unlink(full)
-                print(f"  {FLGreen}DEL:{CRst} {full}")
                 deleted_count += 1
             except Exception as e:
-                print(f"  {FLRed}FAIL:{CRst} {full} -> {e}")
+                failed_count += 1
+                Progress.write(f"  {FLRed}FAIL:{CRst} {full} -> {e}")
             dirnames.remove(d)  # 防止 os.walk 继续进入已删除的目录
 
         # 删除垃圾文件
@@ -72,13 +75,15 @@ def main() -> int:
                 full = os.path.join(dirpath, name)
                 try:
                     os.unlink(full)
-                    print(f"  {FLGreen}DEL:{CRst} {full}")
                     deleted_count += 1
                 except Exception as e:
-                    print(f"  {FLRed}FAIL:{CRst} {full} -> {e}")
+                    failed_count += 1
+                    Progress.write(f"  {FLRed}FAIL:{CRst} {full} -> {e}")
 
 
-    if deleted_count == 0:
+    if failed_count:
+        print(f"{FLGreen}Removed: {deleted_count}{CRst}, {FLRed}failed: {failed_count}{CRst}")
+    elif deleted_count == 0:
         print(f"{FLGreen}No junk files found.{CRst}\n")
     else:
         print(f"\n{FLGreen}Done. {deleted_count} junk file(s) removed.{CRst}\n")

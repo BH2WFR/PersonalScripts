@@ -25,7 +25,7 @@ def _write_pdf_with_progress(writer: pymupdf.Document, completed_pdf: Path) -> N
 
     with tqdm(
         desc="Writing final PDF", unit="B", unit_scale=True, unit_divisor=1024,
-        file=sys.stdout, dynamic_ncols=True,
+        file=sys.stdout, dynamic_ncols=True, disable=None,
         bar_format="{desc}: {n_fmt}{unit} written [{elapsed} elapsed, {rate_fmt}]",
     ) as progress:
         def report() -> None:
@@ -37,14 +37,17 @@ def _write_pdf_with_progress(writer: pymupdf.Document, completed_pdf: Path) -> N
                 progress.update(max(0, size - progress.n))
                 progress.refresh()  # Refresh elapsed time even before the first bytes.
 
-        reporter = threading.Thread(target=report, name="pdf-write-progress", daemon=True)
-        reporter.start()
-        try:
+        if progress.disable:
             Pdf.save_new(writer, completed_pdf)
-        finally:
-            finished.set()
-            reporter.join()
-        progress.update(max(0, completed_pdf.stat().st_size - progress.n))
+        else:
+            reporter = threading.Thread(target=report, name="pdf-write-progress", daemon=True)
+            reporter.start()
+            try:
+                Pdf.save_new(writer, completed_pdf)
+            finally:
+                finished.set()
+                reporter.join()
+            progress.update(max(0, completed_pdf.stat().st_size - progress.n))
     print(f"{FLGreen}Final PDF written in {time.monotonic() - started:.1f}s.{CRst}", flush=True)
 
 
@@ -166,7 +169,7 @@ def _binarize_pdf(
                 print(f"{FLCyan}All pages skipped; rendering and binarization are unnecessary.{CRst}", flush=True)
             with closing(objects._Engine(reader, dpi, threshold, processing, workers)) as engine, tqdm(
                 total=page_count, desc="Processing pages", unit="page",
-                file=sys.stdout, dynamic_ncols=True, postfix={"skipped": len(skipped)},
+                file=sys.stdout, dynamic_ncols=True, disable=None, postfix={"skipped": len(skipped)},
             ) as progress:
                 for index in range(page_count):
                     if index not in skipped:
@@ -183,9 +186,9 @@ def _binarize_pdf(
                             if original is not None:
                                 original.close()
                     progress.update(1)
-                print(f"{FLCyan}Processed {engine.images} image invocation(s); native text and page features retained.{CRst}")
+                tqdm.write(f"{FLCyan}Processed {engine.images} image invocation(s); native text and page features retained.{CRst}")
                 for notice in sorted(engine.notices):
-                    print(f"{FLYellow}{notice}{CRst}")
+                    tqdm.write(f"{FLYellow}{notice}{CRst}")
 
             print(f"{FLCyan}Preserving document metadata and exact bookmark destinations...{CRst}", flush=True)
             completed_pdf = work_dir / "completed.pdf"
@@ -197,7 +200,7 @@ def _binarize_pdf(
                 try:
                     with completed_pdf.open("rb") as source, tqdm(
                         total=total_bytes, desc="Copying output", unit="B",
-                        unit_scale=True, unit_divisor=1024, file=sys.stdout, dynamic_ncols=True,
+                        unit_scale=True, unit_divisor=1024, file=sys.stdout, dynamic_ncols=True, disable=None,
                     ) as progress:
                         while chunk := source.read(COPY_CHUNK_BYTES):
                             destination.write(chunk)

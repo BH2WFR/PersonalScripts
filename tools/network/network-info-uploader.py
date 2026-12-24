@@ -81,64 +81,68 @@ def main() -> int:
     computer_name = socket.gethostname()
     print(f"{FLYellow}Computer name: {computer_name}{CRst}")
 
-    print(f"{FLYellow}  -> collecting network info...{CRst}")
-    command = ""
-    if sys.platform == "win32":
-        result = subprocess.run(["ipconfig", "/all"], capture_output=True, text=True, encoding="utf-8")
-        command = "ipconfig /all"
-    elif sys.platform == "darwin" or sys.platform.startswith("linux"):
-        # 优先使用 ip addr，不存在则回退到 ifconfig
-        ip_path = shutil.which("ip")
-        if ip_path:
-            result = subprocess.run([ip_path, "addr"], capture_output=True, text=True, encoding="utf-8")
-            command = "ip addr"
+    with Progress("Network report", "step", 2) as progress:
+        progress.status("Collecting network info")
+        command = ""
+        if sys.platform == "win32":
+            result = subprocess.run(["ipconfig", "/all"], capture_output=True, text=True, encoding="utf-8")
+            command = "ipconfig /all"
+        elif sys.platform == "darwin" or sys.platform.startswith("linux"):
+            # 优先使用 ip addr，不存在则回退到 ifconfig
+            ip_path = shutil.which("ip")
+            if ip_path:
+                result = subprocess.run([ip_path, "addr"], capture_output=True, text=True, encoding="utf-8")
+                command = "ip addr"
+            else:
+                result = subprocess.run(["ifconfig"], capture_output=True, text=True, encoding="utf-8")
+                command = "ifconfig"
         else:
-            result = subprocess.run(["ifconfig"], capture_output=True, text=True, encoding="utf-8")
-            command = "ifconfig"
-    else:
-        print(f"{FLRed}ERROR: Unsupported platform: {sys.platform}. EXIT...{CRst}\n")
-        return 1
+            Progress.write(f"{FLRed}ERROR: Unsupported platform: {sys.platform}. EXIT...{CRst}\n")
+            return 1
 
-    if result.returncode != 0:
-        print(f"{FLRed}ERROR: Failed to run network command: {result.stderr.strip()}{CRst}\n")
-        return 1
+        if result.returncode != 0:
+            Progress.write(f"{FLRed}ERROR: Failed to run network command: {result.stderr.strip()}{CRst}\n")
+            return 1
 
-    network_info = result.stdout
-    print(f"{FLGreen}  -> network info collected ({len(network_info)} chars){CRst}, command used: {FGray}{command}{CRst}")
+        network_info = result.stdout
+        info_length = len(network_info)
 
-    #============ 上传到 COS ===========
-    s3_key = f"{computer_name}.txt"
-    print(f"{FLYellow}  -> uploading to COS{CRst}: {FLCyan}{s3_key}{CRst}")
+        #============ 上传到 COS ===========
+        s3_key = f"{computer_name}.txt"
+        progress.update()
+        progress.status(f"Uploading {s3_key}", force=True)
 
-    ## 文件第一行附上时间和系统信息
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    os_str = f"System: {platform.system()} {platform.release()}\nKernel: {platform.version()}\nArch: {platform.machine()}\nHostname: {platform.node()}"
-    network_info = f"Timestamp: {timestamp}\n{os_str}\n\n{network_info}"
+        ## 文件第一行附上时间和系统信息
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        os_str = f"System: {platform.system()} {platform.release()}\nKernel: {platform.version()}\nArch: {platform.machine()}\nHostname: {platform.node()}"
+        network_info = f"Timestamp: {timestamp}\n{os_str}\n\n{network_info}"
+
+        try:
+            s3_client = boto3.client(
+                "s3",
+                endpoint_url=ENDPOINT_URL,
+                aws_access_key_id=ACCESS_ID,
+                aws_secret_access_key=ACCESS_KEY,
+                config=Config(s3={"addressing_style": "virtual"}),
+            )
+            s3_client.put_object(
+                Bucket=BUCKET_NAME,
+                Key=s3_key,
+                Body=network_info.encode("utf-8"),
+                ContentType="text/plain; charset=utf-8",
+            )
+            progress.update()
+        except NoCredentialsError:
+            Progress.write(f"{FLRed}ERROR: Invalid credentials. Check access-id and secret in user config.yaml. EXIT...{CRst}\n")
+            return 1
+        except ClientError as e:
+            Progress.write(f"{FLRed}ERROR: Upload failed: {e}{CRst}\n")
+            return 1
+
+    print(f"{FLGreen}  -> network info collected ({info_length} chars){CRst}, command used: {FGray}{command}{CRst}")
     print(f"{FLGreen}  -> timestamp{CRst}: {FGray}{timestamp}{CRst}")
     print(f"{FLGreen}  -> OS info{CRst}: {FGray}{os_str.replace(chr(10), '; ')}{CRst}")
-
-    try:
-        s3_client = boto3.client(
-            "s3",
-            endpoint_url=ENDPOINT_URL,
-            aws_access_key_id=ACCESS_ID,
-            aws_secret_access_key=ACCESS_KEY,
-            config=Config(s3={"addressing_style": "virtual"}),
-        )
-        s3_client.put_object(
-            Bucket=BUCKET_NAME,
-            Key=s3_key,
-            Body=network_info.encode("utf-8"),
-            ContentType="text/plain; charset=utf-8",
-        )
-        print(f"{FLGreen}Upload SUCCESS{CRst}: {FGray}{ENDPOINT_URL}/{BUCKET_NAME}/{s3_key}{CRst}\n")
-    except NoCredentialsError:
-        print(f"{FLRed}ERROR: Invalid credentials. Check access-id and secret in user config.yaml. EXIT...{CRst}\n")
-        return 1
-    except ClientError as e:
-        print(f"{FLRed}ERROR: Upload failed: {e}{CRst}\n")
-        return 1
-
+    print(f"{FLGreen}Upload SUCCESS{CRst}: {FGray}{ENDPOINT_URL}/{BUCKET_NAME}/{s3_key}{CRst}\n")
     return 0
 
 

@@ -397,12 +397,11 @@ def _delete_record(record: NetworkRecord) -> tuple[int, int]:
         try:
             _delete_key_tree(winreg.HKEY_LOCAL_MACHINE, path)
             deleted += 1
-            print(f"  {FLGreen}Removed:{CRst} {FGray}HKLM\\{path}{CRst}")
         except FileNotFoundError:
-            print(f"  {FLYellow}Missing:{CRst} {FGray}HKLM\\{path}{CRst}")
+            Progress.write(f"  {FLYellow}Missing:{CRst} {FGray}HKLM\\{path}{CRst}")
         except OSError as exc:
             failed += 1
-            print(f"  {FLRed}Failed:{CRst}  {FGray}HKLM\\{path}{CRst}  {exc}")
+            Progress.write(f"  {FLRed}Failed:{CRst}  {FGray}HKLM\\{path}{CRst}  {exc}")
 
     return deleted, failed
 
@@ -489,13 +488,7 @@ def main() -> int:
     # ── delete ─────────────────────────────────────────────
     deleted = 0
     failed = 0
-    print(f"\n{FLCyan}Deleting selected registry records...{CRst}\n")
-
-    for record in targets:
-        print(
-            f"{FLYellow}{record.display_name()}{CRst} "
-            f"{FGray}({record.reason}){CRst}"
-        )
+    for record in Progress.track(targets, "Deleting records", "record", label=lambda item: item.display_name()):
         record_deleted, record_failed = _delete_record(record)
         deleted += record_deleted
         failed += record_failed

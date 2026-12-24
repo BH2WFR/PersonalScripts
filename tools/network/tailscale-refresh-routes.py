@@ -40,11 +40,9 @@ def main() -> int:
     })):
         return 1
 
-    print("Disabling accept-routes...")
-    subprocess.run(["tailscale", "set", "--accept-routes=false"], check=True)
-
-    print("Enabling accept-routes...")
-    subprocess.run(["tailscale", "set", "--accept-routes"], check=True)
+    steps = ("--accept-routes=false", "--accept-routes")
+    for option in Progress.track(steps, "Refreshing routes", "step", label=str):
+        subprocess.run(["tailscale", "set", option], check=True)
 
     print(f"{FLGreen}Done{CRst}. Subnet routes acceptance restarted.")
     return 0

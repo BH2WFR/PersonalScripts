@@ -129,6 +129,9 @@ def _append_backend_flags(task: schema_ops.SyncTask, cmd: list[str]) -> None:
         cmd.append("--s3-no-check-bucket")
 
 
+_STATS_PREFIX = "__RCLONE_STATS__"
+
+
 def to_command(
     task: schema_ops.SyncTask,
     rclone_exe: str,
@@ -187,8 +190,10 @@ def to_command(
     cmd = [rclone_exe, command_mode, src, dst]
     is_data = task.mode in models._DATA_MODES
 
-    if is_data and task.progress:
-        cmd.append("-P")
+    if is_data and task.progress and Console.enable_ansi_output(sys.stderr) and not task.log_file:
+        # Mark only our own statistics. Checks, warnings and dry-run results stay visible.
+        cmd.extend(["--stats=1s", "--stats-one-line", "--stats-log-level=NOTICE",
+                    f"--stats-one-line-date-format={_STATS_PREFIX}"])
     if is_data and task.transfer != 4:
         cmd.extend(["--transfers", str(task.transfer)])
     _append_filter_flags(task, cmd)
@@ -478,6 +483,7 @@ def _run_interruptible(
     capture_output: bool = False,
     text: bool = True,
     timeout: Optional[float] = None,
+    progress: Progress | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run a subprocess and convert Ctrl+C into a menu-level cancellation.
 
@@ -487,6 +493,7 @@ def _run_interruptible(
             the current console streams.
         text: Decode captured streams as text when True.
         timeout: Optional maximum number of seconds to wait.
+        progress: Display tagged transfer statistics on the active pair bar.
 
     Returns:
         Completed process object with return code and optional captured output.
@@ -501,7 +508,9 @@ def _run_interruptible(
         Starts a child process and may print a cancellation message.
     """
     stdout = subprocess.PIPE if capture_output else None
-    stderr = subprocess.PIPE if capture_output else None
+    stream_stats = (progress is not None and text and not capture_output and timeout is None
+                    and f"--stats-one-line-date-format={_STATS_PREFIX}" in cmd)
+    stderr = subprocess.PIPE if capture_output or stream_stats else None
     popen_kwargs: dict[str, Any] = {
         "stdout": stdout,
         "stderr": stderr,
@@ -510,14 +519,27 @@ def _run_interruptible(
     if text:
         popen_kwargs["encoding"] = "utf-8"
         popen_kwargs["errors"] = "replace"
+    if progress is not None and not stream_stats:
+        progress.clear()
     proc = subprocess.Popen(cmd, **popen_kwargs)
     try:
-        out, err = proc.communicate(timeout=timeout)
+        if stream_stats and progress is not None and proc.stderr is not None:
+            with proc.stderr as messages:
+                for line in messages:
+                    prefix, marker, detail = line.partition(_STATS_PREFIX)
+                    if marker and prefix.rstrip().endswith("NOTICE:"):
+                        progress.status(detail.strip())
+                    else:
+                        Progress.write(line.rstrip("\r\n"), file=sys.stderr)
+            proc.wait()
+            out = err = None
+        else:
+            out, err = proc.communicate(timeout=timeout)
     except KeyboardInterrupt as exc:
         _terminate_process(proc)
-        print(f"\n{FLYellow}Cancelled current operation.{CRst}")
+        Progress.write(f"\n{FLYellow}Cancelled current operation.{CRst}")
         raise OperationCancelled from exc
-    except subprocess.TimeoutExpired:
+    except BaseException:
         _terminate_process(proc)
         raise
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)

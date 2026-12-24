@@ -5,6 +5,7 @@ Measure encoded bytes, not code points. Budget the extension and collision
 suffix before truncating the stem; never split a multibyte character.
 """
 
+from itertools import chain
 import os
 import sys
 from typing import Optional
@@ -99,27 +100,26 @@ def main() -> int:
         return 0
 
 
-    cnt = 0
-    overlongList = []
-    print("")
-    #* 遍历目录及子目录
-    for dirpath, dirnames, filenames in os.walk(ROOT):
-        for name in dirnames + filenames:
-            byte_len = len(name.encode(ENCODING)) # UTF-8 编码的字节长度
+    overlong: list[tuple[str, int]] = []
+    for dirpath, dirnames, filenames in Progress.track(os.walk(ROOT), "Scanning names", "dir", label=lambda row: row[0]):
+        for name in chain(dirnames, filenames):
+            byte_len = len(name.encode(ENCODING))
             if byte_len > LIMIT:
-                cnt += 1
-                print(f"IDX={FLYellow}{cnt}{CRst} BYTES={FLCyan}{byte_len}{CRst} PATH={FLBlue}{dirpath}{CRst}/{FLRed}{name}{CRst}")
-                overlongList.append(os.path.join(dirpath, name))
+                overlong.append((os.path.join(dirpath, name), byte_len))
 
-
-    if(cnt != 0):
-        is_truncate = False
+    cnt = len(overlong)
+    if overlong:
+        # Show the complete proposed scope before asking permission to rename.
+        for path, byte_len in overlong:
+            print(f"  {FLCyan}{byte_len} bytes{CRst}  {FGray}{path}{CRst}")
         truncate_input = input(f"\n{FLCyan}Found {cnt} overlong filenames. Truncate them? (y/n, default: n): {CRst}") or "n"
         if truncate_input.strip().lower() == 'y':
-            truncated_paths = []
-            for full_path in overlongList:
+            truncated_paths: set[str] = set()
+            renamed = 0
+            for full_path, _ in Progress.track(
+                overlong, "Shortening names", "path", label=lambda item: os.path.basename(item[0]),
+            ):
                 dirpath, name = os.path.split(full_path)
-                name_byte_len = len(name.encode(ENCODING))
                 de_dupe_idx = 0
                 truncated_name = ""
                 while True: # 为了防止截断后重名，循环尝试加后缀
@@ -128,23 +128,21 @@ def main() -> int:
                     if not (os.path.exists(new_full_path) or (new_full_path in truncated_paths)): # 不重名就行
                         break
                     if(de_dupe_idx > 5000): # 防止死循环
-                        print(f"    {FLRed}Failed to find non-duplicate truncated name for:{CRst} `{full_path}` after 5000 attempts. Skipping...")
+                        Progress.write(f"    {FLRed}Failed to find non-duplicate truncated name for:{CRst} `{full_path}` after 5000 attempts. Skipping...")
                         truncated_name = ""
                         break
                     de_dupe_idx += 1
                 if truncated_name == "":
                     continue
-                truncated_byte_len = len(truncated_name.encode(ENCODING))
-                new_full_path = os.path.join(dirpath, truncated_name)
-                truncated_paths.append(new_full_path)
+                truncated_paths.add(new_full_path)
                 try:
                     # 检查 truncate 后会不会重名
                     os.rename(full_path, dst=new_full_path) #* 重命名
-                    print(f"{FLYellow}RENAMED:{CRst} `{FLRed}{full_path}{CRst}` -> `{FLGreen}{new_full_path}{CRst}`" \
-                        f"，bytes: {FLCyan}{name_byte_len} -> {truncated_byte_len}{CRst}")
+                    renamed += 1
                 except Exception as e:
-                    print(f"{FLRed}ERROR: Failed to rename:{CRst} `{full_path}`, Error: {e}")
+                    Progress.write(f"{FLRed}ERROR: Failed to rename:{CRst} `{full_path}`, Error: {e}")
 
+            print(f"{FLGreen}Renamed {renamed} of {cnt} entries.{CRst}")
 
     #* 结束
     print(f"\nDone. Overlong entries count = {FLGreen if cnt==0 else FLRed}{cnt}{CRst}.\n")

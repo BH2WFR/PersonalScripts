@@ -149,49 +149,49 @@ def main() -> int:
             return 1
 
         #* 下载
-        print(f"{FLGreen}Starting downloads...{CRst}\n")
         succeedCnt: int = 0
         failedCnt: int = 0
 
-        for idx, url in enumerate(URLS):
-            current_output_path = os.path.join(OUTPUT_DIR, FILENAME_TEMPLATE)
-            args = [
-                'yt-dlp',
-                url,
-                '--output', current_output_path,
-                '--restrict-filenames',
-            ]
-            args += bitrate_option
-            if COOKIE_PATH:
-                args += ['--cookies', COOKIE_PATH]
+        with Progress("Downloading", "URL", len(URLS)) as progress:
+            for url in URLS:
+                progress.status(url)
+                current_output_path = os.path.join(OUTPUT_DIR, FILENAME_TEMPLATE)
+                args = [
+                    'yt-dlp',
+                    url,
+                    '--output', current_output_path,
+                    '--restrict-filenames',
+                ]
+                args += bitrate_option
+                if COOKIE_PATH:
+                    args += ['--cookies', COOKIE_PATH]
 
-            if PART_INPUT:
-                args += ['--playlist-items', PART_INPUT]
+                if PART_INPUT:
+                    args += ['--playlist-items', PART_INPUT]
 
-            if IS_DOWNLOAD_SUBTITLE:
-                args += ['--write-subs', '--write-auto-subs']
-                if BITRATE != E_DOWNLOAD_TYPE.SUBTITLE_ONLY:
-                    args += ['--embed-subs', '--merge-output-format', 'mkv']
+                if IS_DOWNLOAD_SUBTITLE:
+                    args += ['--write-subs', '--write-auto-subs']
+                    if BITRATE != E_DOWNLOAD_TYPE.SUBTITLE_ONLY:
+                        args += ['--embed-subs', '--merge-output-format', 'mkv']
 
-            if SUBTITLE_LANGS:
-                args += ['--sub-langs', SUBTITLE_LANGS]
+                if SUBTITLE_LANGS:
+                    args += ['--sub-langs', SUBTITLE_LANGS]
 
-            args += ["--sleep-interval", "3", "--max-sleep-interval", "4"]
-            args += ["--sleep-subtitles", "3"]
-            args += ["--embed-metadata"]
-            args += ["--embed-chapters"]
-            args += ["--retries", "3"]
+                args += ["--sleep-interval", "3", "--max-sleep-interval", "4"]
+                args += ["--sleep-subtitles", "3"]
+                args += ["--embed-metadata"]
+                args += ["--embed-chapters"]
+                args += ["--retries", "3"]
 
-            print(f"{FLYellow}=====[ Downloading video {idx+1}/{len(URLS)} ]====={CRst}")
-            print(f"{FLYellow}Executing command:{CRst} {' '.join(args)}\n")
-            res = subprocess.run(args).returncode
+                args += ["--newline", "--progress"]
+                res = progress.run(args)
 
-            if res != 0:
-                print(f"{FLRed}Download failed for URL: {url}{CRst}\n")
-                failedCnt += 1
-            else:
-                print(f"{FLGreen}Download completed for URL: {url}{CRst}\n")
-                succeedCnt += 1
+                if res != 0:
+                    Progress.write(f"{FLRed}Download failed for URL: {url}{CRst}")
+                    failedCnt += 1
+                else:
+                    succeedCnt += 1
+                progress.update()
 
         print(f"{FLGreen}All downloads completed.{CRst} {FLGreen}Succeed: {succeedCnt}{CRst}, {FLRed}Failed: {failedCnt}{CRst}, {FLYellow}Total: {len(URLS)}{CRst}\n")
         Console.print_separator()

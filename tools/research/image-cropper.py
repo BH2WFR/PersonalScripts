@@ -77,7 +77,7 @@ def load_images_from_directory(directory : str) -> list[Image]:
 		return images
 
 	valid_exts = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
-	for name in sorted(os.listdir(directory)):
+	for name in Progress.track(sorted(os.listdir(directory)), "Reading images", "entry", label=str):
 		_, ext = os.path.splitext(name)
 		if ext.lower() not in valid_exts:
 			continue
@@ -102,10 +102,9 @@ def crop_image(img: Image, region: Region) -> None:
 	x2 = max(0, min(region.x2, w))
 	y2 = max(0, min(region.y2, h))
 	if x2 <= x1 or y2 <= y1:
-		print(f"{FLRed}Invalid crop region for image {img.image_name}. Skipping cropping.{CRst}")
+		Progress.write(f"{FLRed}Invalid crop region for image {img.image_name}. Skipping cropping.{CRst}")
 		return
 	img.cropped_image = original_image[y1:y2, x1:x2].copy()
-	print(f"  -> image: {FLCyan}{img.image_name}{CRst} cropped to region ({x1}, {y1}), ({x2}, {y2}), region size: ({x2-x1}, {y2-y1}), image size: ({w}, {h})")
 
 def save_cropped_image(img: Image, output_dir: str) -> None:
 	if img.cropped_image is None or not img.image_name:
@@ -169,7 +168,7 @@ def main() -> int:
             pass
 
     images = load_images_from_directory(input_directory)
-    for img in images:
+    for img in Progress.track(images, "Cropping", "image", label=lambda image: image.image_name):
         crop_image(img, crop_rectangle)
         save_cropped_image(img, output_directory)
 

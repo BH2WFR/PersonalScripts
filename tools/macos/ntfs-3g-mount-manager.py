@@ -33,7 +33,8 @@ if __name__ == "__main__" and sys.argv[1:] in (["--help"], ["-h"]):
 def _run(cmd: list[str], capture: bool = True) -> subprocess.CompletedProcess:
     if capture:
         return subprocess.run(cmd, capture_output=True, text=True)
-    return subprocess.run(cmd)
+    with Progress.external_output():
+        return subprocess.run(cmd)
 
 
 def _get_ntfs_partitions() -> list[dict]:
@@ -59,7 +60,7 @@ def _get_ntfs_partitions() -> list[dict]:
             ntfs_disk_ids.append(m.group(1))
 
     partitions: list[dict] = []
-    for disk_id in ntfs_disk_ids:
+    for disk_id in Progress.track(ntfs_disk_ids, "Inspecting volumes", "disk", label=str):
         info = _run(["diskutil", "info", disk_id])
         if info.returncode != 0:
             continue
@@ -294,20 +295,23 @@ def _remount_by_ntfs_3g(partitions: list[dict]) -> bool:
         print(f"{FGray}  Canceled.{CRst}\n")
         return False
 
-    # If mounted by macOS, unmount first
-    if selected["is_mounted"]:
-        print(f"{FLYellow}  Unmounting from macOS default mount...{CRst}")
-        r = _run(["diskutil", "unmount", selected["disk"]], capture=False)
-        if r.returncode != 0:
-            print(f"{FLRed}  Failed to unmount.{CRst}\n")
-            return False
+    with Progress("Mounting NTFS", "step", 2 if selected["is_mounted"] else 1) as progress:
+        # If mounted by macOS, unmount first
+        if selected["is_mounted"]:
+            progress.status("Unmounting")
+            r = _run(["diskutil", "unmount", selected["disk"]], capture=False)
+            if r.returncode != 0:
+                Progress.write(f"{FLRed}  Failed to unmount.{CRst}\n")
+                return False
+            progress.update()
 
-    # Mount
-    dev_path = f"/dev/{selected['disk']}"
-    print(f"{FLYellow}  Mounting {dev_path} -> {mount_dir} via ntfs-3g...{CRst}")
-    r = _run(["ntfs-3g", dev_path, mount_dir,
-              "-o", "volname=NTFS", "-o", "local", "-o", "allow_other",
-              "-o", "auto_xattr"], capture=False)
+        # Mount
+        dev_path = f"/dev/{selected['disk']}"
+        progress.status("ntfs-3g", force=True)
+        r = _run(["ntfs-3g", dev_path, mount_dir,
+                  "-o", "volname=NTFS", "-o", "local", "-o", "allow_other",
+                  "-o", "auto_xattr"], capture=False)
+        progress.update()
     if r.returncode == 0:
         print(f"{FLGreen}  -> Mounted {selected['disk']} at {mount_dir}{CRst}\n")
         return True
@@ -366,17 +370,20 @@ def _remount_by_system(partitions: list[dict]) -> bool:
         print(f"{FLGreen}  Already mounted via macOS default at {selected['mount_point']}.{CRst}\n")
         return False
 
-    # Unmount from ntfs-3g first if needed
-    if selected["is_ntfs3g"]:
-        print(f"{FLYellow}  Unmounting ntfs-3g from {selected['mount_point']}...{CRst}")
-        r = _run(["umount", selected["mount_point"]], capture=False)
-        if r.returncode != 0:
-            print(f"{FLRed}  -> Unmount failed.{CRst}\n")
-            return False
+    with Progress("Mounting NTFS", "step", 2 if selected["is_ntfs3g"] else 1) as progress:
+        # Unmount from ntfs-3g first if needed
+        if selected["is_ntfs3g"]:
+            progress.status("Unmounting")
+            r = _run(["umount", selected["mount_point"]], capture=False)
+            if r.returncode != 0:
+                Progress.write(f"{FLRed}  -> Unmount failed.{CRst}\n")
+                return False
+            progress.update()
 
-    # Mount with macOS default driver
-    print(f"{FLYellow}  Mounting with macOS default driver...{CRst}")
-    r = _run(["diskutil", "mount", selected["disk"]], capture=False)
+        # Mount with macOS default driver
+        progress.status("macOS driver", force=True)
+        r = _run(["diskutil", "mount", selected["disk"]], capture=False)
+        progress.update()
     if r.returncode == 0:
         print(f"{FLGreen}  -> Done. {selected['disk']} now mounted read-only via macOS.{CRst}\n")
         return True

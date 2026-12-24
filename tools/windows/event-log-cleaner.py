@@ -35,7 +35,6 @@ if __name__ == "__main__" and sys.argv[1:] in (["--help"], ["-h"]):
     Console.print_help_and_exit(HELP)
 
 
-PROGRESS_INTERVAL = 25
 ERROR_DETAIL_LIMIT = 240
 
 
@@ -155,14 +154,12 @@ def _clear_event_logs(executable: str, log_names: list[str]) -> ClearSummary:
         even when an earlier clear operation fails.
 
     Side effects:
-        Irreversibly clears Windows Event Log data and prints periodic progress.
+        Irreversibly clears Windows Event Log data and updates the terminal progress bar.
     """
     cleared_count = 0
     failures: list[LogFailure] = []
     total = len(log_names)
-    for index, log_name in enumerate(log_names, start=1):
-        if index == 1 or index % PROGRESS_INTERVAL == 0 or index == total:
-            print(f"  {FLCyan}Progress:{CRst} {index}/{total}")
+    for log_name in Progress.track(log_names, "Clearing event logs", "log", label=str):
         try:
             result = _run_wevtutil(executable, ["cl", log_name])
         except OSError as exc:

@@ -289,21 +289,16 @@ def main() -> int:
     if not drives:
         Console.print_error_and_exit("No fixed or removable drives found.")
 
-    print(
-        f"\n{FLCyan}Scanning recycle bin on {FLYellow}{len(drives)}{FLCyan}"
-        f" drive(s) ...{CRst}\n"
-    )
-
     scan: dict[str, tuple[int, int, int]] = {}
     total_files = total_folders = total_size = 0
     inaccessible = 0
 
-    for drive in drives:
+    for drive in Progress.track(drives, "Scanning recycle bins", "drive", label=str):
         files, folders, size = _count_recycle_bin(drive)
         scan[drive] = (files, folders, size)
 
         if files < 0:
-            print(f"  {FLYellow}{drive}{CRst}  {FLRed}access denied{CRst}")
+            Progress.write(f"  {FLYellow}{drive}{CRst}  {FLRed}access denied{CRst}")
             inaccessible += 1
         else:
             total_files += files
@@ -315,9 +310,7 @@ def main() -> int:
                     f"{FLCyan}{folders}{CRst} folders  "
                     f"{FLCyan}{Console.format_size(size)}{CRst}"
                 )
-                print(f"  {FLYellow}{drive}{CRst}  {detail}")
-            else:
-                print(f"  {FLYellow}{drive}{CRst}  {FGray}empty{CRst}")
+                Progress.write(f"  {FLYellow}{drive}{CRst}  {detail}")
 
     print(
         f"\n  {FLYellow}Total:{CRst}  "
@@ -354,37 +347,24 @@ def main() -> int:
     # ── Phase 1 ───────────────────────────────────────────────
     print(f"\n{FLYellow}Phase 1: Normal empty {FGray}(SHEmptyRecycleBinW){CRst}\n")
 
-    phase1_results: dict[str, int] = {}  # drive → HRESULT
-
-    for drive in drives:
-        files, folders, _size = scan[drive]
-        if files < 0:
-            continue  # skip drives that were inaccessible during scan
-        if files == 0 and folders == 0:
-            continue  # skip drives that showed nothing
+    targets = [drive for drive, (files, folders, _) in scan.items() if files >= 0 and (files or folders)]
+    for drive in Progress.track(targets, "Emptying recycle bins", "drive", label=str):
         hr = _empty_recycle_bin_api(drive)
-        phase1_results[drive] = hr
-        if hr == 0:  # S_OK
-            print(f"  {FLYellow}{drive}{CRst}  {FLGreen}OK{CRst}")
-        else:
-            print(f"  {FLYellow}{drive}{CRst}  {FLRed}FAILED  {FGray}(HRESULT 0x{hr & 0xFFFFFFFF:08X}){CRst}")
+        if hr != 0:
+            Progress.write(f"  {FLYellow}{drive}{CRst}  {FLRed}FAILED  {FGray}(HRESULT 0x{hr & 0xFFFFFFFF:08X}){CRst}")
 
     # Re-scan to see what actually remains
-    print(f"\n{FLCyan}Re-scanning after Phase 1 ...{CRst}\n")
-
     remaining_drives: list[str] = [
         drive for drive, (files, _folders, _size) in scan.items() if files < 0
     ]
     remaining_total_files = remaining_total_folders = remaining_total_size = 0
 
-    for drive in drives:
-        if drive not in phase1_results:
-            continue
+    for drive in Progress.track(targets, "Verifying", "drive", label=str):
         files, folders, size = _count_recycle_bin(drive)
         prev_files, prev_folders, _ = scan[drive]
 
         if files < 0:
-            print(f"  {FLYellow}{drive}{CRst}  {FLRed}access denied (cannot verify){CRst}")
+            Progress.write(f"  {FLYellow}{drive}{CRst}  {FLRed}access denied (cannot verify){CRst}")
             # Treat as failed — we don't know if anything remains.
             remaining_drives.append(drive)
             continue
@@ -393,7 +373,7 @@ def main() -> int:
         delta_folders = prev_folders - folders
 
         if files == 0 and folders == 0:
-            status = f"{FLGreen}completely clean{CRst}"
+            continue
         elif delta_files == 0 and delta_folders == 0:
             status = f"{FLRed}unchanged{CRst}  ({FLCyan}{files}{CRst} files, {FLCyan}{folders}{CRst} folders remain)"
             remaining_drives.append(drive)
@@ -411,7 +391,7 @@ def main() -> int:
             remaining_total_folders += folders
             remaining_total_size    += size
 
-        print(f"  {FLYellow}{drive}{CRst}  {status}")
+        Progress.write(f"  {FLYellow}{drive}{CRst}  {status}")
 
     if not remaining_drives:
         print(f"\n{FLGreen}All drives cleaned successfully.{CRst}")
@@ -450,20 +430,15 @@ def main() -> int:
 
     f_total_ok = f_total_fail = d_total_ok = d_total_fail = 0
 
-    for drive in remaining_drives:
+    for drive in Progress.track(remaining_drives, "Force cleaning", "drive", label=str):
         f_ok, f_fail, d_ok, d_fail = _forceful_clear(drive)
         f_total_ok   += f_ok
         f_total_fail += f_fail
         d_total_ok   += d_ok
         d_total_fail += d_fail
 
-        parts: list[str] = []
-        if f_ok or d_ok:
-            parts.append(f"{FLGreen}{f_ok + d_ok} deleted{CRst}")
         if f_fail or d_fail:
-            parts.append(f"{FLRed}{f_fail + d_fail} failed{CRst}")
-        detail = ", ".join(parts) if parts else f"{FGray}nothing to delete{CRst}"
-        print(f"  {FLYellow}{drive}{CRst}  {detail}")
+            Progress.write(f"  {FLYellow}{drive}{CRst}  {FLRed}{f_fail + d_fail} failed{CRst}")
 
     print(
         f"\n{FLGreen}Done.{CRst}  "

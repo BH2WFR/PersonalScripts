@@ -4,9 +4,7 @@ import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from tqdm import tqdm
-
-from utils import CmdCheck, Console, Environment
+from utils import CmdCheck, Console, Environment, Progress
 
 
 HELP = """COMPILE QT DESIGNER FORMS
@@ -57,14 +55,13 @@ def main() -> int:
     root = Path(__file__).resolve().parent
     forms = sorted((root / "tools").rglob("*.ui"))
     updated = failed = 0
-    for form in tqdm(forms, desc="Compiling", unit="form", disable=not sys.stderr.isatty()):
+    for form in Progress.track(forms, "Compiling", "form", label=lambda path: path.name):
         try:
             if _compile_form(compiler.path, form):
                 updated += 1
-                tqdm.write(f"Compiled {form.relative_to(root)}")
         except (OSError, subprocess.CalledProcessError, SyntaxError, ValueError) as exc:
             failed += 1
-            tqdm.write(f"Failed to compile {form.relative_to(root)}: {exc}", file=sys.stderr)
+            Progress.write(f"Failed to compile {form.relative_to(root)}: {exc}", file=sys.stderr)
     print(f"{len(forms)} forms: {updated} updated, {len(forms) - updated - failed} unchanged, {failed} failed.")
     return 1 if failed else 0
 
