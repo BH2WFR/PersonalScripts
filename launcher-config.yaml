@@ -86,6 +86,7 @@ ignore-list:
         - "others/screen_mask/"
         - "others/window_inspector/"
         - "research/matrix-viewer/"
+        - "windows/_file_permissions.py"
         - "windows/keyboard-remapper/"
         - "windows/locale_launcher/"
     platform-specific:
@@ -164,6 +165,7 @@ elevation-needed-list: # 下列程序，启动时需要提权，启动器中列�
         - "windows/device-ejection-history.py"
         - "windows/event-log-cleaner.py"
         - "windows/file-association-manager.py"
+        - "windows/file-permission-repair.py"
         - "windows/firewall-app-blocker.py"
         - "windows/network-repair.py"
         - "windows/privacy-cleaner.py"
@@ -191,6 +193,7 @@ category-aliases:
     windows/keyboard-remapper.py: [Filesystem, Input and Text]
     windows/directory-symlink-repair.py: [Filesystem]
     windows/file-association-manager.py: [Filesystem]
+    windows/file-permission-repair.py: [Filesystem]
     windows/recycle-bin-cleaner.py: [Filesystem]
     windows/android-rndis-record-cleaner.py: [Network]
     windows/firewall-app-blocker.py: [Network]

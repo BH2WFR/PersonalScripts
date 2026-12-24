@@ -110,7 +110,7 @@ class ImageWindow(LlmWindow[JobRunner], Ui_ImageWindow):
         self.tabs.currentChanged.connect(self._show)
         self.copy.clicked.connect(lambda: self._copy(self._current_text()))
         self.copy_all.clicked.connect(lambda: self._copy(self._all_text()))
-        for button in (self.copy, self.copy_all):
+        for button in (self.current_button, self.copy):
             set_button_style(button, "blue")
         self.save.clicked.connect(self._save)
         self.tasks.bind_runner(self.runner, with_progress=True, external_stop=self._stop_vision)

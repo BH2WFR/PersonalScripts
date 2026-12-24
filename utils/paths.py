@@ -50,14 +50,17 @@ class Paths:
         return stat.S_ISLNK(info.st_mode) and bool(info.st_file_attributes & stat.FILE_ATTRIBUTE_DIRECTORY)
 
     @staticmethod
-    def walk_without_links(directory: str | os.PathLike[str]) -> Iterator[tuple[str, list[str], list[str]]]:
+    def walk_without_links(
+        directory: str | os.PathLike[str], *, on_error: Callable[[OSError], None] | None = None,
+    ) -> Iterator[tuple[str, list[str], list[str]]]:
         """Walk top-down from the given root, listing linked directories among the files.
 
         The root is used as supplied. Descendant symlinks and junctions are
         reported as entries without recursing into them. Callers can further
-        prune the mutable directory list, as with os.walk().
+        prune the mutable directory list, as with os.walk(). Pass on_error to
+        report or re-raise directory enumeration failures instead of skipping them.
         """
-        for root, dirs, files in Path(directory).walk(follow_symlinks=False):
+        for root, dirs, files in Path(directory).walk(on_error=on_error, follow_symlinks=False):
             yield os.fspath(root), dirs, files
             # A caller may have replaced a directory with a link while suspended.
             dirs[:] = [name for name in dirs if not Paths.is_symlink_or_junction(root / name)]

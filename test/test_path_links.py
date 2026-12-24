@@ -15,6 +15,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PathLinkTests(unittest.TestCase):
+    def test_walk_reports_enumeration_errors_only_when_requested(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            missing = Path(folder) / "missing"
+            errors: list[OSError] = []
+            self.assertEqual(list(Paths.walk_without_links(missing)), [])
+            self.assertEqual(list(Paths.walk_without_links(missing, on_error=errors.append)), [])
+            self.assertEqual(len(errors), 1)
+            self.assertEqual(Path(errors[0].filename), missing)
+
     @unittest.skipUnless(os.name == "posix", "POSIX directory aliases")
     def test_comparison_keys_preserve_the_selected_symlink(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

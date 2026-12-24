@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from test_pdf_ocr_gui import QtCore, QtGui, QtWidgets, ROOT, wait_for
-from utils.qt_styles import theme_text_color
+from utils.qt_styles import button_stylesheet, theme_text_color
 from personal_pdf_tools.ocr.image_app import ImageWindow
 from personal_pdf_tools.ocr.model import Settings
 from personal_pdf_tools.ocr.panel import SettingsPanel
@@ -82,6 +82,11 @@ assert not any(name.startswith("PyQt6.") for name in sys.modules)
                 window.run_button.click()
                 wait_for(lambda: not window.runner.busy, timeout=60)
                 self.assertEqual(len(window.results), 3, window.status.text())
+                for button in (window.current_button, window.copy):
+                    self.assertEqual(button.styleSheet(), button_stylesheet("blue", button))
+                for button in (window.run_button, window.copy_all):
+                    self.assertTrue(button.isEnabled())
+                    self.assertEqual(button.styleSheet(), "")
                 for item in window.rows.values():
                     self.assertTrue(item.font(3).bold())
                     self.assertEqual(item.foreground(3).color(), theme_text_color("green"))

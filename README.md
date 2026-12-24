@@ -6,81 +6,91 @@
 
 **License: GPL v3**
 
-**A collection of cross-platform utility scripts for personal use**, covering PDF processing, file links, video downloads, system tools, and more.
+**A collection of cross-platform scripts for everyday use**, covering PDF processing, file management, video downloads and system maintenance. Most scripts run on the command line. Some have a graphical interface.
 
-Most tools run on the command line. Some have a graphical interface.
-
-**Highlights** (see [Script List](#script-list) for the complete list; bold entries are key features):
+**Highlights** (key features in bold, see the [full script list](#script-list))
 
 > - **Research**
->   - **A powerful viewer for matrices, signals, point clouds, and 3D models** supports `.npy`, `.npz`, `.mat`, `.csv`, `.xls`, and `.xlsx` data, as well as PLY (`.ply`) and STEP (`.stp`) models. Explore 1D arrays, view 2D matrices as images or 3D surfaces, and inspect 1D slices and their derivatives. Open images as matrices, inspect the magnitude and phase of complex data, apply Fourier and Laplace transforms, compare multiple matrices, and export cropped matrices or slices.
->   - Batch image cropping tool
+>   - **Matrix, signal, point cloud and 3D model viewer** with 2D images, 3D surfaces, slices and derivatives. It supports matrix comparison, cropping and export, complex magnitude and phase analysis, and Fourier and Laplace transforms. Images can open as matrices and numeric tables as color point clouds.
+>   - Batch image cropper that applies the same selection to multiple images
 > - **Windows**
->   - **One-click Windows event log clearing tool**
->   - **Android USB tethering history cleaner**, which stops local connection numbers from increasing each time USB tethering is enabled
->   - Force-restart `Windows Audio` or other system services, which can temporarily fix audio redirection failures in RDP sessions
->   - Force-**empty the Recycle Bin** to remove undeletable 0 KB items sometimes left there after deleting OneDrive files
->   - **Add every `.exe`/`.com` file under a specified directory to Windows Firewall blocking rules**
->   - Toolset for registering applications as Open With handlers for specified file extensions
->   - Wrap any Python script in a CMD launcher suitable for use as a file association
->   - Remap keyboard keys through the Windows registry
->   - Identify the process blocking USB drive ejection from the Windows event log
->   - **Launch programs with a specific code page (encoding), language and time zone**
+>   - **One-click Windows event log cleaner**
+>   - **Android USB tethering history cleaner** that stops Windows from assigning a new connection number each time you enable tethering
+>   - Windows service restart tool that can force a restart of `Windows Audio` if Remote Desktop (RDP) audio redirection fails
+>   - **Recycle Bin cleaner** that forcibly removes stubborn items, including 0 KB files and folders left by OneDrive
+>   - **Batch firewall rule manager** for blocking network access by `.exe` and `.com` files in a folder and its subfolders
+>   - File association manager for adding or removing Open With entries by file extension
+>   - Python file association tool that creates a `.cmd` launcher so a script can open selected file types
+>   - Registry-based keyboard mapping editor
+>   - **USB drive ejection troubleshooter** that checks system logs for processes blocking safe removal
+>   - **Locale launcher** for older programs and games without Unicode support, with per-app code page, interface language and time zone settings
+>   - **File and folder permission repair tool** for granting access in bulk so the current user can read and write restricted files without elevation
+>   - Display information viewer for resolution and scaling in local and RDP sessions
 > - **macOS**
->   - **NTFS read-write mounting tool** based on ntfs-3g-mac
->   - Display utilities for **disabling a MacBook's built-in screen while an external display is connected**, rotating displays, and adjusting external-display brightness
->   - Wrap any Python script as a `.app` suitable for use as a file association
+>   - **NTFS mounting tool** with read/write support via ntfs-3g-mac
+>   - **MacBook display manager** with an option to **turn off the built-in screen** when an external display is connected. It also controls screen rotation and external display brightness.
+>   - Python file association tool that creates an `.app` bundle so a script can open selected file types
+>   - **RDP clipboard image repair tool** for images copied from Windows that fail to paste on a Mac
+>   - **Quarantine attribute cleaner** for bulk removal of `quarantine` and `provenance` from trusted apps, installers and archives
 > - **File system**
->   - **Symbolic-link tools** for creating symbolic or hard links and recursively inspecting links in a directory
->   - Repair Windows file symlinks that incorrectly point to directories by converting them to directory symlinks (SYMLINKD)
->   - **Batch file timestamp editor** with timestamp backup and restore, plus per-file random jitter during modification
->   - **Batch truncation of overlong filenames** while preserving extensions
->   - **Batch file hash calculation**
->   - Recursive cleanup tool for files such as `Thumbs.db` and `.DS_Store`
->   - Find which processes are using a file or directory
+>   - **Symbolic and hard link manager** for creating links in bulk, scanning directory trees for broken links and cycles, and retargeting broken links
+>   - Windows directory symlink repair tool for restoring `SYMLINKD` links mistakenly created as file symlinks
+>   - **Batch timestamp editor** with backup, restore and random offsets per file
+>   - **Batch filename shortener** that preserves file extensions
+>   - **Batch file hash calculator**
+>   - System junk cleaner for recursively removing `Thumbs.db`, `.DS_Store` and similar files
+>   - File usage checker that lists processes using a file or folder
+>   - **Git executable bit editor** for marking scripts executable in bulk on Windows. After the change is committed, Linux and macOS users can pull and run the scripts directly.
+>   - Disk inventory viewer that shows disks, partitions, mount points and device IDs in a tree
 > - **Document tools**
->   - **PDF decryption and editing-restriction removal**
->   - **PDF table-of-contents (bookmark) injector** that uses a vision LLM to read a book's table of contents and adds the resulting entries to the PDF
->   - **PDF compressor** (compresses embedded images using the specified DPI and JPEG quality)
->   - **Scanned PDF binarization tool** (can further reduce file size)
->   - **PDF page-label editor**
->   - Batch PDF font replacement
->   - Split double-page PDF scans down the middle
->   - Edit PDF metadata such as the author and title
->   - Run OCR on PDFs
->   - Convert images to text with OCR or transcribe formulas to LaTeX with a vision LLM
->   - **Automated document screenshot tool** that turns pages and saves document screenshots
+>   - **PDF decryption tool** that also removes editing restrictions
+>   - **PDF bookmark editor** that uses a local or cloud vision model to turn a scanned table of contents into nested bookmarks
+>   - **PDF image compressor** with adjustable target DPI and JPEG quality
+>   - **Scanned PDF binarizer** that reduces file size while preserving OCR text layers and bookmarks
+>   - PDF page rasterizer that renders each page as a single bitmap at a chosen DPI
+>   - **PDF page label editor** for matching page numbers in a PDF reader to those in the printed book
+>   - PDF font and text color editor for batch replacements that preserve the original layout
+>   - PDF page splitter for separating the left and right pages of scanned spreads
+>   - PDF metadata editor for titles, authors and other document properties
+>   - **Local OCR tool for scanned PDFs** with automatic deskewing and removal of old text layers. The resulting text is searchable and can be copied in whole paragraphs.
+>   - **Text and formula recognition tool for screenshots** that converts formulas to LaTeX and pages with mixed text and images to Markdown or LaTeX
+>   - **Document screenshot tool** with automatic page turning and a separate screenshot for each page
 > - **Network tools**
->   - **Interactive manual rclone synchronization tool** with reusable profile support
->   - Tool for serving a local website project containing `index.html` as a web service
+>   - **Interactive rclone sync tool** with reusable profiles, external drive lookup by volume label, two-way sync and directory comparison
+>   - **Local HTTP server** for viewing folders and previewing web projects in a browser
 > - **Multimedia tools**
 >   - Bilibili video downloader based on BBDown
->   - Web video downloader based on yt-dlp, including m3u8 streams
->   - Video time-trimming tool based on FFmpeg
->   - Audio recorder for system sound and microphone
+>   - Web video downloader based on yt-dlp, with support for m3u8 streams
+>   - FFmpeg video trimmer for extracting clips by start and end time
+>   - **Microphone and system audio recorder**
 > - **Symbol and keyboard tools**
 >   - **Auto Typer** simulates keystrokes to enter text in web VNC sessions that do not support pasting
 >   - On-screen keyboard
->   - **Text and path processor** extracts full paths from files copied in Explorer or Finder, handles environment-variable prefixes, converts Windows path separators and MSYS paths, joins lines and expands ligatures in text copied from PDFs, converts styled letters and digits, replaces or removes whitespace, and converts between full-width and half-width characters
->   - Unicode character inspector
->   - **Global keyboard and mouse hook tester**
+>   - **Text and path processor** for extracting file paths from the clipboard, expanding environment variables and converting MSYS paths. It also fixes line breaks and ligatures in text copied from PDFs and converts styled, full-width and half-width characters.
+>   - Unicode inspector that shows code points and UTF-8 bytes for each character and flags invisible characters
+>   - **Global keyboard and mouse hook tester** with trackpad pressure, pinch and rotation events on macOS
 > - **System tools**
->   - **System log viewer** for startup, shutdown, sleep, USB ejection, errors, updates and network authentication on Windows, Linux and macOS
->   - Run preset commands from a profile
->   - Network repair tools
->   - **Window Inspector** shows details about a window and its process. Select a window by dragging the circular finder onto it. Adjust its **opacity**, keep it **always on top**, enable **click-through**, or re-enable disabled buttons.
+>   - **Cross-platform system log viewer** for startup, shutdown, sleep, USB ejection, errors, updates and SSH, RDP and SMB connections
+>   - Preset command runner with a menu of commands from a configuration file
+>   - Windows network diagnostics and repair tool
+>   - **Window Inspector** identifies the process behind a pop-up when you drag the finder onto it. On Windows, it can adjust **opacity**, keep windows **always on top**, enable **click-through** and re-enable disabled buttons.
+>   - Disk health viewer for SMART data such as total writes, power-on hours and remaining drive life
 > - **Productivity tools**
->   - **Solid or hollow overlays** cover subtitles or frame a passage to make it easier to read.
+>   - **Screen overlays** with solid blocks to hide subtitles or hollow frames to guide reading
 
-Most scripts support both interactive mode and command-line arguments. Run `python <script-name>.py --help` for usage details.
-
-
+Most scripts accept interactive input or command-line arguments. Run `python <script-name>.py --help` for usage details.
 
 ## Configuration and Launch Guide
 
-- **Conda and Python environments:**
+### Cross-Platform Launchers and Python Runtime
 
-  - The launchers prefer the bundled Python. When using Conda, the default environment is `base`.
+Windows, macOS and Linux all support the [GUI and command-line launchers](#using-the-launcher). Both share a configuration, identify tools available on your platform and let you add your own script directories. Tools request elevated privileges when needed.
+
+Releases can include a portable Python runtime and project dependencies. The launch scripts look for Python in `deps/python/` first, then in Conda, then on `PATH`. Conda defaults to `base`. Set a different environment name in `~/.config/PersonalScripts/conda-env.txt`.
+
+### Dependencies and Platform Setup
+
+- **Conda and Python environments:**
 
   - If Conda is not installed, **Miniconda is recommended** because it is much smaller than Anaconda.
 
@@ -181,7 +191,7 @@ Core utility package: `utils/` — shared console, environment, system, path, in
 
 ### Using the Launcher
 
-The GUI and command-line launchers share the same configuration file. Use the entries below from the project directory or an extracted release. The wrappers look first for the bundled Python in `deps/python/`, then for Conda. They read the Conda environment name from `~/.config/PersonalScripts/conda-env.txt` and use `base` if the file is missing or empty. If Conda is unavailable, they use Python on `PATH`.
+Use the commands or shortcuts below from the project directory or an extracted release.
 
 | Platform | GUI launcher | Command-line launcher |
 | --- | --- | --- |
@@ -283,6 +293,7 @@ editing restrictions, or PDF/A identification. Source files are retained.
 | [`tools/filesystem/openssl-file-hasher.py`](tools/filesystem/openssl-file-hasher.py) | **File hash calculator based on OpenSSL:**<br />Processes files in batches and supports common algorithms provided by OpenSSL, including `md5` and `sha256`. | `openssl` |
 | [`tools/filesystem/filename-shortener.py`](tools/filesystem/filename-shortener.py) | **Automatic long-filename truncation tool:**<br />Counts the UTF-8 encoded byte length and truncates filenames that exceed a specified limit (143 bytes by default, for compatibility with Synology encrypted-folder limits).<br />Extensions are **preserved**, and collisions receive an automatic `_1`, `_2`, and so on before the extension. | |
 | [`tools/filesystem/file-timestamp-editor.py`](tools/filesystem/file-timestamp-editor.py) | **File and folder timestamp editor**<br />Change creation, modification and access times with optional random jitter. Back up and restore timestamps for all files and folders under a selected directory. | |
+| [`tools/windows/file-permission-repair.py`](tools/windows/file-permission-repair.py) | **Windows only. File and folder permission repair**<br />If the current user cannot access or modify a file or folder **without elevation**, this tool attempts to grant the necessary permissions to that user or to Everyone. Preview or apply changes to wildcard matches, optionally including immediate children or all descendants. | **Windows only**<br />**Python package:** `pywin32`<br />**Elevation required** |
 | [`tools/macos/ntfs-3g-mount-manager.py`](tools/macos/ntfs-3g-mount-manager.py) | **macOS only. Read-write NTFS mounting with ntfs-3g-mac**<br />Scan for NTFS partitions automatically, then mount, unmount or eject them. | **macOS only**<br />**Elevation required**<br />Allow kernel extensions from identified developers in Safe Mode, then install the `macFUSE` kernel extension and the `ntfs-3g-mac` mounting tool. |
 
 ### File System/Symbolic Link Tools
