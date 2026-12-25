@@ -15,7 +15,9 @@ from utils.qt_styles import on_theme_change, set_button_style, theme_text_color
 from utils.qt_widgets import configure_qt_application
 from ..common.llm_window import LlmWindow
 from .vision import OUTPUTS, SYSTEM_PROMPT, VisionTask, batch_results, document_source, vision_request
+from ..common.file_actions import show_pdf_completion
 from ..common.jobs import JobRunner
+from ..common.page_toolbar import TOOLBAR_STYLE
 from ..common.protocol import Json
 from ..common.preferences import read_preferences, save_preferences, choose_save_file, dialog_directory, remember_directory
 from ..common.viewer import install_preview_menu
@@ -26,23 +28,41 @@ from .model_dialog import ModelDialog
 from .ui_image_mainwindow import Ui_ImageWindow
 
 
+EMPTY_IMAGE_EXAMPLES = 8
+
+
 class ImageWindow(LlmWindow[JobRunner], Ui_ImageWindow):
     """Apply one recognition profile to the queue and retain text for each source."""
 
     def __init__(self, entry: Path) -> None:
         super().__init__()
         self.setupUi(self)
-        ButtonIcon.ADD.apply_to(self.open_button)
-        ButtonIcon.PASTE.apply_to(self.paste_button)
-        ButtonIcon.REMOVE.apply_to(self.remove_button)
+        self.image_toolbar.setStyleSheet(TOOLBAR_STYLE)
+        icon_size = self.image_toolbar.style().pixelMetric(QtWidgets.QStyle.PixelMetric.PM_SmallIconSize)
+        self.image_toolbar.setIconSize(QtCore.QSize(icon_size, icon_size))
+        self.add_images.setIconText(self.add_images.text())
+        for action, icon in (
+            (self.add_images, ButtonIcon.ADD), (self.paste_image, ButtonIcon.PASTE),
+            (self.remove_selected, ButtonIcon.REMOVE), (self.select_all, ButtonIcon.SELECT_ALL),
+            (self.recognize_selected, ButtonIcon.RUN), (self.rerecognize_selected, ButtonIcon.REFRESH),
+        ):
+            button = cast(QtWidgets.QToolButton, self.image_toolbar.widgetForAction(action))
+            icon.apply_to(button)
+            if action is self.recognize_selected:
+                set_button_style(button, "blue")
         ButtonIcon.COPY.apply_to(self.copy, self.copy_all)
+        set_button_style(self.copy, "blue")
         ButtonIcon.SAVE_AS.apply_to(self.save)
         self._loading = self._closing = self._close_when_idle = self._running = False
         self._init_api_state()
         self._init_api_clients()
         self.queue: list[str] = []
         self.position = 0
+        self.done = 0
         self.failed = 0
+        self._skipped = 0
+        self._no_text = 0
+        self._empty_names: list[str] = []
         self._failed_image: str | None = None
         self.stopping = False
         self.output_format = "text"
@@ -84,16 +104,18 @@ class ImageWindow(LlmWindow[JobRunner], Ui_ImageWindow):
         self.saved_vision = self.vision_options.to_data()
         self.mode.currentIndexChanged.connect(self._mode_changed)
         self.splitter.setSizes([350, 810])
-        self.open_button.clicked.connect(self._open)
-        self.paste_button.clicked.connect(self._paste)
-        self.paste_button.setShortcut(QtGui.QKeySequence.StandardKey.Paste)
-        self.remove_button.clicked.connect(self._remove)
-        self.current_button.clicked.connect(self._run_current)
-        self.run_button.clicked.connect(self._run)
+        self.add_images.triggered.connect(self._open)
+        self.paste_image.triggered.connect(self._paste)
+        self.paste_image.setShortcut(QtGui.QKeySequence.StandardKey.Paste)
+        self.remove_selected.triggered.connect(self._remove)
+        self.select_all.triggered.connect(self.list.selectAll)
+        self.recognize_selected.triggered.connect(lambda: self._run_selected(replace=False))
+        self.rerecognize_selected.triggered.connect(lambda: self._run_selected(replace=True))
         on_theme_change(self.list, self._refresh_status_colors)
         self.list.header().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
         self.list.header().setStretchLastSection(False)
         self.list.currentItemChanged.connect(self._show)
+        self.list.itemSelectionChanged.connect(self._selection_changed)
         self.list.customContextMenuRequested.connect(self._list_menu)
         install_preview_menu(self.viewer, reset=self.viewer.fit_page,
                              fit=self.viewer.fit_page, original=self._original_image_size)
@@ -110,8 +132,6 @@ class ImageWindow(LlmWindow[JobRunner], Ui_ImageWindow):
         self.tabs.currentChanged.connect(self._show)
         self.copy.clicked.connect(lambda: self._copy(self._current_text()))
         self.copy_all.clicked.connect(lambda: self._copy(self._all_text()))
-        for button in (self.current_button, self.copy):
-            set_button_style(button, "blue")
         self.save.clicked.connect(self._save)
         self.tasks.bind_runner(self.runner, with_progress=True, external_stop=self._stop_vision)
         self.drop_filter = FileDropFilter(self, self.add_file, lambda: not self.runner.busy and not self._api_busy,
@@ -209,18 +229,23 @@ class ImageWindow(LlmWindow[JobRunner], Ui_ImageWindow):
         self._sync_api()
         self.formula_install.setEnabled(idle)
         self.formula_remove.setEnabled(idle and self.formula_present)
-        can_run = idle and (self.mode.currentIndex() != 3 or self.formula_ready)
-        for widget in (self.mode, self.delimiter, self.api_tabs, self.panel, self.open_button, self.paste_button):
+        for widget in (self.mode, self.delimiter, self.api_tabs, self.panel, self.add_images, self.paste_image):
             widget.setEnabled(idle)
-        self.remove_button.setEnabled(idle and bool(self.rows))
-        self.run_button.setEnabled(can_run and bool(self.rows))
-        self.current_button.setEnabled(can_run and bool(self._current_key()))
+        self.select_all.setEnabled(idle and bool(self.rows))
+        self._selection_changed()
         self.copy_image.setEnabled(bool(self._current_key()))
         self.save_image.setEnabled(bool(self._current_key()))
         self.tasks.set_external_state(self._running and not self.stopping)
         self.copy.setEnabled(bool(self._current_text()))
         self.copy_all.setEnabled(bool(self.results))
         self.save.setEnabled(bool(self.results))
+
+    def _selection_changed(self) -> None:
+        selected = not self.runner.busy and not self._api_busy and self.list.selectionModel().hasSelection()
+        self.remove_selected.setEnabled(selected)
+        can_run = selected and (self.mode.currentIndex() != 3 or self.formula_ready)
+        self.recognize_selected.setEnabled(can_run)
+        self.rerecognize_selected.setEnabled(can_run)
 
     def _settings_changed(self) -> None:
         settings = self.panel.settings()
@@ -297,33 +322,51 @@ class ImageWindow(LlmWindow[JobRunner], Ui_ImageWindow):
         else:
             self.status.setText("Could not save the clipboard image.")
 
+    def _selection(self) -> tuple[list[tuple[int, int]], list[str]]:
+        """Snapshot whole rows in list order, independent of the order of Ctrl-clicks."""
+        spans = self.list.selectionModel().selection().toList()
+        ranges = sorted((span.top(), span.bottom()) for span in spans if span.left() == 0)
+        if ranges == [(0, len(self.rows) - 1)]:
+            return ranges, list(self.rows)
+        model = self.list.model()
+        role = QtCore.Qt.ItemDataRole.UserRole
+        paths = [model.index(i, 0).data(role) for first, last in ranges for i in range(first, last + 1)]
+        return ranges, paths
+
     def _remove(self) -> None:
-        for item in self.list.selectedItems():
-            key = item.data(0, QtCore.Qt.ItemDataRole.UserRole)
-            self.rows.pop(key)
-            self.results.pop(key, None)
-            self.api_log.forget([key])
-            self.list.takeTopLevelItem(self.list.indexOfTopLevelItem(item))
+        ranges, paths = self._selection()
+        if not paths:
+            return
+        self.api_log.forget(paths)
+        with QtCore.QSignalBlocker(self.list):
+            if len(paths) == len(self.rows):
+                self.rows.clear()
+                self.results.clear()
+                self.list.clear()
+            else:
+                self.list.clearSelection()
+                for path in paths:
+                    del self.rows[path]
+                    self.results.pop(path, None)
+                for first, last in reversed(ranges):
+                    self.list.model().removeRows(first, last - first + 1)
         self._show()
 
     def _list_menu(self, pos: QtCore.QPoint) -> None:
         item = self.list.itemAt(pos)
         if item is not None:
-            flag = (QtCore.QItemSelectionModel.SelectionFlag.NoUpdate if item.isSelected() else
-                    QtCore.QItemSelectionModel.SelectionFlag.ClearAndSelect)
+            flags = QtCore.QItemSelectionModel.SelectionFlag
+            flag = flags.NoUpdate if item.isSelected() else flags.ClearAndSelect | flags.Rows
             self.list.setCurrentItem(item, 0, flag)
         menu = QtWidgets.QMenu(self.list)
-        menu.addAction("Add images...", self.open_button.click).setEnabled(self.open_button.isEnabled())
-        menu.addAction("Paste image", self.paste_button.click).setEnabled(self.paste_button.isEnabled())
+        menu.addActions([self.add_images, self.paste_image])
         menu.addSeparator()
-        editable = item is not None and self.remove_button.isEnabled()
-        menu.addAction("Delete image", self._remove).setEnabled(editable)
-        menu.addAction("Rename image...", self._rename_image).setEnabled(editable)
+        menu.addActions([self.remove_selected, self.select_all])
+        menu.addAction("Rename image...", self._rename_image).setEnabled(item is not None and self.remove_selected.isEnabled())
         menu.addAction("Copy image", self.copy_image.trigger).setEnabled(item is not None)
         menu.addAction("Save image...", self.save_image.trigger).setEnabled(item is not None)
         menu.addSeparator()
-        menu.addAction("Recognize current", self.current_button.click).setEnabled(item is not None and self.current_button.isEnabled())
-        menu.addAction("Recognize all", self.run_button.click).setEnabled(self.run_button.isEnabled())
+        menu.addActions([self.recognize_selected, self.rerecognize_selected])
         menu.exec(self.list.viewport().mapToGlobal(pos))
         menu.deleteLater()
 
@@ -346,17 +389,25 @@ class ImageWindow(LlmWindow[JobRunner], Ui_ImageWindow):
         item.setForeground(3, QtGui.QBrush(theme_text_color(color, self.list)) if color else QtGui.QBrush())
         item.setText(3, status)
 
-    def _run(self) -> None:
-        self._start_images(list(self.rows))
-
-    def _run_current(self) -> None:
-        key = self._current_key()
-        if key:
-            self._start_images([key])
+    def _run_selected(self, *, replace: bool) -> None:
+        if self.runner.busy or self._api_busy:
+            return
+        _, paths = self._selection()
+        if not paths:
+            return
+        total = len(paths)
+        if not replace and self.results:
+            # A successful empty transcription is complete. Failed images have no result.
+            paths = [path for path in paths if path not in self.results]
+        self._skipped = total - len(paths)
+        self._no_text = 0
+        self._empty_names.clear()
+        if not paths:
+            self._report_recognition(0, 0)
+            return
+        self._start_images(paths)
 
     def _start_images(self, paths: list[str]) -> None:
-        if not paths or self.runner.busy or self._api_busy:
-            return
         if self.mode.currentIndex() == 3:
             self._refresh_formula()
             self._enabled()
@@ -369,13 +420,16 @@ class ImageWindow(LlmWindow[JobRunner], Ui_ImageWindow):
             except ValueError as exc:
                 QtWidgets.QMessageBox.warning(self, "Vision API", str(exc))
                 return
-        self.results.clear()
+        self.queue = paths
         self._failed_image = None
         self.api_log.forget(paths)
         if self.rendered is not None:
             self.rendered.reset_view()
         for path in paths:
             item = self.rows[path]
+            if item.text(3) == "Ready":
+                continue
+            self.results.pop(path, None)
             item.setData(3, QtCore.Qt.ItemDataRole.UserRole, None)
             self._set_row_status(item, "Ready")
             item.setToolTip(3, "")
@@ -388,8 +442,7 @@ class ImageWindow(LlmWindow[JobRunner], Ui_ImageWindow):
         self.save.setText(f"Save as {OUTPUTS[self.output_format][0]}...")
         self.status.setText("Recognizing images...")
         if vision:
-            self.queue = paths
-            self.position = self.failed = 0
+            self.position = self.done = self.failed = 0
             self._running = True
             self.stopping = False
             self._next_image()
@@ -449,7 +502,7 @@ class ImageWindow(LlmWindow[JobRunner], Ui_ImageWindow):
 
     def _show_response(self, key: str | None) -> None:
         if key is not None:
-            self.list.setCurrentItem(self.rows[key])
+            self.list.setCurrentItem(self.rows[key], 0, QtCore.QItemSelectionModel.SelectionFlag.NoUpdate)
         self.tabs.setCurrentWidget(self.api_log)
         self.api_log.select_image(key)
         self.api_log.direction.setCurrentIndex(self.api_log.direction.findData("response"))
@@ -480,8 +533,9 @@ class ImageWindow(LlmWindow[JobRunner], Ui_ImageWindow):
         QtCore.QTimer.singleShot(0, self._next_image)
 
     def _vision_result(self, path: str, text: str, error: str) -> None:
+        self.done += 1
         self.failed += int(bool(error))
-        self._progress({"image": path, "done": len(self.results) + self.failed + int(not error),
+        self._progress({"image": path, "done": self.done,
                         "total": len(self.queue), **({"error": error} if error else {"text": text})})
 
     def _progress(self, message: dict) -> None:
@@ -497,6 +551,10 @@ class ImageWindow(LlmWindow[JobRunner], Ui_ImageWindow):
             item.setToolTip(3, message["error"])
         else:
             self.results[path] = message["text"].strip()
+            if not self.results[path]:
+                self._no_text += 1
+                if len(self._empty_names) < EMPTY_IMAGE_EXAMPLES:
+                    self._empty_names.append(item.text(0))
             self._set_row_status(item, "Recognized" if self.results[path] else "No text found")
             item.setToolTip(3, "")
         self.status.setText(f"{message['done']} / {message['total']} images")
@@ -505,6 +563,26 @@ class ImageWindow(LlmWindow[JobRunner], Ui_ImageWindow):
             self.text.setPlainText(self._current_text())
         self._update_rendered()
         self._enabled()
+
+    def _report_recognition(self, processed: int, failed: int) -> None:
+        """Report the original selection once, including images skipped before submission."""
+        total = processed + self._skipped
+        succeeded = processed - failed - self._no_text
+        summary = (f"Total: {total}\nSucceeded: {succeeded}\nNo text found: {self._no_text}\n"
+                   f"Skipped (already completed): {self._skipped}\nFailed: {failed}")
+        if not processed:
+            self.status.setText("All selected images are complete. Use Re-recognize selected to run them again.")
+            summary += "\n\nUse Re-recognize selected to run these images again."
+        else:
+            self.status.setText(f"Total: {total}   Succeeded: {succeeded}   No text: {self._no_text}   "
+                                f"Skipped: {self._skipped}   Failed: {failed}")
+        if self._empty_names:
+            summary += "\n\nNo text found in " + ", ".join(self._empty_names)
+            if self._no_text > len(self._empty_names):
+                summary += f" and {self._no_text - len(self._empty_names)} more"
+        if failed:
+            summary += "\n\nHover over a failed status to see the error."
+        show_pdf_completion(self, "Recognition complete", summary, warning=bool(failed))
 
     def _completed(self, message: dict) -> None:
         if self.formula_action:
@@ -538,19 +616,7 @@ class ImageWindow(LlmWindow[JobRunner], Ui_ImageWindow):
                 self._show_response(self._failed_image)
             if self.output_format in ("markdown", "fragment") and self.rendered is not None and self.rendered.browser is not None:
                 self.rendered.display(self._all_text(), fragment=self.output_format == "fragment")
-            empty = [self.rows[path].text(0) for path, text in self.results.items() if not text]
-            if empty or (not self.results and self._failed_image is None):
-                failed = message.get("failed", 0)
-                detail = "No text was recognized in this run."
-                if empty:
-                    detail = "No text found in " + ", ".join(empty[:8])
-                    if len(empty) > 8:
-                        detail += f" and {len(empty) - 8} more"
-                if failed:
-                    reason = next((row.toolTip(3) for row in self.rows.values() if row.toolTip(3)), "")
-                    detail += f"\n{failed} image(s) failed. {reason}"
-                QtWidgets.QMessageBox.information(self, "No recognized text", detail)
-            self.status.setText(f"Finished {message['total']} images. Failed: {message['failed']}.")
+            self._report_recognition(message["total"], message["failed"])
         else:
             if self.results:
                 self.tabs.setCurrentWidget(self.text)

@@ -27,19 +27,28 @@ and **Preview** (overlay appearance).
 
 The companion [Image to Text and Formula](../../image-to-text-and-formula.py) accepts local files, batch drops and
 clipboard images. Each row shows display dimensions and encoded file size. Clipboard
-sizes refer to temporary PNGs. Adding an image opens its preview. Recognize current processes the active row;
-Recognize all processes the list in order. Select a row to see its original image,
-recognized text and API exchange. Before recognition, only its original image is
-available. Recognize current replaces that row's results. Copy all, Save all and
-Formula preview use the latest run. GIF and TIFF inputs use their first frame.
-Right-click a row to rename it in the queue, remove selected rows, copy or save
-the source image, or start recognition. The status column shows **Recognized**
-in green and **Failed** in red.
+sizes refer to temporary PNGs. Adding an image opens its preview. GIF and TIFF
+inputs use their first frame. The current row supplies the image preview,
+recognized text and API exchange.
+
+Select one or more rows, or choose **Select all** in the toolbar or context
+menu. **Recognize selected** processes new and failed images in list order.
+It skips completed images, including those marked **No text found**.
+**Re-recognize selected** processes every selected image and replaces its
+previous result. **Copy all**, **Save** and **Formula preview** combine the
+retained results in list order. **Remove selected** removes rows from the
+queue without deleting source files. Right-click a row to rename it in the
+queue or copy or save its source image.
+
+Each completed run requests desktop attention and shows one summary for the
+original selection, even when every image was skipped. The total counts images
+with recognized text, images with no text, previously completed images skipped
+in this run and failures. Stopping a run does not show a completion dialog.
 
 Local OCR runs on CPU. Each Vision API mode keeps its own conversation for
 each endpoint until the window closes. Successful requests and replies
 accumulate across runs. **Context images** in API settings limits all images
-in each request (default 5). At 0, the whole selection is sent in one request
+in each request (default 5). At 0, all images due for recognition go in one request
 and all images in the active conversation carry over to the next request.
 With a positive limit, current images take priority.
 For seven new images with a limit of five, the second request contains the
@@ -62,7 +71,8 @@ custom instructions. Isolated letters are identified as variables by context.
 **API exchange** shows the selected image's most recent recognition request. Images
 submitted together share the same HTTP exchange. Select Request
 or Response to inspect the HTTP method and endpoint, status, JSON or error body.
-If recognition fails, the viewer selects the affected image and opens **Response**.
+If recognition fails, the viewer opens **Response** for the affected image
+and keeps the selection intact.
 An explicit API test opens its own response. Selecting an image returns to its
 exchange. The viewer shows the server's reply when available, or the connection
 error if the request never received a response.

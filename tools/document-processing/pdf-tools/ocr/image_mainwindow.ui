@@ -103,43 +103,24 @@
    <widget class="QWidget" name="body" native="true">
     <layout class="QVBoxLayout" name="body_layout" stretch="0,1,2,0,0">
      <item>
-      <layout class="QHBoxLayout" name="input_actions">
-       <item>
-        <widget class="QPushButton" name="open_button">
-         <property name="text">
-          <string>Add images...</string>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QPushButton" name="paste_button">
-         <property name="text">
-          <string>Paste image</string>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QPushButton" name="remove_button">
-         <property name="text">
-          <string>Remove selected</string>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QPushButton" name="current_button">
-         <property name="text">
-          <string>Recognize current</string>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QPushButton" name="run_button">
-         <property name="text">
-          <string>Recognize all</string>
-         </property>
-        </widget>
-       </item>
-      </layout>
+      <widget class="QToolBar" name="image_toolbar">
+       <property name="windowTitle">
+        <string>Images</string>
+       </property>
+       <property name="movable">
+        <bool>false</bool>
+       </property>
+       <property name="toolButtonStyle">
+        <enum>Qt::ToolButtonTextBesideIcon</enum>
+       </property>
+       <addaction name="add_images"/>
+       <addaction name="paste_image"/>
+       <addaction name="remove_selected"/>
+       <addaction name="select_all"/>
+       <addaction name="separator"/>
+       <addaction name="recognize_selected"/>
+       <addaction name="rerecognize_selected"/>
+      </widget>
      </item>
      <item>
       <widget class="QTreeWidget" name="list">
@@ -151,6 +132,9 @@
        </property>
        <property name="selectionMode">
         <enum>QAbstractItemView::ExtendedSelection</enum>
+       </property>
+       <property name="selectionBehavior">
+        <enum>QAbstractItemView::SelectRows</enum>
        </property>
        <property name="contextMenuPolicy">
         <enum>Qt::CustomContextMenu</enum>
@@ -249,6 +233,42 @@
     </layout>
    </widget>
   </widget>
+  <action name="add_images">
+   <property name="text">
+    <string>Add images...</string>
+   </property>
+  </action>
+  <action name="paste_image">
+   <property name="text">
+    <string>Paste image</string>
+   </property>
+  </action>
+  <action name="remove_selected">
+   <property name="text">
+    <string>Remove selected</string>
+   </property>
+  </action>
+  <action name="select_all">
+   <property name="text">
+    <string>Select all</string>
+   </property>
+  </action>
+  <action name="recognize_selected">
+   <property name="text">
+    <string>Recognize selected</string>
+   </property>
+   <property name="toolTip">
+    <string>Recognize new or failed images in the selection. Skip completed images.</string>
+   </property>
+  </action>
+  <action name="rerecognize_selected">
+   <property name="text">
+    <string>Re-recognize selected</string>
+   </property>
+   <property name="toolTip">
+    <string>Recognize every selected image again and replace its result.</string>
+   </property>
+  </action>
  </widget>
  <customwidgets>
   <customwidget>

@@ -11,14 +11,15 @@
 from PySide6.QtCore import (QCoreApplication, QDate, QDateTime, QLocale,
     QMetaObject, QObject, QPoint, QRect,
     QSize, QTime, QUrl, Qt)
-from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
-    QFont, QFontDatabase, QGradient, QIcon,
-    QImage, QKeySequence, QLinearGradient, QPainter,
-    QPalette, QPixmap, QRadialGradient, QTransform)
+from PySide6.QtGui import (QAction, QBrush, QColor, QConicalGradient,
+    QCursor, QFont, QFontDatabase, QGradient,
+    QIcon, QImage, QKeySequence, QLinearGradient,
+    QPainter, QPalette, QPixmap, QRadialGradient,
+    QTransform)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout, QHeaderView,
     QLabel, QMainWindow, QPlainTextEdit, QPushButton,
-    QSizePolicy, QSplitter, QTabWidget, QTreeWidget,
-    QTreeWidgetItem, QVBoxLayout, QWidget)
+    QSizePolicy, QSplitter, QTabWidget, QToolBar,
+    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..common.llm_window import ApiSettingsForm
 from ..common.task_buttons import TaskControls
@@ -34,6 +35,18 @@ class Ui_ImageWindow(object):
         if not ImageWindow.objectName():
             ImageWindow.setObjectName(u"ImageWindow")
         ImageWindow.resize(1160, 780)
+        self.add_images = QAction(ImageWindow)
+        self.add_images.setObjectName(u"add_images")
+        self.paste_image = QAction(ImageWindow)
+        self.paste_image.setObjectName(u"paste_image")
+        self.remove_selected = QAction(ImageWindow)
+        self.remove_selected.setObjectName(u"remove_selected")
+        self.select_all = QAction(ImageWindow)
+        self.select_all.setObjectName(u"select_all")
+        self.recognize_selected = QAction(ImageWindow)
+        self.recognize_selected.setObjectName(u"recognize_selected")
+        self.rerecognize_selected = QAction(ImageWindow)
+        self.rerecognize_selected.setObjectName(u"rerecognize_selected")
         self.splitter = QSplitter(ImageWindow)
         self.splitter.setObjectName(u"splitter")
         self.splitter.setOrientation(Qt.Horizontal)
@@ -105,41 +118,19 @@ class Ui_ImageWindow(object):
         self.body.setObjectName(u"body")
         self.body_layout = QVBoxLayout(self.body)
         self.body_layout.setObjectName(u"body_layout")
-        self.input_actions = QHBoxLayout()
-        self.input_actions.setObjectName(u"input_actions")
-        self.open_button = QPushButton(self.body)
-        self.open_button.setObjectName(u"open_button")
+        self.image_toolbar = QToolBar(self.body)
+        self.image_toolbar.setObjectName(u"image_toolbar")
+        self.image_toolbar.setMovable(False)
+        self.image_toolbar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
 
-        self.input_actions.addWidget(self.open_button)
-
-        self.paste_button = QPushButton(self.body)
-        self.paste_button.setObjectName(u"paste_button")
-
-        self.input_actions.addWidget(self.paste_button)
-
-        self.remove_button = QPushButton(self.body)
-        self.remove_button.setObjectName(u"remove_button")
-
-        self.input_actions.addWidget(self.remove_button)
-
-        self.current_button = QPushButton(self.body)
-        self.current_button.setObjectName(u"current_button")
-
-        self.input_actions.addWidget(self.current_button)
-
-        self.run_button = QPushButton(self.body)
-        self.run_button.setObjectName(u"run_button")
-
-        self.input_actions.addWidget(self.run_button)
-
-
-        self.body_layout.addLayout(self.input_actions)
+        self.body_layout.addWidget(self.image_toolbar)
 
         self.list = QTreeWidget(self.body)
         self.list.setObjectName(u"list")
         self.list.setRootIsDecorated(False)
         self.list.setAlternatingRowColors(True)
         self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.list.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.list.setContextMenuPolicy(Qt.CustomContextMenu)
 
         self.body_layout.addWidget(self.list)
@@ -204,6 +195,14 @@ class Ui_ImageWindow(object):
         self.splitter.addWidget(self.body)
         ImageWindow.setCentralWidget(self.splitter)
 
+        self.image_toolbar.addAction(self.add_images)
+        self.image_toolbar.addAction(self.paste_image)
+        self.image_toolbar.addAction(self.remove_selected)
+        self.image_toolbar.addAction(self.select_all)
+        self.image_toolbar.addSeparator()
+        self.image_toolbar.addAction(self.recognize_selected)
+        self.image_toolbar.addAction(self.rerecognize_selected)
+
         self.retranslateUi(ImageWindow)
 
         QMetaObject.connectSlotsByName(ImageWindow)
@@ -211,16 +210,24 @@ class Ui_ImageWindow(object):
 
     def retranslateUi(self, ImageWindow):
         ImageWindow.setWindowTitle(QCoreApplication.translate("ImageWindow", u"Image to Text and Formula", None))
+        self.add_images.setText(QCoreApplication.translate("ImageWindow", u"Add images...", None))
+        self.paste_image.setText(QCoreApplication.translate("ImageWindow", u"Paste image", None))
+        self.remove_selected.setText(QCoreApplication.translate("ImageWindow", u"Remove selected", None))
+        self.select_all.setText(QCoreApplication.translate("ImageWindow", u"Select all", None))
+        self.recognize_selected.setText(QCoreApplication.translate("ImageWindow", u"Recognize selected", None))
+#if QT_CONFIG(tooltip)
+        self.recognize_selected.setToolTip(QCoreApplication.translate("ImageWindow", u"Recognize new or failed images in the selection. Skip completed images.", None))
+#endif // QT_CONFIG(tooltip)
+        self.rerecognize_selected.setText(QCoreApplication.translate("ImageWindow", u"Re-recognize selected", None))
+#if QT_CONFIG(tooltip)
+        self.rerecognize_selected.setToolTip(QCoreApplication.translate("ImageWindow", u"Recognize every selected image again and replace its result.", None))
+#endif // QT_CONFIG(tooltip)
         self.formula_install.setText(QCoreApplication.translate("ImageWindow", u"Install model (99 MiB)", None))
         self.formula_remove.setText(QCoreApplication.translate("ImageWindow", u"Uninstall model", None))
         self.formula_hint.setText("")
         self.api_tabs.setTabText(self.api_tabs.indexOf(self.vision_options), QCoreApplication.translate("ImageWindow", u"Recognition", None))
         self.api_tabs.setTabText(self.api_tabs.indexOf(self.api_form), QCoreApplication.translate("ImageWindow", u"API settings", None))
-        self.open_button.setText(QCoreApplication.translate("ImageWindow", u"Add images...", None))
-        self.paste_button.setText(QCoreApplication.translate("ImageWindow", u"Paste image", None))
-        self.remove_button.setText(QCoreApplication.translate("ImageWindow", u"Remove selected", None))
-        self.current_button.setText(QCoreApplication.translate("ImageWindow", u"Recognize current", None))
-        self.run_button.setText(QCoreApplication.translate("ImageWindow", u"Recognize all", None))
+        self.image_toolbar.setWindowTitle(QCoreApplication.translate("ImageWindow", u"Images", None))
         ___qtreewidgetitem = self.list.headerItem()
         ___qtreewidgetitem.setText(3, QCoreApplication.translate("ImageWindow", u"Status", None));
         ___qtreewidgetitem.setText(2, QCoreApplication.translate("ImageWindow", u"File size", None));
