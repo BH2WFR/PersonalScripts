@@ -32,7 +32,8 @@ def run(request: dict[str, Json], progress: Callable[[dict[str, Json]], None]) -
             if not 1 <= target <= 9600 or not 1 <= quality <= 100:
                 raise ValueError("DPI must be 1–9600 and JPEG quality must be 1–100.")
             result = optimize(doc, control, target, quality, request["deduplicate"] is True,
-                              jpeg_for_lossless=request.get("jpeg_for_lossless", True) is True)
+                              jpeg_for_lossless=request.get("jpeg_for_lossless", True) is True,
+                              grayscale=request.get("grayscale") is True)
             compress_non_images = request.get("compress_non_images", True) is True
             skipped: dict[str, Json] = {"kind": "unchanged", "size": size, "reason": "No size reduction"}
             control.checkpoint()

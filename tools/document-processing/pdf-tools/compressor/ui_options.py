@@ -15,8 +15,9 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QApplication, QCheckBox, QHBoxLayout, QLabel,
-    QSizePolicy, QSpacerItem, QToolBar, QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QGridLayout, QHBoxLayout,
+    QLabel, QSizePolicy, QSpacerItem, QToolBar,
+    QWidget)
 
 from utils.qt_widgets import NoWheelSpinBox
 
@@ -69,25 +70,31 @@ class Ui_CompressionOptions(object):
         self.optionsToolbar.setSizePolicy(sizePolicy)
         self.optionsPanel = QWidget(self.optionsToolbar)
         self.optionsPanel.setObjectName(u"optionsPanel")
-        self.compressionOptions = QHBoxLayout(self.optionsPanel)
+        self.compressionOptions = QGridLayout(self.optionsPanel)
         self.compressionOptions.setObjectName(u"compressionOptions")
         self.compressionOptions.setContentsMargins(0, 0, 0, 0)
         self.jpeg_for_lossless = QCheckBox(self.optionsPanel)
         self.jpeg_for_lossless.setObjectName(u"jpeg_for_lossless")
         self.jpeg_for_lossless.setChecked(True)
 
-        self.compressionOptions.addWidget(self.jpeg_for_lossless)
+        self.compressionOptions.addWidget(self.jpeg_for_lossless, 0, 0, 1, 1)
+
+        self.grayscale = QCheckBox(self.optionsPanel)
+        self.grayscale.setObjectName(u"grayscale")
+        self.grayscale.setChecked(False)
+
+        self.compressionOptions.addWidget(self.grayscale, 0, 1, 1, 1)
 
         self.compress_non_images = QCheckBox(self.optionsPanel)
         self.compress_non_images.setObjectName(u"compress_non_images")
         self.compress_non_images.setChecked(True)
 
-        self.compressionOptions.addWidget(self.compress_non_images)
+        self.compressionOptions.addWidget(self.compress_non_images, 1, 0, 1, 1)
 
         self.deduplicate = QCheckBox(self.optionsPanel)
         self.deduplicate.setObjectName(u"deduplicate")
 
-        self.compressionOptions.addWidget(self.deduplicate)
+        self.compressionOptions.addWidget(self.deduplicate, 1, 1, 1, 1)
 
         self.optionsToolbar.addWidget(self.optionsPanel)
 
@@ -118,9 +125,13 @@ class Ui_CompressionOptions(object):
 #if QT_CONFIG(tooltip)
         self.jpeg_for_lossless.setToolTip(QCoreApplication.translate("CompressionOptions", u"Try JPEG on lossless images with many colors when it saves space. Target DPI applies with either setting.", None))
 #endif // QT_CONFIG(tooltip)
+        self.grayscale.setText(QCoreApplication.translate("CompressionOptions", u"Convert color images to grayscale", None))
+#if QT_CONFIG(tooltip)
+        self.grayscale.setToolTip(QCoreApplication.translate("CompressionOptions", u"Remove color from supported RGB images when the result is smaller. Text, vector graphics and one-bit scans keep their colors.", None))
+#endif // QT_CONFIG(tooltip)
         self.compress_non_images.setText(QCoreApplication.translate("CompressionOptions", u"Compress non-image data", None))
 #if QT_CONFIG(tooltip)
-        self.compress_non_images.setToolTip(QCoreApplication.translate("CompressionOptions", u"Losslessly compress eligible PDF streams, including page content and object-level XML metadata.", None))
+        self.compress_non_images.setToolTip(QCoreApplication.translate("CompressionOptions", u"Compress page content and XML metadata losslessly and share duplicate embedded font data.", None))
 #endif // QT_CONFIG(tooltip)
         self.deduplicate.setText(QCoreApplication.translate("CompressionOptions", u"Merge identical images", None))
 #if QT_CONFIG(tooltip)

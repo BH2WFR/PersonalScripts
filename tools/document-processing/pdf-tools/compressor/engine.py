@@ -1,4 +1,4 @@
-"""Optimize page and nested Form image XObjects without rebuilding page content."""
+"""Optimize images, embedded font programs and XML without rebuilding page content."""
 
 from collections import defaultdict
 from collections.abc import Iterator
@@ -17,15 +17,18 @@ from ..common.task_control import TaskControl
 
 
 # Unrecognised keys may attach identity or rendering semantics to a particular object.
-IMAGE_KEYS = frozenset("Type Subtype Width Height BitsPerComponent ColorSpace Filter DecodeParms "
+IMAGE_KEYS = frozenset("Type Subtype Name Width Height BitsPerComponent ColorSpace Filter DecodeParms "
                        "Length Interpolate Intent Decode ImageMask Mask SMask Metadata".split())
 STORAGE_KEYS = frozenset(("Length", "Filter", "DecodeParms"))
+FONT_FILES = ("FontFile", "FontFile2", "FontFile3")
 # Require a meaningful size advantage before introducing JPEG artifacts.
 JPEG_SIZE_FRACTION = 0.8
 _BITONAL_FILTERS = {"null", "/FlateDecode", "[/FlateDecode]", "/CCITTFaxDecode",
                     "[/CCITTFaxDecode]", "[/FlateDecode/CCITTFaxDecode]"}
 type PixelKey = tuple[bytes, int, int]
 type ResourceSlot = tuple[mupdf.PdfObj, mupdf.PdfObj]
+type StreamProperties = tuple[tuple[str, tuple[str, str]], ...]
+type StreamSignature = tuple[str, bytes, StreamProperties]
 
 
 @dataclass
@@ -119,7 +122,8 @@ def _rewrite_bitonal(document: pymupdf.Document, xref: int, obj: mupdf.PdfObj, c
 
 
 def _rewrite(document: pymupdf.Document, xref: int, pix: pymupdf.Pixmap, mode: str,
-             dpi: float, target: int, quality: int, jpeg: bool, old_size: int, allow_lossy: bool) -> bool:
+             dpi: float, target: int, quality: int, jpeg: bool, old_size: int, allow_lossy: bool,
+             *, grayscale: bool) -> bool:
     scale = min(1.0, target / dpi)
     size = (max(1, round(pix.width * scale)), max(1, round(pix.height * scale)))
     image = Image.frombytes(mode, (pix.width, pix.height), pix.samples_mv)
@@ -127,8 +131,11 @@ def _rewrite(document: pymupdf.Document, xref: int, pix: pymupdf.Pixmap, mode: s
     try_jpeg = (not jpeg and allow_lossy and
                 image.getcolors(maxcolors=256 if mode == "RGB" else 16) is None)
     resized = size != image.size
-    if not (resized or jpeg or try_jpeg):
+    convert_gray = grayscale and mode == "RGB"
+    if not (resized or jpeg or try_jpeg or convert_gray):
         return False
+    if convert_gray:
+        image = image.convert("L")
     if resized:
         image = image.resize(size, Image.Resampling.LANCZOS)
     if jpeg:
@@ -143,19 +150,61 @@ def _rewrite(document: pymupdf.Document, xref: int, pix: pymupdf.Pixmap, mode: s
     if len(encoded) >= old_size:
         return False
     ImageStream(encoded, "/DCTDecode" if jpeg else "/FlateDecode").write(document, xref)
+    if convert_gray:
+        document.xref_set_key(xref, "ColorSpace", "/DeviceGray")
     document.xref_set_key(xref, "Width", str(size[0]))
     document.xref_set_key(xref, "Height", str(size[1]))
     return True
 
 
+def _properties(document: pymupdf.Document, xref: int, keys: set[str]) -> StreamProperties:
+    """Compare typed dictionary entries independently of their order in the PDF."""
+    return tuple((key, document.xref_get_key(xref, key)) for key in sorted(keys))
+
+
+def _share_font_files(document: pymupdf.Document, descriptor: mupdf.PdfObj,
+                      programs: dict[tuple[str, int], mupdf.PdfObj],
+                      representatives: dict[StreamSignature, mupdf.PdfObj]) -> None:
+    """Share only the embedded program, leaving each font's metrics and mappings intact."""
+    for field in FONT_FILES:
+        program = mupdf.pdf_dict_gets(descriptor, field)
+        xref = mupdf.pdf_to_num(program)
+        if not xref:
+            continue
+        # Multiple descriptors may already share a stream. Read it at most once.
+        original = programs.get((field, xref))
+        if original is None:
+            if not mupdf.pdf_is_stream(program) or not mupdf.pdf_is_null(mupdf.pdf_dict_gets(program, "F")):
+                continue
+            data = document.xref_stream_raw(xref)
+            if not data:
+                continue
+            properties = _properties(document, xref, set(document.xref_get_keys(xref)))
+            signature = (field, hashlib.sha256(data).digest(), properties)
+            original = representatives.setdefault(signature, program)
+            programs[field, xref] = original
+        if mupdf.pdf_to_num(original) != xref:
+            mupdf.pdf_dict_puts(descriptor, field, original)
+
+
 def compress_object_metadata(document: pymupdf.Document, control: TaskControl) -> None:
-    """Deflate unfiltered object-level XML without parsing or changing the packets."""
+    """Share matching font streams and deflate object-level XML in one pass."""
     catalog_metadata = document.xref_get_key(document.pdf_catalog(), "Metadata")
     catalog_xref = int(catalog_metadata[1].split()[0]) if catalog_metadata[0] == "xref" else None
+    native = mupdf.pdf_document_from_fz_document(document.this)
+    programs: dict[tuple[str, int], mupdf.PdfObj] = {}
+    representatives: dict[StreamSignature, mupdf.PdfObj] = {}
     for xref in range(1, document.xref_length()):
         control.checkpoint()
-        if (xref == catalog_xref or not document.xref_is_stream(xref)
-                or document.xref_get_key(xref, "Type")[1] != "/Metadata"
+        obj = mupdf.pdf_load_object(native, xref)
+        kind = mupdf.pdf_to_name(mupdf.pdf_dict_gets(obj, "Type"))
+        if kind == "FontDescriptor":
+            _share_font_files(document, obj, programs, representatives)
+        elif kind == "Font":
+            descriptor = mupdf.pdf_dict_gets(obj, "FontDescriptor")
+            if not mupdf.pdf_is_indirect(descriptor) and mupdf.pdf_is_dict(descriptor):
+                _share_font_files(document, descriptor, programs, representatives)
+        if (kind != "Metadata" or xref == catalog_xref or not document.xref_is_stream(xref)
                 or document.xref_get_key(xref, "Subtype")[1] != "/XML"
                 or document.xref_get_key(xref, "Filter")[0] != "null"
                 or document.xref_get_key(xref, "F")[0] != "null"):
@@ -170,12 +219,14 @@ def compress_object_metadata(document: pymupdf.Document, control: TaskControl) -
 
 
 def optimize(document: pymupdf.Document, control: TaskControl, target: int,
-             quality: int, deduplicate: bool, *, jpeg_for_lossless: bool = True) -> Result:
+             quality: int, deduplicate: bool, *, jpeg_for_lossless: bool = True,
+             grayscale: bool = False) -> Result:
     """Compress one-bit scans and 8-bit images, optionally sharing equivalent resources.
 
     The lowest effective DPI across all placements of the same pixels protects
     large placements. Hashes group candidates within this document only. A second
     key preserves PDF semantics such as color profile, masks and interpolation.
+    Grayscale conversion applies only to eligible RGB images that shrink.
     """
     minimum: dict[PixelKey, float] = {}
     for key, axes in _placements(document, control, hashes=True):
@@ -192,7 +243,7 @@ def optimize(document: pymupdf.Document, control: TaskControl, target: int,
             if kind == "xref":
                 masks.add(int(value.split()[0]))
     allow_lossy = jpeg_for_lossless and quality < 100
-    representatives: dict[tuple[str, bytes, tuple[tuple[str, tuple[str, str]], ...]], int] = {}
+    representatives: dict[StreamSignature, int] = {}
     result = Result()
     for index, (xref, references) in enumerate(slots.items(), 1):
         control.checkpoint()
@@ -209,7 +260,7 @@ def optimize(document: pymupdf.Document, control: TaskControl, target: int,
             # A pixel hash permits different encodings of identical samples; for
             # other image types require identical encoded data and filter settings.
             ignored = STORAGE_KEYS if pix is not None else {"Length"}
-            properties = tuple((key, document.xref_get_key(xref, key)) for key in sorted(keys - ignored))
+            properties = _properties(document, xref, keys - ignored)
             samples = pix.samples_mv if pix is not None else document.xref_stream_raw(xref)
             if samples is None:
                 continue
@@ -235,6 +286,6 @@ def optimize(document: pymupdf.Document, control: TaskControl, target: int,
                 obj = mupdf.pdf_load_object(native, xref)
                 old_size = mupdf.pdf_to_int64(mupdf.pdf_dict_gets(obj, "Length"))
                 if _rewrite(document, xref, pix, mode, effective, target, quality, codec == "/DCTDecode",
-                            old_size, allow_lossy):
+                            old_size, allow_lossy, grayscale=grayscale):
                     result.rewritten += 1
     return result

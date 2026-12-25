@@ -24,14 +24,15 @@
     <item><widget class="QToolBar" name="optionsToolbar">
      <property name="windowTitle"><string>Compression options</string></property>
      <property name="sizePolicy"><sizepolicy hsizetype="Minimum" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
-     <widget class="QWidget" name="optionsPanel" native="true"><layout class="QHBoxLayout" name="compressionOptions">
+     <widget class="QWidget" name="optionsPanel" native="true"><layout class="QGridLayout" name="compressionOptions">
      <property name="leftMargin"><number>0</number></property>
      <property name="topMargin"><number>0</number></property>
      <property name="rightMargin"><number>0</number></property>
      <property name="bottomMargin"><number>0</number></property>
-     <item><widget class="QCheckBox" name="jpeg_for_lossless"><property name="text"><string>Allow JPEG for lossless images</string></property><property name="toolTip"><string>Try JPEG on lossless images with many colors when it saves space. Target DPI applies with either setting.</string></property><property name="checked"><bool>true</bool></property></widget></item>
-     <item><widget class="QCheckBox" name="compress_non_images"><property name="text"><string>Compress non-image data</string></property><property name="toolTip"><string>Losslessly compress eligible PDF streams, including page content and object-level XML metadata.</string></property><property name="checked"><bool>true</bool></property></widget></item>
-     <item><widget class="QCheckBox" name="deduplicate"><property name="text"><string>Merge identical images</string></property><property name="toolTip"><string>Share matching images within each PDF while retaining their placements.</string></property></widget></item>
+     <item row="0" column="0"><widget class="QCheckBox" name="jpeg_for_lossless"><property name="text"><string>Allow JPEG for lossless images</string></property><property name="toolTip"><string>Try JPEG on lossless images with many colors when it saves space. Target DPI applies with either setting.</string></property><property name="checked"><bool>true</bool></property></widget></item>
+     <item row="0" column="1"><widget class="QCheckBox" name="grayscale"><property name="text"><string>Convert color images to grayscale</string></property><property name="toolTip"><string>Remove color from supported RGB images when the result is smaller. Text, vector graphics and one-bit scans keep their colors.</string></property><property name="checked"><bool>false</bool></property></widget></item>
+     <item row="1" column="0"><widget class="QCheckBox" name="compress_non_images"><property name="text"><string>Compress non-image data</string></property><property name="toolTip"><string>Compress page content and XML metadata losslessly and share duplicate embedded font data.</string></property><property name="checked"><bool>true</bool></property></widget></item>
+     <item row="1" column="1"><widget class="QCheckBox" name="deduplicate"><property name="text"><string>Merge identical images</string></property><property name="toolTip"><string>Share matching images within each PDF while retaining their placements.</string></property></widget></item>
      </layout></widget>
     </widget></item>
     <item><spacer name="optionsSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>

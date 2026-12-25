@@ -42,7 +42,8 @@ class CompressorWindow(BatchWindow):
     def _options(self) -> dict[str, Json]:
         ui = self.options
         return {"dpi": ui.dpi.value(), "quality": ui.quality.value(), "deduplicate": ui.deduplicate.isChecked(),
-                "jpeg_for_lossless": ui.jpeg_for_lossless.isChecked(), "compress_non_images": ui.compress_non_images.isChecked()}
+                "grayscale": ui.grayscale.isChecked(), "jpeg_for_lossless": ui.jpeg_for_lossless.isChecked(),
+                "compress_non_images": ui.compress_non_images.isChecked()}
 
     def _update_details(self, row: QtWidgets.QTreeWidgetItem, reply: dict[str, Json]) -> None:
         if reply["kind"] == "scanned":

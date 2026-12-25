@@ -13,9 +13,10 @@ from _pdf_tools import run_pdf_module  # noqa: E402
 
 HELP = """PDF COMPRESSOR
 
-Batch-compress photos by target DPI and JPEG quality, optimize one-bit scans
-losslessly and optionally merge duplicate images. Only smaller copies are
-saved, without encryption or PDF/A identification.
+Compress photos by target DPI and JPEG quality, optionally converting RGB
+images to grayscale. Batch processing preserves one-bit scans losslessly
+and shares duplicate images and font data. Only smaller copies are saved,
+without encryption or PDF/A identification.
 
 Requirements:
   PySide6, PyMuPDF >= 1.28, Pillow, PyYAML.

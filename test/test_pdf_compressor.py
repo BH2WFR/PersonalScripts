@@ -93,8 +93,10 @@ class CompressorTests(unittest.TestCase):
         path = self.folder / "masked.pdf"
         sample(path, masked=True)
         with Pdf.open_document(path) as (doc, _):
+            for page in doc:
+                doc.xref_set_key(page.get_images()[0][0], "Name", "/Photo")
             before = [page.get_pixmap().samples for page in doc]
-            result = optimize(doc, TaskControl(), 72, 70, True)
+            result = optimize(doc, TaskControl(), 72, 70, True, grayscale=True)
             self.assertEqual((result.rewritten, result.merged), (0, 0))
             self.assertEqual(before, [page.get_pixmap().samples for page in doc])
             self.assertNotEqual(*before)
@@ -112,7 +114,7 @@ class CompressorTests(unittest.TestCase):
             doc.xref_set_key(page.xref, "Resources", f"<< /XObject << /Scan {scan} 0 R /Mask {mask} 0 R >> >>")
             page.set_contents(Pdf.new_object(doc, data=b"q 90 0 0 180 0 0 cm /Scan Do Q q 90 0 0 180 100 0 cm /Mask Do Q"))
             pixels = pymupdf.Pixmap(doc, scan).digest
-            result = optimize(doc, TaskControl(), 1, 1, False)
+            result = optimize(doc, TaskControl(), 1, 1, False, grayscale=True)
             self.assertEqual(result.rewritten, 1)
             self.assertEqual(doc.xref_stream_raw(mask), row * height)
             output = self.folder / "one-bit.pdf"
@@ -145,19 +147,135 @@ class CompressorTests(unittest.TestCase):
             with BytesIO() as stream:
                 photo.save(stream, format="JPEG", quality=95)
                 jpeg = page.insert_image(pymupdf.Rect(0, 0, 144, 144), stream=stream.getvalue())
+            doc.xref_set_key(jpeg, "Name", "/I91")
             art = Image.new("RGB", (256, 256), "red")
             for x in range(0, 256, 4):
                 art.paste("black", (x, 0, x+1, 256))
             with BytesIO() as stream:
                 art.save(stream, format="PNG")
                 line_art = page.insert_image(pymupdf.Rect(0, 150, 36, 186), stream=stream.getvalue())
-            before = len(doc.xref_stream_raw(jpeg))
+            before = doc.xref_stream_raw(jpeg)
             optimize(doc, TaskControl(), 300, 50, False)
             images = {im[0]: im[2:4] for im in page.get_images()}
             self.assertEqual(images[jpeg], (200, 200))  # 100 DPI before and after.
-            self.assertLess(len(doc.xref_stream_raw(jpeg)), before)
+            after = doc.xref_stream_raw(jpeg)
+            assert before and after
+            self.assertLess(len(after), len(before))
+            self.assertEqual(doc.xref_get_key(jpeg, "Name"), ("name", "/I91"))
             self.assertEqual(images[line_art], (150, 150))
             self.assertEqual(doc.xref_get_key(line_art, "Filter")[1], "/FlateDecode")
+
+    def test_image_names_remain_distinct_and_unknown_keys_still_block_rewriting(self) -> None:
+        with Pdf.open_document(self.source) as (doc, _):
+            first, second = (p.get_images()[0][0] for p in doc)
+            doc.xref_set_key(first, "Name", "/I1")
+            doc.xref_set_key(second, "Name", "/I2")
+            result = optimize(doc, TaskControl(), 72, 50, True)
+            self.assertEqual((result.rewritten, result.merged), (2, 0))
+            self.assertEqual([doc.xref_get_key(p.get_images()[0][0], "Name")[1] for p in doc], ["/I1", "/I2"])
+            doc.xref_set_key(first, "PrivateData", "true")
+            original = doc.xref_stream_raw(first)
+            optimize(doc, TaskControl(), 36, 10, True)
+            self.assertEqual(doc.xref_stream_raw(first), original)
+
+    def test_grayscale_is_opt_in_and_independent_of_downsampling_and_jpeg(self) -> None:
+        with Pdf.open_document(self.source) as (source, _):
+            pix = pymupdf.Pixmap(source, source[0].get_images()[0][0])
+            expected = Image.frombytes("RGB", (256, 256), pix.samples).convert("L").tobytes()
+            contents = [page.read_contents() for page in source]
+        for gray, jpeg in ((False, True), (True, False), (True, True)):
+            with self.subTest(gray=gray, jpeg=jpeg):
+                output = self.folder / f"gray-{gray}-{jpeg}.pdf"
+                request = dict(path=str(self.source), output=str(output), operation="export", dpi=600, quality=50,
+                               deduplicate=True, jpeg_for_lossless=jpeg, compress_non_images=False)
+                if gray:
+                    request["grayscale"] = True
+                self.assertEqual(run(request, lambda _: None)["kind"], "exported")
+                with Pdf.open_document(output) as (doc, _):
+                    self.assertEqual([page.read_contents() for page in doc], contents)
+                    first, second = (page.get_images()[0] for page in doc)
+                    self.assertEqual(first[0], second[0])
+                    self.assertEqual(first[2:5], (256, 256, 8))
+                    self.assertEqual(first[8], "DCTDecode" if jpeg else "FlateDecode")
+                    pix = pymupdf.Pixmap(doc, first[0])
+                    self.assertEqual(pix.n, 1 if gray else 3)
+                    if gray:
+                        self.assertEqual(doc.xref_get_key(first[0], "ColorSpace")[1], "/DeviceGray")
+                    if not jpeg:
+                        self.assertEqual(pix.samples, expected)
+
+    def test_grayscale_jpeg_changes_color_space_only_when_smaller(self) -> None:
+        photo = Image.frombytes("RGB", (256, 256), random.Random(23).randbytes(256 * 256 * 3))
+        for source_quality, target_quality, accepted in ((95, 50, True), (5, 100, False)):
+            with self.subTest(accepted=accepted), pymupdf.open() as doc, BytesIO() as stream:
+                photo.save(stream, format="JPEG", quality=source_quality)
+                page = doc.new_page()
+                xref = page.insert_image(pymupdf.Rect(0, 0, 144, 144), stream=stream.getvalue())
+                doc.xref_set_key(xref, "Name", "/Photo")
+                original = doc.xref_object(xref), doc.xref_stream_raw(xref)
+                result = optimize(doc, TaskControl(), 350, target_quality, False, grayscale=True)
+                self.assertEqual(result.rewritten, int(accepted))
+                if accepted:
+                    self.assertEqual(doc.xref_get_key(xref, "Name")[1], "/Photo")
+                    self.assertEqual(doc.xref_get_key(xref, "ColorSpace")[1], "/DeviceGray")
+                    payload = doc.xref_stream_raw(xref)
+                    assert payload is not None
+                    with Image.open(BytesIO(payload)) as encoded:
+                        self.assertEqual(encoded.mode, "L")
+                else:
+                    self.assertEqual((doc.xref_object(xref), doc.xref_stream_raw(xref)), original)
+
+    def test_non_image_option_shares_font_programs_without_merging_fonts(self) -> None:
+        path, output = self.folder / "fonts.pdf", self.folder / "shared.pdf"
+        with pymupdf.open() as src, pymupdf.open() as doc:
+            page = src.new_page()
+            page.insert_font(fontname="Embedded", fontbuffer=pymupdf.Font("helv").buffer)
+            page.insert_text((36, 72), "Searchable text", fontname="Embedded")
+            for _ in range(2):
+                doc.insert_pdf(src)
+            Pdf.save_new(doc, path, compact=False)
+
+        def programs(document: pymupdf.Document) -> dict[int, str]:
+            return {xref: document.xref_get_key(xref, "FontFile3")[1]
+                    for xref in range(1, document.xref_length())
+                    if document.xref_get_key(xref, "Type")[1] == "/FontDescriptor"}
+
+        with Pdf.open_document(path) as (before, _):
+            self.assertEqual(len(set(programs(before).values())), 2)
+            pages = [(p.get_text(), p.get_pixmap().digest) for p in before]
+        request = dict(path=str(path), output=str(output), operation="export", dpi=350, quality=50, deduplicate=False)
+        self.assertEqual(run({**request, "compress_non_images": False}, lambda _: None)["kind"], "unchanged")
+        self.assertFalse(output.exists())
+        self.assertEqual(run(request, lambda _: None)["kind"], "exported")
+        self.assertLess(output.stat().st_size, path.stat().st_size)
+        with Pdf.open_document(output) as (after, _):
+            refs = programs(after)
+            self.assertEqual(len(refs), 2)
+            self.assertEqual(len(set(refs.values())), 1)
+            self.assertEqual([(p.get_text(), p.get_pixmap().digest) for p in after], pages)
+
+    def test_font_program_identity_requires_matching_slot_dictionary_and_bytes(self) -> None:
+        with pymupdf.open() as doc:
+            doc.new_page()
+
+            def program(data: bytes, length: int = 4) -> int:
+                return Pdf.new_object(doc, f"<< /Length1 {length} >>", data)
+
+            original = program(b"ABCD")
+            different = program(b"ABCE")
+            other_length = program(b"ABCD", 3)
+            other_slot = program(b"ABCD")
+            duplicate = program(b"ABCD")
+            descriptors = []
+            for xref in (original, different, other_length):
+                descriptors.append(Pdf.new_object(doc, f"<< /Type /FontDescriptor /FontFile2 {xref} 0 R >>"))
+            separate = Pdf.new_object(doc, f"<< /Type /FontDescriptor /FontFile {other_slot} 0 R >>")
+            inline = Pdf.new_object(doc, f"<< /Type /Font /FontDescriptor << /FontFile2 {duplicate} 0 R >> >>")
+            compress_object_metadata(doc, TaskControl())
+            for owner, expected in zip(descriptors, (original, different, other_length), strict=True):
+                self.assertEqual(doc.xref_get_key(owner, "FontFile2")[1], f"{expected} 0 R")
+            self.assertEqual(doc.xref_get_key(separate, "FontFile")[1], f"{other_slot} 0 R")
+            self.assertEqual(doc.xref_get_key(inline, "FontDescriptor/FontFile2")[1], f"{original} 0 R")
 
     def test_object_metadata_round_trip(self) -> None:
         packet = b"<metadata>" + b"<tag>sample</tag>" * 200 + b"</metadata>"
@@ -180,6 +298,7 @@ class CompressorTests(unittest.TestCase):
         with Pdf.open_document(self.source) as (doc, _):
             first, second = (page.get_images()[0][0] for page in doc)
             pixels = doc.xref_stream(first)
+            assert pixels is not None
             doc.update_stream(first, pixels, compress=False)
             doc.update_stream(second, zlib.compress(pixels, 1), compress=False)
             doc.xref_set_key(second, "Filter", "/FlateDecode")
@@ -368,6 +487,8 @@ class CompressorTests(unittest.TestCase):
                 self.assertTrue(event.isAccepted())
         self.assertEqual(insertions, [(0, 1)])
         self.assertTrue(window.options.deduplicate.isChecked())
+        self.assertFalse(window.options.grayscale.isChecked())
+        self.assertFalse(window._options()["grayscale"])
         self.assertTrue(window.options.jpeg_for_lossless.isChecked())
         self.assertTrue(window.options.compress_non_images.isChecked())
         self.assertEqual(len(window.rows), 2)
@@ -424,7 +545,7 @@ class CompressorTests(unittest.TestCase):
         window.ui.deselect_all.click()
         self.assertFalse(window.ui.export_selected.isEnabled())
         self.assertTrue(window.ui.export_all.isEnabled())
-        self.assertTrue(all(widget.isVisible() for widget in (window.options.dpi, window.options.quality,
+        self.assertTrue(all(widget.isVisible() for widget in (window.options.dpi, window.options.quality, window.options.grayscale,
                             window.options.jpeg_for_lossless, window.options.compress_non_images, window.options.deduplicate)))
         toolbar_offset = window.options.settingsToolbar.geometry().center().y() - window.options.optionsToolbar.geometry().center().y()
         self.assertLessEqual(abs(toolbar_offset), 1)
@@ -451,6 +572,7 @@ class CompressorTests(unittest.TestCase):
         self.assertEqual(window.rows[second].text(CompressionColumn.DPI), "Not checked")
         window.options.jpeg_for_lossless.setChecked(False)
         window.options.compress_non_images.setChecked(False)
+        window.options.grayscale.click()
         stage_progress: list[tuple[int, int]] = []
         window.runner.progress.connect(lambda _: stage_progress.append((window.ui.progress.value(),
                                                                        window.ui.progress.maximum())))
@@ -459,6 +581,7 @@ class CompressorTests(unittest.TestCase):
             window.ui.export_all.click()
         choose_folder.assert_called_once()
         self.assertFalse(window.options.jpeg_for_lossless.isEnabled())
+        self.assertFalse(window.options.grayscale.isEnabled())
         self.assertFalse(window.ui.export_selected.isEnabled())
         self.assertTrue(window.ui.progress.isEnabled())
         wait_until_idle()
@@ -478,6 +601,7 @@ class CompressorTests(unittest.TestCase):
             self.assertEqual(row.text(CompressionColumn.RATIO), f"{compressed_size / original_size:.1%}")
             with Pdf.open_document(row.toolTip(Column.OUTPUT)) as (doc, _):
                 self.assertNotEqual(doc[0].get_images()[0][8], "DCTDecode")
+                self.assertEqual(doc[0].get_images()[0][5], "DeviceGray")
 
         # The entire batch is started again with both destinations occupied.
         for action in (ConflictAction.RENAME, ConflictAction.SKIP, ConflictAction.REPLACE):

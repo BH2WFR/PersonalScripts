@@ -105,8 +105,9 @@ can run without a scan. Only smaller results are published.
 
 The compressor downsamples eligible 8-bit gray/RGB image XObjects using their
 largest placement, including compatible ICC profiles. Lower-resolution images
-keep their dimensions. Masked, inline and unsupported images retain their
-encoding. JPEGs use the selected quality.
+keep their dimensions. An image's optional `/Name` is preserved during compression
+and remains part of its identity when merging images. Masked, inline and unsupported
+images retain their encoding. JPEGs use the selected quality.
 
 The binarizer, rasterizer and compressor share a [one-bit image encoder](common/image_stream.py).
 By default it compares packed Flate, CCITT Group 4 and Group 4 wrapped in Flate,
@@ -119,9 +120,23 @@ these scans or alter the OCR layer.
 **Allow JPEG for lossless images** tries JPEG below quality 100 for raw or
 Flate images with more than 256 colors or 16 gray levels. JPEG must save at
 least 20% against both the source stream and the new lossless encoding.
-**Compress non-image data** compresses eligible content and XML streams.
-Deduplication checks both SHA-256 hashes and rendering properties before
-sharing page or Form resources within a file.
+
+**Convert color images to grayscale** is off by default. When enabled, eligible
+8-bit RGB images (including compatible ICC profiles) are converted to single-channel
+DeviceGray before resizing, even below the target DPI. The compressor replaces
+an image only if its encoded stream shrinks. Some images may therefore retain
+their colors. Disabling JPEG for lossless images keeps converted raw and Flate
+images in Flate. Text, vector graphics, masks and one-bit scans are unaffected
+by this option.
+
+**Compress non-image data** compresses eligible content and XML streams and
+shares duplicate embedded font programs within each PDF. The font file entry
+(`FontFile`, `FontFile2` or `FontFile3`), stream dictionary and SHA-256 digest
+of the encoded bytes must match. Each font keeps its descriptor, character
+mapping and metrics.
+
+**Merge identical images** independently checks both SHA-256 hashes and rendering
+properties before sharing page or Form image resources within a file.
 
 ### Decryption
 
