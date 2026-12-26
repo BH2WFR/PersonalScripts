@@ -52,6 +52,15 @@ class FileManagerTests(unittest.TestCase):
         self.assertTrue(run.call_args.kwargs["check"])
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows foreground activation")
+class ForegroundWindowTests(unittest.TestCase):
+    def test_foreground_grant_excludes_invalid_and_all_process_ids(self) -> None:
+        with patch("ctypes.windll.user32.AllowSetForegroundWindow") as grant:
+            for pid in (-1, 0, 0xFFFFFFFF, 0x100000001):
+                self.assertFalse(System.allow_set_foreground_window(pid))
+            grant.assert_not_called()
+
+
 class RestartCommandTests(unittest.TestCase):
     """Build correct source and bundled application restart commands."""
 

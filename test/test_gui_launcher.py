@@ -10,7 +10,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 from uuid import uuid4
 
 import yaml
@@ -28,7 +28,9 @@ class DesktopTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         with patch.dict(os.environ, QT_QPA_PLATFORM="offscreen"):
-            cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+            application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        assert isinstance(application, QtWidgets.QApplication)
+        cls.app = application
         configure_qt_application(cls.app)
 
     def _isolated_project(self) -> Path:
@@ -135,6 +137,9 @@ class DesktopTests(unittest.TestCase):
                 self.app.processEvents()
                 primary, alternate = ("Run Elevated", "Run Unelevated") if elevated else ("Run", "Run Elevated")
                 self.assertEqual((view.run.text(), view.alternate.text()), (primary, alternate))
+                width = view.run.width()
+                self.assertGreaterEqual(width, 150)
+                self.assertEqual(view.alternate.width(), width)
                 marker = "[ELEVATED]" if os.name == "nt" else "[SUDO]"
                 self.assertEqual(marker in view.window.windowTitle(), elevated)
                 folder = view.tree.topLevelItem(0)
@@ -143,6 +148,16 @@ class DesktopTests(unittest.TestCase):
                 assert ordinary is not None and admin is not None and disabled is not None
                 menu = self._menu(view, view.tree.visualItemRect(ordinary).center())
                 self.assertTrue(menu[alternate].isEnabled())
+                elevated_button = view.run if elevated else view.alternate
+                blue = button_stylesheet("blue", view.window)
+                orange = button_stylesheet("orange", view.window, tone="light")
+                self.assertEqual(view.run.styleSheet(), blue)
+                self.assertEqual(view.alternate.styleSheet(), orange)
+                self.assertTrue(view.run.isVisible() and view.alternate.isVisible())
+                self.app.processEvents()
+                self.assertLess(view.alternate.geometry().right(), view.run.x())
+                self.assertEqual((view.run.width(), view.alternate.width()), (width, width))
+                right_edge = view.run.geometry().right()
                 menu[alternate].trigger()
                 self.assertEqual(launch.call_args.kwargs["mode"],
                                  LaunchMode.UNELEVATED if elevated else LaunchMode.ELEVATED)
@@ -153,15 +168,19 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual(admin.text(2), "[SUDO]")
                 menu = self._menu(view, view.tree.visualItemRect(admin).center())
                 self.assertEqual(menu[primary].isEnabled(), elevated)
+                self.assertEqual(view.run.isVisible(), elevated)
                 self.assertEqual(view.run.isEnabled(), elevated)
+                self.assertEqual(view.alternate.isVisible(), not elevated)
                 self.assertEqual(menu[alternate].isEnabled(), not elevated)
                 self.assertEqual(view.alternate.isEnabled(), not elevated)
-                default = view.run if elevated else view.alternate
-                self.assertEqual(default.styleSheet(), button_stylesheet("blue", view.window))
+                self.assertEqual(elevated_button.styleSheet(), blue)
+                self.app.processEvents()
+                self.assertEqual(elevated_button.geometry().right(), right_edge)
+                self.assertEqual(elevated_button.width(), width)
                 if not elevated:
                     view.run.click()
                     launch.assert_not_called()
-                default.click()
+                elevated_button.click()
                 self.assertEqual(launch.call_args.kwargs["mode"],
                                  LaunchMode.INHERIT if elevated else LaunchMode.ELEVATED)
                 launch.reset_mock()
@@ -171,6 +190,8 @@ class DesktopTests(unittest.TestCase):
                     launch.assert_not_called()
                 menu = self._menu(view, view.tree.visualItemRect(disabled).center())
                 self.assertTrue(menu["Copy Path"].isEnabled())
+                self.assertTrue(view.run.isVisible() and view.alternate.isVisible())
+                self.assertEqual(elevated_button.styleSheet(), "")
                 self.assertFalse(menu[primary].isEnabled() or menu[alternate].isEnabled())
                 view.tree.itemDoubleClicked.emit(disabled, 0)
                 launch.assert_not_called()
@@ -179,18 +200,26 @@ class DesktopTests(unittest.TestCase):
                 self.assertTrue(view.table.isVisible())
                 self.assertFalse(view.tree.isVisible())
                 menu = self._menu(view, view.table.visualItemRect(view._cell(1, 2)).center())
+                self.assertEqual(view.run.isVisible(), elevated)
+                self.assertEqual(view.alternate.isVisible(), not elevated)
+                self.assertEqual(elevated_button.styleSheet(), blue)
                 self.assertEqual(menu[alternate].isEnabled(), not elevated)
                 self.assertEqual(menu[primary].isEnabled(), elevated)
                 self.assertNotIn("Collapse All", menu)
-                menu[default.text()].trigger()
+                menu[elevated_button.text()].trigger()
                 self.assertEqual(launch.call_args.args[0].name, "admin.py")
                 view.table.selectRow(0)
-                self.assertTrue(view.run.isEnabled())
-                self.assertEqual(view.run.styleSheet(), button_stylesheet("blue", view.window))
-                self.assertEqual(view.alternate.styleSheet(), "")
+                self.assertTrue(view.run.isVisible() and view.run.isEnabled())
+                self.assertTrue(view.alternate.isVisible() and view.alternate.isEnabled())
+                self.app.processEvents()
+                self.assertLess(view.alternate.geometry().right(), view.run.x())
+                self.assertEqual(view.run.geometry().right(), right_edge)
+                self.assertEqual((view.run.width(), view.alternate.width()), (width, width))
+                self.assertEqual(view.run.styleSheet(), blue)
+                self.assertEqual(view.alternate.styleSheet(), orange)
                 view.window.close()
 
-    def test_enter_follows_the_blue_action_only_in_the_active_view(self) -> None:
+    def test_enter_uses_the_default_action_only_in_the_active_view(self) -> None:
         root = self._isolated_project()
         tools = [gui.Tool("group/ordinary.py", True, False, ""),
                  gui.Tool("group/admin.py", False, True, "")]
@@ -618,15 +647,17 @@ with (patch.object(ConfigStore, 'directory', return_value=settings),
               patch.object(gui, "_resolve_additional_directories", return_value=[])):
             view = gui.Launcher()
             self.addCleanup(view.window.close)
-            layout = view.window.findChild(QtWidgets.QHBoxLayout, "actionsLayout")
-            self.assertLess(layout.indexOf(view.run), layout.indexOf(view.alternate))
-            view.table.selectRow(0)
+            view.search_text.setText(".py")
+            view.apply_search()
+            view.table.selectRow(len(tools) - 1)
             for background in ("white", "#202020", "white"):
                 palette = QtGui.QPalette(view.window.palette())
                 palette.setColor(QtGui.QPalette.ColorRole.Window, QtGui.QColor(background))
                 set_window_theme_palette(view.window, palette)
                 self.app.processEvents()
                 self.assertEqual(view.search_button.styleSheet(), button_stylesheet("yellow", view.window, tone="light"))
+                self.assertEqual(view.run.styleSheet(), button_stylesheet("blue", view.window))
+                self.assertEqual(view.alternate.styleSheet(), button_stylesheet("orange", view.window, tone="light"))
                 red = theme_text_color("red", view.tree)
                 for index in range(view.tree.topLevelItemCount()):
                     folder = view.tree.topLevelItem(index)
@@ -669,7 +700,7 @@ with (patch.object(ConfigStore, 'directory', return_value=settings),
                 self.assertGreaterEqual(height, table.fontMetrics().height())
                 self.assertEqual(table.currentRow(), 0)
                 heights.append(height)
-            self.assertLess(heights[0], table.verticalHeader().defaultSectionSize())
+            self.assertEqual(heights[0], max(table.verticalHeader().minimumSectionSize(), table.fontMetrics().height()))
             self.assertGreater(heights[1], heights[0])
             self.assertEqual(heights[2], heights[0])
 
@@ -688,7 +719,11 @@ with (patch.object(ConfigStore, 'directory', return_value=settings),
             tabs = {view.tabs.tabText(i): i for i in range(view.tabs.count())}
             self.assertEqual(list(tabs), ["All", "Filesystem", "Research", "platform-specified"])
             self.assertEqual([view.table.item(i, 0).text() for i in (0, 2, 3)], ["windows", "linux", "macos"])
-            self.assertEqual(view.table.font().pointSizeF(), self.app.font().pointSizeF())
+            expected = self.app.font().pointSizeF()
+            if sys.platform == "win32" and expected > 0:
+                expected = max(10, expected)
+            for widget in (view.tree, view.tree.header(), view.table, view.table.horizontalHeader()):
+                self.assertEqual(widget.font().pointSizeF(), expected)
             self.assertEqual(view.table.item(0, 2).text(), "[GUI]")
             self.assertEqual(view.table.item(0, 3).text(), "[SUDO]")
             self.assertTrue(view.terminal.isCheckable())
@@ -697,6 +732,7 @@ with (patch.object(ConfigStore, 'directory', return_value=settings),
             for name, visible in (("platform-specified", [0, 2, 3]), ("Filesystem", [0, 1]), ("All", [0, 1, 2, 3, 4])):
                 view.category_bar.buttons[tabs[name]].click()
                 self.assertEqual(view.table.parentWidget(), view.tabs.currentWidget())
+                self.assertEqual(view.table.font().pointSizeF(), expected)
                 self.assertEqual([i for i in range(len(tools)) if not view.table.isRowHidden(i)], visible)
                 self.assertEqual(view.table.item(0, 0).text(), "windows")
                 self.assertFalse(view.run.isEnabled())
@@ -886,6 +922,50 @@ with (patch.object(ConfigStore, 'directory', return_value=settings),
         args = ["", "a b", 'embedded"quote', "D:\\data files\\", "semi;colon"]
         self.assertEqual(split_arguments(subprocess.list2cmdline(args)), args)
 
+    @unittest.skipUnless(os.name == "nt", "Windows Explorer launch")
+    def test_windows_unelevated_launch_passes_focus_only_to_verified_explorer(self) -> None:
+        from pywintypes import com_error
+
+        # Use our own process for the query handles. Never launch a real application.
+        pid = os.getpid()
+        desktop = Mock()
+        events = Mock()
+        desktop.Document.Application.ShellExecute = events.execute
+        request = process.ReloadRequest(False, 51800, uuid4())
+        path = ROOT / "tools/example script.py"
+        args = ["two words", "", 'a"b']
+        with (patch.object(process.System, "is_elevated", return_value=True),
+              patch("win32com.client.dynamic.Dispatch") as dispatch,
+              patch("win32process.GetWindowThreadProcessId", return_value=(1, pid)),
+              patch("win32security.GetTokenInformation", return_value=1) as elevated,
+              patch("ctypes.windll.user32.AllowSetForegroundWindow", events.grant),
+              patch.object(process.subprocess, "Popen") as direct):
+            dispatch.return_value.Windows.return_value.FindWindowSW.return_value = desktop
+            with self.assertRaisesRegex(OSError, "Explorer session is elevated"):
+                request.start()
+            self.assertEqual(events.mock_calls, [])
+
+            elevated.return_value = 0
+            events.grant.return_value = 1
+            request.start()
+            events.grant.return_value = 0  # The user can switch away during launch.
+            process.launch_tool(path, args, gui=True, mode=LaunchMode.UNELEVATED, prefer_terminal=False)
+            pythonw = str(process.windows_python(True))
+            reload_args = [str(ROOT / "run-script-gui.py"), "--_reload", f"unelevated:51800:{request.token.hex}"]
+            tool_args = [str(ROOT / "launcher/execute.py"), str(path), *args]
+            self.assertEqual(events.mock_calls, [
+                call.grant(pid), call.execute(pythonw, subprocess.list2cmdline(reload_args), str(ROOT), "open", 1),
+                call.grant(pid), call.execute(pythonw, subprocess.list2cmdline(tool_args), str(ROOT), "open", 1),
+            ])
+
+            events.reset_mock()
+            events.execute.side_effect = [com_error(-2147024894, "Missing Terminal", None, None), None]
+            with patch.object(process.shutil, "which", return_value="wt.exe"):
+                process.launch_tool(path, [], gui=False, mode=LaunchMode.UNELEVATED, prefer_terminal=True)
+            self.assertEqual([c.args[0] for c in events.execute.call_args_list],
+                             ["wt.exe", str(process.windows_python(False))])
+            direct.assert_not_called()
+
     @unittest.skipUnless(os.name == "nt", "Windows console launch")
     def test_keep_terminal_in_windows_terminal_and_console(self) -> None:
         path = ROOT / "tools/filesystem/disk-inventory.py"
@@ -899,6 +979,7 @@ with (patch.object(ConfigStore, 'directory', return_value=settings),
             (False, None, False, ["--help"], False),
         ):
             with (self.subTest(prefer=prefer, wt=wt, fail=fail, args=args),
+                  patch.object(process.System, "is_elevated", return_value=True),
                   patch.object(process.shutil, "which", return_value=wt),
                   patch.object(process, "_start_windows", side_effect=[OSError(), None] if fail else None) as start):
                 process.launch_tool(path, args, gui=False, mode=LaunchMode.UNELEVATED, prefer_terminal=prefer,

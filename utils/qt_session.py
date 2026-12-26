@@ -12,6 +12,7 @@ from PySide6.QtCore import QDir, QLockFile
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from .config import ConfigStore
+from .system import System
 
 
 def _session_name(prefix: str) -> str:
@@ -89,11 +90,8 @@ def desktop_session(prefix: str, *, suffix: str = "", foreground: bool = False,
         if lock.error() != QLockFile.LockError.LockFailedError:
             raise OSError(f"Cannot lock the desktop session in {directory}.")
         if foreground and sys.platform == "win32":
-            import ctypes
-
             pid, _, _ = lock.getLockInfo()
-            if 0 < pid < 0xFFFFFFFF:
-                ctypes.windll.user32.AllowSetForegroundWindow(pid)
+            System.allow_set_foreground_window(pid)
         peer = QLocalSocket()
         peer.connectToServer(name + suffix)
         if peer.waitForConnected(200):

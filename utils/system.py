@@ -520,6 +520,17 @@ class System:
             pass
 
     @staticmethod
+    def allow_set_foreground_window(pid: int) -> bool:
+        """Let one Windows process request focus on behalf of the current foreground app.
+
+        Return False for invalid process IDs, other platforms or a denied request.
+        Losing focus during a handoff should not prevent the target from starting.
+        """
+        if sys.platform != "win32" or not 0 < pid < 0xFFFFFFFF:  # Exclude ASFW_ANY.
+            return False
+        return bool(ctypes.windll.user32.AllowSetForegroundWindow(pid))
+
+    @staticmethod
     def is_elevated() -> bool:
         """Check if the current process has administrator/root privileges.
 

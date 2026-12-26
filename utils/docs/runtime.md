@@ -9,6 +9,7 @@ Implementation: [environment.py](../environment.py), [system.py](../system.py), 
 | Need | Use |
 | --- | --- |
 | Admin / root detection | `System.is_elevated() -> bool` |
+| Pass on a Windows foreground request | `System.allow_set_foreground_window(pid) -> bool` lets one process request focus. The launcher calls it for the verified desktop Explorer before an unelevated launch. Qt desktop sessions use it for the running owner. Invalid IDs, other platforms and denied requests return `False` without blocking startup. |
 | Launch a separate Windows task | The internal `_windows_elevation.start_elevated_executable(program, arguments, directory, *, hidden=False)` requests UAC and returns after launch. Link Utilities uses a hidden child for the selected filesystem batch while the desktop window retains its original privileges. |
 | Re-execute as admin (force) | `System.restart_elevated()` — supports source and bundled apps, preserves arguments and keeps interactive Windows tools in the caller's console. |
 | Legacy elevation entry | `System.try_restart_elevated()` delegates to `restart_elevated()` and returns `True` only when already elevated. |

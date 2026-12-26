@@ -15,9 +15,9 @@ from utils import ConfigStore, Environment, FLYellow, System
 from utils.qt_button_icons import ButtonIcon
 from utils.gui_colors import TextColor
 from utils.qt_styles import (
-    fluorescent_highlight_format, on_theme_change, set_button_style, set_text_style, theme_text_color,
+    fluorescent_highlight_format, on_theme_change, set_button_style, theme_text_color,
 )
-from utils.qt_widgets import monospace_ui_font, set_bold
+from utils.qt_widgets import monospace_ui_font, set_bold, set_compact_table_rows
 from launcher.catalog import (
     CONFIG_FILE_NAME, LAUNCHER_CONFIG, Tool, _load_launcher_config, _resolve_additional_directories, discover_tools,
 )
@@ -27,6 +27,7 @@ from launcher.tree import DirectoryTree, ENTRY_ROLE, ToolRow
 
 
 PLATFORM_TAB = "platform-specified"
+WINDOWS_LIST_MIN_POINTS = 10
 RELOAD_TIMEOUT_MS = 90_000
 CATEGORY_COLORS: tuple[TextColor, ...] = ("cyan", "magenta", "blue", "orange", "green", "brown")
 FOLDER_TITLES = {
@@ -235,9 +236,18 @@ class Launcher:
         main_layout = required(QtWidgets.QVBoxLayout, "mainLayout")
         self.table = required(QtWidgets.QTableWidget, "tools")
         self.tree = required(QtWidgets.QTreeWidget, "toolTree")
+        self.tabs = required(QtWidgets.QTabWidget, "categories")
+        # Both views inherit the page font, including when the table changes tabs.
+        # Windows' default 9 pt text is smaller than the macOS list text.
+        if sys.platform == "win32":
+            font = self.tabs.font()
+            if 0 < font.pointSizeF() < WINDOWS_LIST_MIN_POINTS:
+                font.setPointSize(WINDOWS_LIST_MIN_POINTS)
+                self.tabs.setFont(font)
+                # Clear the form loader's explicit header font so it inherits the same size.
+                self.table.horizontalHeader().setFont(QtGui.QFont())
         self.directories = DirectoryTree(self.tree)
         self.table.hide()
-        self.tabs = required(QtWidgets.QTabWidget, "categories")
         self.tab_rows: dict[str, set[int]] = {}
         toolbar = required(QtWidgets.QToolBar, "launcherToolbar")
         menu_button = QtWidgets.QToolButton(toolbar)
@@ -296,7 +306,17 @@ class Launcher:
         if self.elevated:
             self.run.setText("Run Elevated")
             self.alternate.setText("Run Unelevated")
+            self._elevated_button, self._unelevated_button = self.run, self.alternate
+        else:
+            self._elevated_button, self._unelevated_button = self.alternate, self.run
+        set_button_style(self.run, "blue")
+        set_button_style(self.alternate, "orange", tone="light")
         ButtonIcon.RUN.apply_to(self.run, self.alternate)
+        # Reserve the wider styled caption before the initial empty selection disables both buttons.
+        buttons = (self.run, self.alternate)
+        width = max(max(button.minimumWidth(), button.sizeHint().width()) for button in buttons)
+        for button in buttons:
+            button.setMinimumWidth(width)
         self.entries: list[ToolRow] = []
         self._category_colors: dict[str, TextColor] = {}
         self._initial_path = os.environ.get("PATH")
@@ -307,9 +327,8 @@ class Launcher:
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
-        self.table.verticalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
-        set_button_style(self.run, "blue")
-        self._elevation_only = False
+        self.table.verticalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Fixed)
+        set_compact_table_rows(self.table)
         self.terminal.setChecked(self.store.load().get("prefer-windows-terminal", True) is True)
         self.terminal.toggled.connect(self.save_terminal)
         for view in (self.tree, self.table):
@@ -480,7 +499,7 @@ class Launcher:
                 self.table.model().removeRows(new_end, old_end - new_end)
 
         changed: list[int] = []
-        bold = self.table.font()
+        bold = QtGui.QFont()
         bold.setBold(True)
         for row in range(new_end):
             entry = entries[row]
@@ -562,19 +581,12 @@ class Launcher:
         pattern = self.filename_delegate.search_pattern
         selection = self.table.selectionModel().selectedRows()
         selected_row = selection[0].row() if selection else -1
-        # ResizeToContents otherwise remeasures all visible rows for each row shown.
-        header = self.table.verticalHeader()
-        mode = QtWidgets.QHeaderView.ResizeMode
-        header.setSectionResizeMode(mode.Fixed)
-        try:
-            for row, entry in enumerate(self.entries):
-                hidden = ((members is not None and row not in members)
-                          or (pattern is not None and pattern.search(entry.path.name) is None))
-                if hidden and row == selected_row:
-                    self.table.clearSelection()
-                self.table.setRowHidden(row, hidden)
-        finally:
-            header.setSectionResizeMode(mode.ResizeToContents)
+        for row, entry in enumerate(self.entries):
+            hidden = ((members is not None and row not in members)
+                      or (pattern is not None and pattern.search(entry.path.name) is None))
+            if hidden and row == selected_row:
+                self.table.clearSelection()
+            self.table.setRowHidden(row, hidden)
 
     def refresh_colors(self, rows: Iterable[int] | None = None) -> None:
         """Refresh available entries while leaving disabled rows to the native palette."""
@@ -619,19 +631,19 @@ class Launcher:
 
     def selection_changed(self) -> None:
         entry = self.selected()
-        elevation_only = entry is not None and entry[1].elevated and not self.elevated
-        if elevation_only != self._elevation_only:
-            self._elevation_only = elevation_only
+        elevation_only = entry is not None and entry[1].elevated
+        if not self.elevated and self.run.isHidden() != elevation_only:
             if elevation_only:
                 set_button_style(self.alternate, "blue")
             else:
-                set_text_style(self.alternate, None)
-        self.run.setEnabled(entry is not None and not elevation_only)
-        self.alternate.setEnabled(entry is not None and not (self.elevated and entry[1].elevated))
+                set_button_style(self.alternate, "orange", tone="light")
+        self._elevated_button.setEnabled(entry is not None)
+        self._unelevated_button.setHidden(elevation_only)
+        self._unelevated_button.setEnabled(entry is not None and not elevation_only)
 
     def _run_default(self) -> None:
-        """Enter and double-click follow the highlighted action for the current selection."""
-        button = self.alternate if self._elevation_only else self.run
+        """Prefer the primary action unless the selected tool requires elevation."""
+        button = self.run if self.run.isEnabled() else self.alternate
         button.click()
 
     def _open_table_item(self, item: QtWidgets.QTableWidgetItem) -> None:

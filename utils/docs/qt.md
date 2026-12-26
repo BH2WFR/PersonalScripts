@@ -32,7 +32,8 @@ loop. The callback takes no arguments and runs on the GUI thread.
 The prefix identifies one instance per user and desktop session. The launcher
 uses separate prefixes for standard and elevated windows and passes
 `foreground=True` to let the second Windows process grant the owner permission
-to take focus. The owner calls `show_foreground_tool()` to restore its window.
+to take focus through [`System.allow_set_foreground_window()`](runtime.md).
+The owner calls `show_foreground_tool()` to restore its window even if Windows declines the request.
 Screen Mask uses one prefix and separate `suffix` values on `desktop_session()`
 and `listen()` to route solid and hollow requests to the same process.
 

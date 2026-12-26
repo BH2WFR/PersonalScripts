@@ -96,6 +96,7 @@ def _desktop_shell_execute(command: list[str]) -> None:
     import win32con
     import win32process
     import win32security
+    from pywintypes import com_error
     from win32com.client.dynamic import Dispatch
 
     # SWC_DESKTOP and SWFO_NEEDDISPATCH select the desktop even with all folders closed.
@@ -113,11 +114,19 @@ def _desktop_shell_execute(command: list[str]) -> None:
             win32api.CloseHandle(token)
     finally:
         win32api.CloseHandle(process)
-    desktop.Document.Application.ShellExecute(command[0], subprocess.list2cmdline(command[1:]), str(ROOT), "open", 1)
+    shell = desktop.Document.Application
+    # Explorer starts the child on our behalf. Let it pass on the user's focus
+    # request, even when the child will in turn activate an existing instance.
+    System.allow_set_foreground_window(pid)
+    try:
+        shell.ShellExecute(command[0], subprocess.list2cmdline(command[1:]), str(ROOT), "open", 1)
+    except com_error as exc:
+        # Use the same Windows Terminal fallback as a failed direct launch.
+        raise OSError(str(exc)) from exc
 
 
-def _start_windows(command: list[str], console: bool, unelevated: bool) -> None:
-    if unelevated and System.is_elevated():
+def _start_windows(command: list[str], console: bool, via_explorer: bool) -> None:
+    if via_explorer:
         _desktop_shell_execute(command)
     else:
         subprocess.Popen(command, cwd=ROOT, creationflags=subprocess.CREATE_NEW_CONSOLE if console else 0)
@@ -207,15 +216,17 @@ def _launch_python(args: list[str], *, gui: bool, mode: LaunchMode, prefer_termi
             from utils._windows_elevation import start_elevated_executable
             start_elevated_executable(python, subprocess.list2cmdline(command[1:]), str(ROOT))
             return
+        # Keep the same launch identity if Windows Terminal needs a console fallback.
+        via_explorer = elevated and unelevated
         wt = shutil.which("wt.exe") if prefer_terminal and not gui else None
         # Terminal parses semicolons as commands and reconstructs its child's command line.
         if wt and all(arg and ";" not in arg and '"' not in arg for arg in command):
             try:
-                _start_windows([wt, "-w", "new", "new-tab", "-d", str(ROOT), *command], False, unelevated)
+                _start_windows([wt, "-w", "new", "new-tab", "-d", str(ROOT), *command], False, via_explorer)
                 return
             except OSError:
                 pass
-        _start_windows(command, not gui, unelevated)
+        _start_windows(command, not gui, via_explorer)
         return
 
     if gui and elevate and sys.platform == "darwin":

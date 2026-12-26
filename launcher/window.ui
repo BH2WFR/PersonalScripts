@@ -155,16 +155,28 @@
        </spacer>
       </item>
       <item>
-       <widget class="QPushButton" name="run">
+       <widget class="QPushButton" name="runAlternate">
+        <property name="minimumSize">
+         <size>
+          <width>150</width>
+          <height>0</height>
+         </size>
+        </property>
         <property name="text">
-         <string>Run</string>
+         <string>Run Elevated</string>
         </property>
        </widget>
       </item>
       <item>
-       <widget class="QPushButton" name="runAlternate">
+       <widget class="QPushButton" name="run">
+        <property name="minimumSize">
+         <size>
+          <width>150</width>
+          <height>0</height>
+         </size>
+        </property>
         <property name="text">
-         <string>Run Elevated</string>
+         <string>Run</string>
         </property>
        </widget>
       </item>
