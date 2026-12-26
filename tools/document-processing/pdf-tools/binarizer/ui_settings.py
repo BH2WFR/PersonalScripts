@@ -64,15 +64,35 @@ class Ui_SettingsPanel(object):
 
         self.dpi_form.setWidget(1, QFormLayout.FieldRole, self.dpi_policy_editor)
 
-        self.upscale_label = QLabel(self.dpi_group)
-        self.upscale_label.setObjectName(u"upscale_label")
+        self.supersampling_label = QLabel(self.dpi_group)
+        self.supersampling_label.setObjectName(u"supersampling_label")
 
-        self.dpi_form.setWidget(2, QFormLayout.LabelRole, self.upscale_label)
+        self.dpi_form.setWidget(2, QFormLayout.LabelRole, self.supersampling_label)
 
-        self.upscale_editor = NoWheelSpinBox(self.dpi_group)
-        self.upscale_editor.setObjectName(u"upscale_editor")
+        self.supersampling_editor = NoWheelSpinBox(self.dpi_group)
+        self.supersampling_editor.setObjectName(u"supersampling_editor")
 
-        self.dpi_form.setWidget(2, QFormLayout.FieldRole, self.upscale_editor)
+        self.dpi_form.setWidget(2, QFormLayout.FieldRole, self.supersampling_editor)
+
+        self.bitonal_only_editor = QCheckBox(self.dpi_group)
+        self.bitonal_only_editor.setObjectName(u"bitonal_only_editor")
+
+        self.dpi_form.setWidget(3, QFormLayout.SpanningRole, self.bitonal_only_editor)
+
+        self.ink_coverage_label = QLabel(self.dpi_group)
+        self.ink_coverage_label.setObjectName(u"ink_coverage_label")
+
+        self.dpi_form.setWidget(4, QFormLayout.LabelRole, self.ink_coverage_label)
+
+        self.ink_coverage_editor = NoWheelSpinBox(self.dpi_group)
+        self.ink_coverage_editor.setObjectName(u"ink_coverage_editor")
+
+        self.dpi_form.setWidget(4, QFormLayout.FieldRole, self.ink_coverage_editor)
+
+        self.smart_crop_editor = QCheckBox(self.dpi_group)
+        self.smart_crop_editor.setObjectName(u"smart_crop_editor")
+
+        self.dpi_form.setWidget(5, QFormLayout.SpanningRole, self.smart_crop_editor)
 
 
         self.text_layout.addWidget(self.dpi_group)
@@ -164,6 +184,11 @@ class Ui_SettingsPanel(object):
         self.flate_level_editor.setObjectName(u"flate_level_editor")
 
         self.mode_form.setWidget(5, QFormLayout.FieldRole, self.flate_level_editor)
+
+        self.try_jbig2_editor = QCheckBox(self.mode_group)
+        self.try_jbig2_editor.setObjectName(u"try_jbig2_editor")
+
+        self.mode_form.setWidget(6, QFormLayout.SpanningRole, self.try_jbig2_editor)
 
 
         self.text_layout.addWidget(self.mode_group)
@@ -664,6 +689,11 @@ class Ui_SettingsPanel(object):
         self.cleanup_layout.setSpacing(5)
         self.cleanup_layout.setObjectName(u"cleanup_layout")
         self.cleanup_layout.setContentsMargins(4, 4, 4, 4)
+        self.smooth_texture_editor = QCheckBox(self.cleanup_page)
+        self.smooth_texture_editor.setObjectName(u"smooth_texture_editor")
+
+        self.cleanup_layout.addWidget(self.smooth_texture_editor)
+
         self.regions_denoise_group = QGroupBox(self.cleanup_page)
         self.regions_denoise_group.setObjectName(u"regions_denoise_group")
         self.regions_denoise_form = QFormLayout(self.regions_denoise_group)
@@ -743,9 +773,12 @@ class Ui_SettingsPanel(object):
 
     def retranslateUi(self, SettingsPanel):
         self.dpi_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Resolution", None))
-        self.dpi_label.setText(QCoreApplication.translate("SettingsPanel", u"Sampling target (DPI)", None))
+        self.dpi_label.setText(QCoreApplication.translate("SettingsPanel", u"Target DPI", None))
         self.dpi_policy_label.setText(QCoreApplication.translate("SettingsPanel", u"Below target DPI", None))
-        self.upscale_label.setText(QCoreApplication.translate("SettingsPanel", u"Lanczos text enlargement", None))
+        self.supersampling_label.setText(QCoreApplication.translate("SettingsPanel", u"Lanczos supersampling", None))
+        self.bitonal_only_editor.setText(QCoreApplication.translate("SettingsPanel", u"Recompress 1-bit only", None))
+        self.ink_coverage_label.setText(QCoreApplication.translate("SettingsPanel", u"Ink coverage", None))
+        self.smart_crop_editor.setText(QCoreApplication.translate("SettingsPanel", u"Smart crop", None))
         self.mode_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Binarization", None))
         self.mode_label.setText(QCoreApplication.translate("SettingsPanel", u"Method", None))
         self.threshold_label.setText(QCoreApplication.translate("SettingsPanel", u"Threshold", None))
@@ -753,6 +786,7 @@ class Ui_SettingsPanel(object):
         self.k_label.setText(QCoreApplication.translate("SettingsPanel", u"Sauvola k", None))
         self.binary_codec_label.setText(QCoreApplication.translate("SettingsPanel", u"1-bit compression", None))
         self.flate_level_label.setText(QCoreApplication.translate("SettingsPanel", u"Flate level (0\u20139)", None))
+        self.try_jbig2_editor.setText(QCoreApplication.translate("SettingsPanel", u"Try lossless JBIG2", None))
         self.levels_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Black / white points", None))
         self.levels_editor.setText(QCoreApplication.translate("SettingsPanel", u"Adjust levels", None))
         self.black_point_label.setText(QCoreApplication.translate("SettingsPanel", u"Black point", None))
@@ -786,7 +820,7 @@ class Ui_SettingsPanel(object):
         self.regions_threshold_label.setText(QCoreApplication.translate("SettingsPanel", u"Detection threshold", None))
         self.regions_mode_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Protected image appearance", None))
         self.regions_mode_label.setText(QCoreApplication.translate("SettingsPanel", u"Protected image mode", None))
-        self.regions_enlarge_editor.setText(QCoreApplication.translate("SettingsPanel", u"Enlarge images to match text", None))
+        self.regions_enlarge_editor.setText(QCoreApplication.translate("SettingsPanel", u"Enlarge pictures 2\u00d7", None))
         self.regions_sharpen_label.setText(QCoreApplication.translate("SettingsPanel", u"Image sharpening (%)", None))
         self.regions_codec_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Compression", None))
         self.regions_codec_label.setText(QCoreApplication.translate("SettingsPanel", u"Crop compression", None))
@@ -798,6 +832,7 @@ class Ui_SettingsPanel(object):
         self.regions_whiten_editor.setText(QCoreApplication.translate("SettingsPanel", u"Whiten image crop background", None))
         self.regions_white_point_label.setText(QCoreApplication.translate("SettingsPanel", u"Image crop white point", None))
         SettingsPanel.setTabText(SettingsPanel.indexOf(self.images_scroll), QCoreApplication.translate("SettingsPanel", u"Images", None))
+        self.smooth_texture_editor.setText(QCoreApplication.translate("SettingsPanel", u"Smooth dense halftones", None))
         self.regions_denoise_group.setTitle(QCoreApplication.translate("SettingsPanel", u"Binary speck removal", None))
         self.regions_denoise_editor.setText(QCoreApplication.translate("SettingsPanel", u"Remove isolated binary specks", None))
         self.regions_denoise_area_label.setText(QCoreApplication.translate("SettingsPanel", u"Maximum speck area at 240 DPI", None))

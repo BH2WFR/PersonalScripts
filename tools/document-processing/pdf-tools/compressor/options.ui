@@ -2,44 +2,71 @@
 <ui version="4.0">
  <class>CompressionOptions</class>
  <widget class="QWidget" name="CompressionOptions">
-  <layout class="QHBoxLayout" name="toolbarRow">
+  <property name="sizePolicy">
+   <sizepolicy hsizetype="Preferred" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy>
+  </property>
+  <layout class="QHBoxLayout" name="groupRow" stretch="3,7">
    <property name="leftMargin"><number>0</number></property>
    <property name="topMargin"><number>0</number></property>
    <property name="rightMargin"><number>0</number></property>
    <property name="bottomMargin"><number>0</number></property>
-    <item><widget class="QToolBar" name="settingsToolbar">
-     <property name="windowTitle"><string>Image settings</string></property>
-     <property name="sizePolicy"><sizepolicy hsizetype="Minimum" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
-     <widget class="QWidget" name="settingsPanel" native="true"><layout class="QHBoxLayout" name="settings">
-     <property name="leftMargin"><number>0</number></property>
-     <property name="topMargin"><number>0</number></property>
-     <property name="rightMargin"><number>0</number></property>
-     <property name="bottomMargin"><number>0</number></property>
-     <item><widget class="QLabel" name="dpiLabel"><property name="text"><string>Target DPI</string></property></widget></item>
-     <item><widget class="NoWheelSpinBox" name="dpi"><property name="toolTip"><string>Downsample higher-resolution images. Images below this DPI keep their pixel dimensions.</string></property></widget></item>
-     <item><widget class="QLabel" name="qualityLabel"><property name="text"><string>JPEG quality</string></property></widget></item>
-     <item><widget class="NoWheelSpinBox" name="quality"><property name="toolTip"><string>JPEG quality for photos and other images with many colors or gray levels. Use 100 to keep lossless images losslessly encoded.</string></property></widget></item>
-     </layout></widget>
-    </widget></item>
-    <item><widget class="QToolBar" name="optionsToolbar">
-     <property name="windowTitle"><string>Compression options</string></property>
-     <property name="sizePolicy"><sizepolicy hsizetype="Minimum" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
-     <widget class="QWidget" name="optionsPanel" native="true"><layout class="QGridLayout" name="compressionOptions">
-     <property name="leftMargin"><number>0</number></property>
-     <property name="topMargin"><number>0</number></property>
-     <property name="rightMargin"><number>0</number></property>
-     <property name="bottomMargin"><number>0</number></property>
-     <item row="0" column="0"><widget class="QCheckBox" name="jpeg_for_lossless"><property name="text"><string>Allow JPEG for lossless images</string></property><property name="toolTip"><string>Try JPEG on lossless images with many colors when it saves space. Target DPI applies with either setting.</string></property><property name="checked"><bool>true</bool></property></widget></item>
-     <item row="0" column="1"><widget class="QCheckBox" name="grayscale"><property name="text"><string>Convert color images to grayscale</string></property><property name="toolTip"><string>Remove color from supported RGB images when the result is smaller. Text, vector graphics and one-bit scans keep their colors.</string></property><property name="checked"><bool>false</bool></property></widget></item>
-     <item row="1" column="0"><widget class="QCheckBox" name="compress_non_images"><property name="text"><string>Compress non-image data</string></property><property name="toolTip"><string>Compress page content and XML metadata losslessly and share duplicate embedded font data.</string></property><property name="checked"><bool>true</bool></property></widget></item>
-     <item row="1" column="1"><widget class="QCheckBox" name="deduplicate"><property name="text"><string>Merge identical images</string></property><property name="toolTip"><string>Share matching images within each PDF while retaining their placements.</string></property></widget></item>
-     </layout></widget>
-    </widget></item>
-    <item><spacer name="optionsSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+   <item>
+    <widget class="QGroupBox" name="imageGroup">
+     <property name="title"><string>Image settings</string></property>
+     <layout class="QHBoxLayout" name="settings" stretch="1,1">
+       <item>
+        <layout class="QGridLayout" name="resolutionAndGray" columnstretch="0,1">
+         <item row="0" column="0"><widget class="QLabel" name="dpiLabel"><property name="text"><string>Target DPI</string></property></widget></item>
+         <item row="0" column="1"><widget class="NoWheelSpinBox" name="dpi"><property name="toolTip"><string>Downsample higher-resolution images. Images below this DPI keep their pixel dimensions.</string></property></widget></item>
+         <item row="1" column="0"><widget class="QLabel" name="grayBitsLabel"><property name="text"><string>Gray depth</string></property></widget></item>
+         <item row="1" column="1"><widget class="NoWheelComboBox" name="gray_bits"><property name="toolTip"><string>Maximum bits per gray sample, including images converted to grayscale. Keep preserves the original depth.</string></property></widget></item>
+        </layout>
+       </item>
+       <item>
+        <layout class="QGridLayout" name="qualityAndColor" columnstretch="0,1">
+         <item row="0" column="0"><widget class="QLabel" name="qualityLabel"><property name="text"><string>JPEG quality</string></property></widget></item>
+         <item row="0" column="1"><widget class="NoWheelSpinBox" name="quality"><property name="toolTip"><string>JPEG quality for photos and other images with many colors or gray levels. Use 100 to keep lossless images losslessly encoded.</string></property></widget></item>
+         <item row="1" column="0"><widget class="QLabel" name="colorBitsLabel"><property name="text"><string>Color depth</string></property></widget></item>
+         <item row="1" column="1"><widget class="NoWheelComboBox" name="color_bits"><property name="toolTip"><string>Maximum bits per color channel. For example, 4 bits per RGB channel gives 12 bits per pixel. Keep preserves the original depth.</string></property></widget></item>
+        </layout>
+       </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="optionsGroup">
+     <property name="title"><string>Compression options</string></property>
+     <layout class="QVBoxLayout" name="optionsLayout">
+      <item>
+       <widget class="QScrollArea" name="optionsScroll">
+        <property name="frameShape"><enum>QFrame::Shape::NoFrame</enum></property>
+        <property name="verticalScrollBarPolicy"><enum>Qt::ScrollBarPolicy::ScrollBarAlwaysOff</enum></property>
+        <property name="horizontalScrollBarPolicy"><enum>Qt::ScrollBarPolicy::ScrollBarAsNeeded</enum></property>
+        <property name="widgetResizable"><bool>true</bool></property>
+        <widget class="QWidget" name="optionsPanel">
+         <layout class="QGridLayout" name="compressionOptions" columnstretch="1,1,1">
+          <property name="sizeConstraint"><enum>QLayout::SizeConstraint::SetMinimumSize</enum></property>
+          <property name="leftMargin"><number>0</number></property>
+          <property name="topMargin"><number>0</number></property>
+          <property name="rightMargin"><number>0</number></property>
+          <property name="bottomMargin"><number>0</number></property>
+          <item row="0" column="0"><widget class="QCheckBox" name="jpeg_for_lossless"><property name="text"><string>Allow JPEG for lossless images</string></property><property name="toolTip"><string>Try JPEG on lossless images with many colors when it saves space. Target DPI applies with either setting.</string></property><property name="checked"><bool>true</bool></property></widget></item>
+          <item row="0" column="1"><widget class="QCheckBox" name="grayscale"><property name="text"><string>Convert color images to grayscale</string></property><property name="toolTip"><string>Remove color from supported RGB images when the result is smaller. Text, vector graphics and one-bit scans keep their colors.</string></property><property name="checked"><bool>false</bool></property></widget></item>
+          <item row="0" column="2"><widget class="QCheckBox" name="dither"><property name="text"><string>Dither when reducing bit depth</string></property><property name="toolTip"><string>Use ordered dithering for smoother gradients. It can add grain and increase file size. DPI changes alone do not use dithering.</string></property><property name="enabled"><bool>false</bool></property></widget></item>
+          <item row="1" column="0"><widget class="QCheckBox" name="compress_non_images"><property name="text"><string>Compress non-image data</string></property><property name="toolTip"><string>Compress page content and XML metadata losslessly and share duplicate embedded font data.</string></property><property name="checked"><bool>true</bool></property></widget></item>
+          <item row="1" column="1"><widget class="QCheckBox" name="deduplicate"><property name="text"><string>Merge identical images</string></property><property name="toolTip"><string>Share matching images within each PDF while retaining their placements.</string></property></widget></item>
+         </layout>
+        </widget>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
   </layout>
  </widget>
  <customwidgets>
   <customwidget><class>NoWheelSpinBox</class><extends>QSpinBox</extends><header>utils.qt_widgets</header></customwidget>
+  <customwidget><class>NoWheelComboBox</class><extends>QComboBox</extends><header>utils.qt_widgets</header></customwidget>
  </customwidgets>
  <resources/>
  <connections/>

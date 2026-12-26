@@ -103,31 +103,42 @@ replacement requires separate consent. Other rows' inputs are protected.
 It includes inline images and uses the larger effective DPI axis. Compression
 can run without a scan. Only smaller results are published.
 
-The compressor downsamples eligible 8-bit gray/RGB image XObjects using their
-largest placement, including compatible ICC profiles. Lower-resolution images
-keep their dimensions. An image's optional `/Name` is preserved during compression
-and remains part of its identity when merging images. Masked, inline and unsupported
-images retain their encoding. JPEGs use the selected quality.
+**Target DPI** uses the largest placement of an image across pages and nested
+Forms. Smaller images are never enlarged. A one-bit scan is filtered at higher
+precision and thresholded back to one bit without dithering. Reducing resolution
+can discard fine detail even with lossless compression. Text and vector graphics
+stay in the PDF. The optional `/Name` remains part of the image identity.
 
-The binarizer, rasterizer and compressor share a [one-bit image encoder](common/image_stream.py).
-By default it compares packed Flate, CCITT Group 4 and Group 4 wrapped in Flate,
-including filter overhead. The [binarizer profile](binarizer/README.md#image-settings)
-can specify an encoding and Flate level. Pillow builds without libtiff use
-packed Flate. The compressor only replaces a supported one-bit
-grayscale stream if it saves space. Its DPI and JPEG settings never resample
-these scans or alter the OCR layer.
+**Gray depth** and **Color depth** default to **Keep**. Each can cap the number
+of bits per component at 1, 2, 4 or 8, independently of DPI. For example, a
+4-bit cap on RGB gives 12 bits per pixel. A cap never increases precision.
+**Dither when reducing bit depth** is off by default. It uses ordered dithering
+only when the number of representable levels decreases. This can improve
+gradients at the cost of grain and a larger stream. If the result grows, the
+compressor tries the DPI change at the original depth.
 
-**Allow JPEG for lossless images** tries JPEG below quality 100 for raw or
-Flate images with more than 256 colors or 16 gray levels. JPEG must save at
-least 20% against both the source stream and the new lossless encoding.
+**Convert color images to grayscale** is off by default. Eligible 8-bit RGB
+images, including compatible ICC profiles, become DeviceGray before resizing
+and then use the gray depth limit. JPEGs retain their native precision and
+use the selected quality. **Allow JPEG for lossless images** tries JPEG below
+quality 100 for ordinary 8-bit raw or Flate photos with more than 256 colors
+or 16 gray levels. JPEG must save at least 20% against both the original and
+the new lossless stream. Lower bit-depth requests take priority over this
+conversion. Ordinary raw photos otherwise use Flate.
 
-**Convert color images to grayscale** is off by default. When enabled, eligible
-8-bit RGB images (including compatible ICC profiles) are converted to single-channel
-DeviceGray before resizing, even below the target DPI. The compressor replaces
-an image only if its encoded stream shrinks. Some images may therefore retain
-their colors. Disabling JPEG for lossless images keeps converted raw and Flate
-images in Flate. Text, vector graphics, masks and one-bit scans are unaffected
-by this option.
+The native sample path handles 1, 2, 4, 8 and 16 bits per component, including
+CMYK, calibrated colors, ICC profiles, Lab, Separation and DeviceN. Indexed
+images and color-key masks retain their codes and use nearest-neighbor sampling.
+Stencils and matching private masks follow the target dimensions. Transparency
+planes retain their precision. Unambiguous inline images are replaced in place.
+
+The compressor preserves native filters, predictors, decode arrays and fax
+polarity. It supports raw, Flate, LZW, RunLength, ASCII85 and ASCIIHex wrappers,
+common CCITT Group 3 and 4 streams, JPEG and compatible JPEG 2000 images.
+Some codecs need Pillow with libtiff or OpenJPEG. Standalone JBIG2 uses the
+optional `jbig2` executable from jbig2enc and verifies all decoded pixels.
+Unsupported cases, including shared masks and JBIG2 symbol dictionaries,
+retain their originals. Hover over the status to see the reasons.
 
 **Compress non-image data** compresses eligible content and XML streams and
 shares duplicate embedded font programs within each PDF. The font file entry

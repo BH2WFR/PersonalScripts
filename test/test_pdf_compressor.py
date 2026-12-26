@@ -101,7 +101,7 @@ class CompressorTests(unittest.TestCase):
             self.assertEqual(before, [page.get_pixmap().samples for page in doc])
             self.assertNotEqual(*before)
 
-    def test_lossless_bitonal_rewrite_preserves_ink_and_skips_stencils(self) -> None:
+    def test_bitonal_and_stencil_preserve_depth_and_never_upscale(self) -> None:
         with pymupdf.open() as doc:
             page = doc.new_page(width=200, height=200)
             width, height = 319, 1800
@@ -113,16 +113,20 @@ class CompressorTests(unittest.TestCase):
                 doc.update_stream(xref, row * height, compress=False)
             doc.xref_set_key(page.xref, "Resources", f"<< /XObject << /Scan {scan} 0 R /Mask {mask} 0 R >> >>")
             page.set_contents(Pdf.new_object(doc, data=b"q 90 0 0 180 0 0 cm /Scan Do Q q 90 0 0 180 100 0 cm /Mask Do Q"))
-            pixels = pymupdf.Pixmap(doc, scan).digest
-            result = optimize(doc, TaskControl(), 1, 1, False, grayscale=True)
-            self.assertEqual(result.rewritten, 1)
-            self.assertEqual(doc.xref_stream_raw(mask), row * height)
+            self.assertEqual(optimize(doc, TaskControl(), 9600, 1, False).rewritten, 0)
+            result = optimize(doc, TaskControl(), 128, 1, False, grayscale=True)
+            self.assertEqual(result.rewritten, 2)
+            size = (160, round(height * 160 / width))
+            expected = Image.frombytes("1", (width, height), row * height).convert("L").resize(
+                size, Image.Resampling.LANCZOS).convert("1", dither=Image.Dither.NONE)
             output = self.folder / "one-bit.pdf"
             Pdf.save_new(doc, output, compact=False, deflate=False)
         with Pdf.open_document(output, interactive=False) as (after, _):
-            image = next(item for item in after[0].get_images() if item[7] == "Scan")
-            self.assertEqual(image[2:5], (width, height, 1))
-            self.assertEqual(pymupdf.Pixmap(after, image[0]).digest, pixels)
+            for image in after[0].get_images():
+                self.assertEqual(image[2:5], (*size, 1))
+                self.assertEqual(after.xref_stream_raw(image[0]), expected.tobytes())
+                self.assertEqual(after.xref_get_key(image[0], "Filter")[0], "null")
+                self.assertEqual(after.xref_get_key(image[0], "ImageMask")[1] == "true", image[7] == "Mask")
 
     def test_below_target_keeps_original_pixels_at_both_placements(self) -> None:
         # One copy is placed at 128 DPI, the other at 512 DPI. When merged,
@@ -461,6 +465,35 @@ class CompressorTests(unittest.TestCase):
             window.add_path(paths[1])
             self.assertFalse(window.ui.export_selected.isEnabled())
 
+    def test_narrow_options_scroll_horizontally_and_keep_choices(self) -> None:
+        application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        assert isinstance(application, QtWidgets.QApplication)
+        configure_qt_application(application)
+        window = CompressorWindow(TOOLS / "pdf-compressor.py")
+        self.addCleanup(window.close)
+        ui = window.options
+        scroll = ui.optionsScroll
+        bar = scroll.horizontalScrollBar()
+        window.show()
+        application.processEvents()
+        ui.gray_bits.setCurrentIndex(ui.gray_bits.findData(4))
+        ui.dither.setChecked(True)
+        ui.grayscale.setChecked(True)
+        expected = window._options()
+        # Exercise the settings pane independently of the file list's own minimum width.
+        for narrow in (True, False, True, False):
+            width = ui.optionsPanel.minimumSizeHint().width()
+            scroll.setFixedWidth(width - ui.dither.sizeHint().width() // 2 if narrow else width)
+            application.processEvents()
+            self.assertEqual(bar.isVisible(), narrow)
+            self.assertEqual(scroll.verticalScrollBar().maximum(), 0)
+            self.assertGreaterEqual(scroll.viewport().height(), ui.optionsPanel.minimumSizeHint().height())
+            bar.setValue(bar.maximum())
+            self.assertLess(ui.dither.mapTo(scroll.viewport(), ui.dither.rect().topRight()).x(),
+                            scroll.viewport().width())
+            self.assertTrue(ui.imageGroup.isVisible())
+            self.assertEqual(window._options(), expected)
+
     def test_batch_drop_manual_scan_and_compress(self) -> None:
         application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         configure_qt_application(application)
@@ -490,6 +523,19 @@ class CompressorTests(unittest.TestCase):
         self.assertFalse(window.options.grayscale.isChecked())
         self.assertFalse(window._options()["grayscale"])
         self.assertTrue(window.options.jpeg_for_lossless.isChecked())
+        self.assertEqual((window._options()["gray_bits"], window._options()["color_bits"]), (0, 0))
+        self.assertFalse(window.options.dither.isEnabled())
+        self.assertFalse(window._options()["dither"])
+        for combo, field in ((window.options.gray_bits, "gray_bits"), (window.options.color_bits, "color_bits")):
+            self.assertEqual([combo.itemData(i) for i in range(combo.count())], [0, 8, 4, 2, 1])
+            combo.setCurrentIndex(combo.findData(4))
+            self.assertTrue(window.options.dither.isEnabled())
+            window.options.dither.setChecked(True)
+            self.assertEqual(window._options()[field], 4)
+            self.assertTrue(window._options()["dither"])
+            combo.setCurrentIndex(0)
+            self.assertFalse(window._options()["dither"])
+        window.options.dither.setChecked(False)
         self.assertTrue(window.options.compress_non_images.isChecked())
         self.assertEqual(len(window.rows), 2)
         tree = window.ui.files
@@ -545,10 +591,28 @@ class CompressorTests(unittest.TestCase):
         window.ui.deselect_all.click()
         self.assertFalse(window.ui.export_selected.isEnabled())
         self.assertTrue(window.ui.export_all.isEnabled())
-        self.assertTrue(all(widget.isVisible() for widget in (window.options.dpi, window.options.quality, window.options.grayscale,
-                            window.options.jpeg_for_lossless, window.options.compress_non_images, window.options.deduplicate)))
-        toolbar_offset = window.options.settingsToolbar.geometry().center().y() - window.options.optionsToolbar.geometry().center().y()
-        self.assertLessEqual(abs(toolbar_offset), 1)
+        ui = window.options
+        self.assertIsInstance(ui.imageGroup, QtWidgets.QGroupBox)
+        self.assertIsInstance(ui.optionsGroup, QtWidgets.QGroupBox)
+        self.assertLess(ui.imageGroup.geometry().right(), ui.optionsGroup.geometry().left())
+        self.assertEqual(ui.imageGroup.height(), ui.optionsGroup.height())
+        self.assertEqual((ui.compressionOptions.rowCount(), ui.compressionOptions.columnCount()), (2, 3))
+        self.assertEqual(ui.dither.y(), ui.jpeg_for_lossless.y())
+        self.assertEqual(ui.grayscale.y(), ui.jpeg_for_lossless.y())
+        self.assertEqual(ui.deduplicate.y(), ui.compress_non_images.y())
+        self.assertGreater(ui.deduplicate.y(), ui.grayscale.y())
+        for group, columns in (
+            (ui.imageGroup, ((ui.dpi, ui.gray_bits), (ui.quality, ui.color_bits))),
+            (ui.optionsGroup, ((ui.jpeg_for_lossless, ui.compress_non_images),
+                               (ui.grayscale, ui.deduplicate), (ui.dither,))),
+        ):
+            for column in columns:
+                for widget in column:
+                    self.assertTrue(group.isAncestorOf(widget) and widget.isVisible())
+                    self.assertEqual(widget.x(), column[0].x())
+                    self.assertTrue(widget.parentWidget().rect().contains(widget.geometry()))
+            for left, right in zip(columns, columns[1:]):
+                self.assertLess(max(widget.geometry().right() for widget in left), right[0].x())
         row = window.rows[self.source]
         self.assertEqual(row.text(CompressionColumn.DPI), "Not checked")
 

@@ -11,13 +11,16 @@ from _pdf_tools import load_pdf_module, run_preview_editor  # noqa: E402
 
 HELP = f"""{FLYellow}PDF BINARIZER{CRst}
 
-Compress scans with automatic or fixed lossless encoding of one-bit images.
-Preserve deskew corrections, searchable text, links and bookmarks. Output
-removes encryption and PDF/A identification.
+Binarize scans with optional supersampling or reduce and recompress existing
+one-bit images while keeping color and grayscale layers. Reuse shared scans
+and optionally trim off-page pixels. Deskew corrections, searchable text,
+links and bookmarks are preserved. Output removes encryption and PDF/A
+identification.
 
 {FLYellow}Requirements:{CRst}
   PySide6, PyMuPDF>=1.28, pypdf>=6, Pillow, numpy, opencv-python, tqdm,
-  PyYAML, cryptography. Optional Pillow libtiff support enables Group 4.
+  PyYAML, cryptography. Optional libtiff support in Pillow enables Group 4.
+  Optional jbig2 from jbig2enc on PATH enables verified lossless JBIG2.
 
 {FLYellow}Usage:{CRst}
   python pdf-binarizer.py

@@ -69,6 +69,14 @@ def _codec(document: pymupdf.Document, xref: int) -> str:
     return "Uncompressed" if filters == "null" else "Unknown"
 
 
+def pdf_to_display(page: pymupdf.Page) -> pymupdf.Matrix:
+    """Include the inherited CropBox, UserUnit and rotation in the native page transform."""
+    from pymupdf import mupdf
+    ctm = mupdf.FzMatrix()
+    mupdf.pdf_page_transform(mupdf.pdf_page_from_fz_page(page.this), mupdf.FzRect(0), ctm)
+    return pymupdf.Matrix(ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f)
+
+
 def placement_dpi(width: int, height: int, matrix: tuple[float, ...]) -> tuple[float, float] | None:
     """Return effective DPI along each image axis, including rotated placements."""
     axis_x = math.hypot(matrix[0], matrix[1])

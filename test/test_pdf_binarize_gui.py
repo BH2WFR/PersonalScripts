@@ -262,6 +262,92 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             export_project(self.project, self.source, overwrite=True)
 
+    def test_smart_crop_preview_and_exports_use_source_sharing(self) -> None:
+        source = self.folder / "clipped.pdf"
+        with pymupdf.open() as doc:
+            shared = 0
+            for i in range(3):
+                page = doc.new_page(width=200, height=100)
+                if i == 1:
+                    page.insert_image(page.rect, xref=shared)
+                else:
+                    pixmap = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 200, 100), False)
+                    pixmap.clear_with(80 + i)
+                    shared = page.insert_image(page.rect, pixmap=pixmap)
+                page.set_cropbox(pymupdf.Rect(50, 10, 150, 90))
+            doc.save(source)
+        project = Project.create(source, 3)
+        project.profiles[DEFAULT_ID].config = Config.from_values({"dpi": 72, "smart_crop": True})
+        worker = Worker()
+        self.addCleanup(worker.close)
+        target = self.folder / "trim.pdf"
+        export_project(project, target)
+        with pymupdf.open(target) as result:
+            self.assertEqual(result[0].get_images()[0][0], result[1].get_images()[0][0])
+            for index, expected in ((0, 200), (2, 104)):
+                project.current_page = index
+                reply = worker.run({"operation": "preview", "project": project.to_data()}, lambda _: None)
+                width = reply["images"][0]["width"]
+                self.assertAlmostEqual(width, expected, delta=2)
+                self.assertEqual(width, result[index].get_images()[0][2])
+                single = self.folder / f"single-{index}.pdf"
+                export_project(project, single, one_page=True)
+                with pymupdf.open(single) as extracted:
+                    self.assertEqual(width, extracted[0].get_images()[0][2])
+
+    def test_existing_bitonal_scans_preview_export_and_second_pass(self) -> None:
+        # Produce an old-style high-DPI scan, retaining a color cover.
+        old = self.folder / "book_binarized.pdf"
+        self.project.assign(SKIP_ID, "1")
+        codec = "group4-flate" if features.check("libtiff") else "flate"
+        self.project.profiles[DEFAULT_ID].config = Config.from_values({
+            "dpi": 500, "dpi_policy": "target", "binary_codec": codec,
+        })
+        export_project(self.project, old)
+        original = old.read_bytes()
+        project = Project.create(old, 3)
+        project.current_page = 1
+        project.profiles[DEFAULT_ID].config = Config.from_values({
+            "dpi": 250, "bitonal_only": True, "ink_coverage": 50, "try_jbig2": True,
+            "mode": "sauvola", "supersampling": 4, "regions.enabled": True, "vectors": True,
+        })
+        project = Project.from_data(json.loads(json.dumps(project.to_data())))
+        self.assertFalse(project.region_boxes_active)
+        worker = Worker()
+        self.addCleanup(worker.close)
+        reply = worker.run({"operation": "preview", "project": project.to_data()}, lambda _: None)
+        self.assertEqual(reply["regions"], [])
+        self.assertAlmostEqual(reply["images"][0]["dpi_x"], 250, delta=1)
+        target, single = self.folder / "smaller.pdf", self.folder / "single.pdf"
+        export_project(project, target)
+        export_project(project, single, one_page=True)
+        self.assertEqual(old.read_bytes(), original)
+        with (pymupdf.open(old) as before, pymupdf.open(target) as after,
+              pymupdf.open(single) as shown):
+            self.assertEqual(before.get_toc(), after.get_toc())
+            self.assertEqual(before[0].get_pixmap().digest, after[0].get_pixmap().digest)
+            self.assertEqual(before[0].get_images()[0][2:6], after[0].get_images()[0][2:6])
+            for n in (1, 2):
+                self.assertEqual(before[n].rect, after[n].rect)
+                self.assertEqual(before[n].rotation, after[n].rotation)
+                self.assertEqual(before[n].read_contents(), after[n].read_contents())
+                self.assertAlmostEqual(inspect_images(before[n])[0].dpi_x, 500, delta=1)
+                self.assertAlmostEqual(inspect_images(after[n])[0].dpi_x, 250, delta=1)
+                self.assertEqual(after[n].get_images()[0][4], 1)
+            self.assertEqual(shown[0].get_pixmap().digest, after[1].get_pixmap().digest)
+        again = Project.create(target, 3)
+        again.profiles[DEFAULT_ID].config = Config.from_values({
+            "dpi": 400, "dpi_policy": "target", "bitonal_only": True, "ink_coverage": 90,
+        })
+        last = self.folder / "again.pdf"
+        export_project(again, last)
+        with pymupdf.open(target) as first, pymupdf.open(last) as second:
+            for n in (1, 2):
+                a, b = first[n].get_images()[0], second[n].get_images()[0]
+                self.assertEqual(a[2:5], b[2:5])
+                self.assertEqual(pymupdf.Pixmap(first, a[0]).digest, pymupdf.Pixmap(second, b[0]).digest)
+                self.assertLessEqual(len(second.xref_stream_raw(b[0])), len(first.xref_stream_raw(a[0])))
+
     def test_binary_compression_profile_roundtrip_preview_and_exports(self) -> None:
         self.assertEqual(Config.from_values({}).values()["binary_codec"], "smallest")
         self.assertEqual(Config.from_values({}).values()["flate_level"], 9)
@@ -418,6 +504,63 @@ class GuiTests(unittest.TestCase):
         self.assertFalse(panel.regions_sharpen_editor.isEnabled())
         self.assertFalse(panel.editors["regions.color_text_mode"].isEnabled())
         self.assertFalse(panel.editors["regions.color_text_whiten"].isEnabled())
+
+    def test_recompress_mode_hides_irrelevant_controls_and_restores_them(self) -> None:
+        panel = self.window.settings
+        panel.setCurrentWidget(panel.text_scroll)
+        panel.set_config(Config.from_values({"supersampling": 3, "mode": "sauvola", "regions.enabled": True}))
+        self.assertFalse(panel.ink_coverage_editor.isVisible())
+        self.assertTrue(panel.smart_crop_editor.isVisible())
+        self.assertFalse(panel.smart_crop_editor.isChecked())
+        panel.smart_crop_editor.setChecked(True)
+        panel.bitonal_only_editor.setChecked(True)
+        self.assertTrue(panel.smart_crop_editor.isVisible())
+        self.assertTrue(panel.config.processing.smart_crop)
+        self.assertTrue(panel.config.processing.bitonal_only)
+        self.assertFalse(panel.supersampling_editor.isVisible())
+        self.assertFalse(panel.threshold_editor.isVisible())
+        self.assertTrue(panel.ink_coverage_editor.isVisible())
+        self.assertEqual(panel.ink_coverage_editor.text(), "50%")
+        panel.ink_coverage_editor.setValue(41)
+        panel.ink_coverage_editor.editingFinished.emit()
+        self.assertEqual(panel.config.processing.ink_coverage, 41)
+        self.assertTrue(panel.binary_codec_editor.isEnabled())
+        self.assertFalse(panel.isTabEnabled(panel.indexOf(panel.images_scroll)))
+        self.assertTrue(panel.isTabEnabled(panel.indexOf(self.window.output_tab)))
+        panel.bitonal_only_editor.setChecked(False)
+        self.assertTrue(panel.supersampling_editor.isVisible())
+        self.assertEqual(panel.supersampling_editor.value(), 3)
+        self.assertTrue(panel.window_editor.isEnabled())
+        self.assertTrue(panel.isTabEnabled(panel.indexOf(panel.images_scroll)))
+        self.assertTrue(panel.regions_enabled_editor.isChecked())
+        for key, value in (("ink_coverage", 0), ("ink_coverage", 100), ("bitonal_only", 1), ("smart_crop", 1)):
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                Config.from_values({key: value})
+
+    def test_supersampling_and_export_only_codec_are_independent(self) -> None:
+        with patch("personal_pdf_tools.binarizer.panel.jbig2.executable", return_value="jbig2"):
+            panel = SettingsPanel()
+            self.addCleanup(panel.deleteLater)
+        panel.set_config(Config())
+        self.assertTrue(panel.try_jbig2_editor.isEnabled())
+        panel.try_jbig2_editor.setChecked(True)
+        self.assertTrue(panel.config.values()["try_jbig2"])
+        self.assertEqual(panel.config.preview_key(), Config())
+        panel.supersampling_editor.setValue(3)
+        panel.supersampling_editor.editingFinished.emit()
+        panel.smooth_texture_editor.setChecked(True)
+        self.assertEqual(panel.config.values()["supersampling"], 3)
+        self.assertTrue(panel.config.values()["smooth_texture"])
+        self.assertNotEqual(panel.config.preview_key(), Config())
+        self.assertEqual(Config.from_values(panel.config.values()), panel.config)
+        panel.set_config(Config.from_values({"binary_codec": "flate", "mode": "sauvola"}))
+        self.assertFalse(panel.try_jbig2_editor.isEnabled())
+        self.assertFalse(panel.smooth_texture_editor.isEnabled())
+        with patch("personal_pdf_tools.binarizer.panel.jbig2.executable", return_value=None):
+            missing = SettingsPanel()
+            self.addCleanup(missing.deleteLater)
+            missing.set_config(Config())
+            self.assertFalse(missing.try_jbig2_editor.isEnabled())
 
     def test_binary_compression_controls_commit_and_remember_the_level(self) -> None:
         self.window._schedule_preview(0)
@@ -1008,8 +1151,8 @@ class GuiTests(unittest.TestCase):
         self.assertIsNone(window.viewer._image_highlight)
         window.original.setChecked(False)
         self.assertEqual(tree.topLevelItem(0).text(1), processed_codec)
-        identity = window.project.add_profile("Double resolution", DEFAULT_ID)
-        window.project.profiles[identity].config = Config.from_values({"dpi": 72, "upscale": 2})
+        identity = window.project.add_profile("Double internal samples", DEFAULT_ID)
+        window.project.profiles[identity].config = Config.from_values({"dpi": 72, "supersampling": 2})
         window.project.assign(identity, "1")
         window._load_current_page()
         window._schedule_preview(0)
@@ -1017,8 +1160,8 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(window.navigation.page_size_label.text(), "Page: —")
         wait_for(lambda: not window._preview_requested and not window.runner.busy
                  and tree.topLevelItemCount() > 0)
-        self.assertGreater(float(tree.topLevelItem(0).text(2)), processed_dpi)
-        self.assertIn("144 DPI", window.navigation.scan_dpi_label.text())
+        self.assertEqual(float(tree.topLevelItem(0).text(2)), processed_dpi)
+        self.assertIn("72 DPI", window.navigation.scan_dpi_label.text())
         self.assertIn("300 DPI", window.navigation.preview_dpi_label.text())
         window.go_page(1)
         self.assertEqual(window.navigation.page_size_label.text(), "Page: —")
@@ -1029,7 +1172,7 @@ class GuiTests(unittest.TestCase):
     def test_high_zoom_reads_enlarged_scan_pixels_and_restores_cached_view(self) -> None:
         window = self.window
         window.project.profiles[DEFAULT_ID].config = Config.from_values({
-            "dpi": 221, "dpi_policy": "target", "upscale": 2, "mode": "sauvola",
+            "dpi": 442, "dpi_policy": "target", "supersampling": 2, "mode": "sauvola",
         })
         window.project.assign(DEFAULT_ID, "1")
         window._load_current_page()

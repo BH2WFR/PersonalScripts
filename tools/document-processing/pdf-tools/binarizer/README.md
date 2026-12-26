@@ -73,7 +73,9 @@ after the PDF. A separate copy failure is reported in the save dialog.
 | `settings.py` | Immutable settings, defaults and validation |
 | `workflow.py` | Authentication, page skips, safe output and sidecar files |
 | `objects.py` | Resource isolation, transforms, image jobs and vector colors |
-| `raster.py` | Levels, enlargement, sharpening and 1-bit encoding |
+| `smart_crop.py` | Single-use image checks, visible bounds and cropped placement |
+| `raster.py` | Levels, supersampling, sharpening and 1-bit encoding |
+| [Shared JBIG2 encoder](../common/jbig2.py) | Optional generic-region encoding and decoded pixel verification |
 | `regions.py` | Detection, overlap resolution, denoising and crop codecs |
 | `shaded.py` | Local stroke polarity, reversed lettering and divider preservation |
 | `chromatic.py` | Colored foreground, sparse frame splitting and text-like color classification |
@@ -93,15 +95,24 @@ instructions. Text strings, fonts and rendering modes are retained. Links,
 annotations, widgets, metadata and bookmark destinations follow the
 [ordinary PDF save policy](../../../../utils/docs/pdf.md).
 
-Images inside nested Form XObjects and inline images are supported. Their axis
-lengths on the page determine sampling at **Sampling target (DPI)**. By default
-each axis is capped at the source image's effective native resolution.
-**Render at target DPI** asks the PDF renderer to enlarge a lower-DPI image;
-this can preserve visible pixel steps. The separate **Lanczos text enlargement**
-resizes the sampled grayscale before binarization. For example, native sampling
-of a 96-DPI JPEG followed by 3x Lanczos yields roughly 288-DPI one-bit text.
-Both sampling modes reduce higher-DPI images.
-Preview and export use the same policy, saved separately in each profile.
+**Target DPI** sets the one-bit grid for each image placement. By
+default each axis is capped at the source image's effective native resolution.
+**Render at target DPI** also enlarges lower-resolution images. Both policies
+reduce higher-resolution scans. Preview and export use the same profile.
+
+**Lanczos supersampling** changes only the internal thresholding grid. At 3×,
+each output pixel takes the majority of nine binary samples. Ties at 2× or 4×
+use the original-size threshold decision. With a 250 DPI target and native
+sampling, a 200 DPI scan stays at 200 DPI even at 4×. The output stays one bit
+per pixel. Higher factors cost more time and memory.
+
+For ordinary images, inline images and images in nested forms, MuPDF renders
+the original color space and Decode mapping before thresholding. This includes
+packed 2- and 4-bit gray, 16-bit components, indexed palettes, calibrated and
+ICC colors, CMYK, Lab, Separation and DeviceN. Named color spaces follow the
+local resource dictionary. An unresolved name stops conversion. Transparency
+is preserved separately from the binary foreground.
+
 The right-side Images tab lists the displayed page's image placements, PDF
 encoding of the cached preview, effective DPI, pixel dimensions and position
 in points from the page's top left. Right-click a row and choose **Zoom to
@@ -118,8 +129,11 @@ Existing 1-bit stencil masks retain their shape and inherited color.
 
 Changed pages and forms receive private resource dictionaries. Before processing,
 shared image/form resources on skipped pages are also copied. Read-only fonts and
-annotation appearances remain shared. Identical processed image uses at the same
-size/settings share the encoded result; differing page region overrides do not.
+annotation appearances remain shared. Within a profile, matching uses of one
+source image share the encoded result. In one-bit recompression, the final
+pixel dimensions determine reuse. Two halves of a spread can have different
+page boxes or deskew angles and still use one scan. Ordinary binarization also
+accounts for fractional sampling, color resources and local region overrides.
 MuPDF stays on the main thread. A bounded worker queue owns independent Pillow
 images; cancellation closes all images and waits for encoders before cleanup.
 
@@ -134,6 +148,53 @@ black paint may therefore appear gray when the source specifies partial opacity.
 Processed previews start with a fresh extract of the physical page. Full
 conversion reopens the source and isolates resources per profile.
 
+## Trimming hidden image margins
+
+**Text → Resolution → Smart crop** is off by default. Enable it when a scan
+extends beyond the visible page or a rectangular clipping path. The tool
+maps the visible bounds back into the image, rounds outward and keeps two
+extra pixels at each cut edge. It skips trims that save less than 2% of the
+pixels. A small PDF form positions the result without moving text or changing
+the page size. Keep the source if you may need the hidden margins later.
+
+Ordinary binarization trims the sampled image before processing text and
+illustrations, including protected color and grayscale regions. Check the
+preview because removing a margin can change automatic detection.
+**Recompress 1-bit only** trims only eligible black-and-white images.
+On an unchanged grid, **Which is smallest** keeps the original stream if
+the trimmed encoding plus estimated form overhead would cost as much or more.
+
+The tool skips shared scans, repeated placements, inline images, patterns,
+images with masks and complex clipping paths. Preview and single-page export
+check sharing in the entire source. Opposite pages of a spread keep the
+complete scan. This option cannot remove sensitive content reliably.
+
+## Recompressing an existing one-bit PDF
+
+On the **Text** tab, enable **Recompress 1-bit only** for a previously
+binarized scan. Set **Target DPI** to 250 for small print or try 200
+for a smaller file. The target caps each image axis independently. A 500 DPI
+scan can be reduced to 250 DPI while a 144 DPI scan keeps its original pixels.
+
+This mode processes opaque one-bit DeviceGray images with standard or inverted
+black and white values. It leaves color covers, grayscale crops, indexed
+artwork, masks and vector paint in place. It ignores text enhancements, region
+overrides and detection settings. Switching back restores the profile's
+ordinary binarization settings.
+
+**Ink coverage** sets the minimum fraction of black area in a reduced pixel.
+At 50%, a half-black pixel becomes black. Lower the value to strengthen thin
+strokes or raise it to separate touching strokes. Check diagrams, punctuation
+and reversed headings. Reducing the resolution discards detail. If the old
+conversion already damaged lettering, use the original scan when available.
+
+**Which is smallest** compares lossless encodings of the resulting pixels.
+On an unchanged grid, it can retain an already compressed source stream
+when that would save space. Uncompressed images always use an explicit
+encoding to prevent automatic fax compression during the final PDF save.
+**Try lossless JBIG2** adds a verified candidate on export. Neither setting can reduce the space used by unrelated vector
+outlines or embedded fonts.
+
 ## Image settings
 
 Under **Text → Binarization**, each profile has its own **1-bit compression**.
@@ -146,6 +207,14 @@ speed and 9 favors size. The level applies to both Flate candidates in automatic
 mode. Group 4 alone has no level setting. The two Group 4 options require
 Pillow with libtiff.
 
+**Try lossless JBIG2** adds a candidate for binary backgrounds on export in
+**Which is smallest** mode. It requires `jbig2` from jbig2enc on PATH and
+uses a temporary PNG. It uses generic regions without symbol substitution.
+The exporter keeps the existing encoding if the candidate fails, is larger,
+or decodes to different pixels. Streams below 1 KiB skip this comparison.
+Leave this off for readers that lack JBIG2 support. The preview uses the
+standard codecs.
+
 This setting covers binary scan backgrounds, cleaned text crops and rasterized
 one-bit vector fills. It preserves the binary pixels and leaves protected color
 and grayscale crops on their own settings. Thresholding and resampling can
@@ -157,9 +226,14 @@ to keep faded strokes solid when the window sees only ink. This correction
 stays in the one-bit layer and needs no region box. If other wide strokes
 still look hollow, try a window about twice the sampled stroke width.
 
-Levels, enlargement and sharpening precede binarization. The window and radius
-scale with enlargement. Speck removal runs on the binary base using distances
-scaled from 240 DPI. These enhancements and the three detectors start off.
+Under **Cleanup**, **Smooth dense halftones** softens dense midtone patterns
+before fixed thresholding. It can save space on noisy illustrations and erase
+fine details. Inspect fine print, diagrams and reversed labels in the preview.
+
+Levels, internal resampling and sharpening precede binarization. The window and
+radius scale with supersampling. Speck removal runs on the final binary grid
+using distances scaled from 240 DPI. These enhancements and the three detectors
+start off.
 
 ## Special text
 
@@ -207,10 +281,10 @@ texture, connected outlines, stroke color and spacing. Small symbols can
 resemble characters and very pale lettering can escape detection.
 
 Pictures retain their sampled resolution by default. For soft scans, try
-**Enlarge images to match text** and **Image sharpening (%)** at 80–110.
-Enlargement uses the Text tab's Lanczos factor, reduced to the largest whole
-factor that fits eight million pixels per crop. Larger originals stay at their
-sampled size. Sharpening (0–300%, default 0) runs before color reduction.
+**Enlarge pictures 2×** and **Image sharpening (%)** at 80–110.
+Picture enlargement is independent of text supersampling. Crops that would
+exceed eight million pixels after enlargement stay at their sampled size.
+Sharpening (0–300%, default 0) runs before color reduction.
 Enlargement costs time and space. Excess sharpening emphasizes noise.
 
 The two background whitening options default off. Each turns pixels white

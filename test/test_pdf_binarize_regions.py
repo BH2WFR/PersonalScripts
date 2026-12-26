@@ -102,7 +102,7 @@ class ScanRegionsTests(unittest.TestCase):
                                              clean_background=True, shaded_fallback=mode, sharpen=200, enlarge=True)
                 with self.subTest(mode=mode), patch.object(regions, "_text_panels", return_value=(panel,)):
                     encoded = raster._encode_page(image.copy(), 72, 180,
-                        engine_settings._Processing(upscale=2, regions=settings))
+                        engine_settings._Processing(supersampling=2, regions=settings))
                     (box,) = encoded.regions
                     self.assertEqual(box.shaded_mode, mode)
                     self.assertEqual(box.outline, regions.UNCERTAIN_OUTLINE)
@@ -147,20 +147,20 @@ class ScanRegionsTests(unittest.TestCase):
                     self.assertEqual(artwork[0].mode, regions._Mode.GRAY4)
                     self.assertEqual(artwork[0].white_point, 255)
 
-    def test_colored_heading_uses_the_enlarged_one_bit_layer(self) -> None:
+    def test_colored_heading_uses_the_sampled_one_bit_layer(self) -> None:
         with Image.new("RGB", (600, 180), "white") as image:
             ImageDraw.Draw(image).text((60, 45), "Color heading 123", font=ImageFont.load_default(size=22),
                                        fill=(165, 85, 20))
             settings = regions._Settings(enabled=True, color_text_enabled=True, mode=regions._Mode.COLOR4, enlarge=True, sharpen=110)
             encoded = raster._encode_page(image.copy(), 72, 180, engine_settings._Processing(
-                upscale=4, regions=settings, mode=engine_settings._BinarizeMode.SAUVOLA))
+                supersampling=4, regions=settings, mode=engine_settings._BinarizeMode.SAUVOLA))
             self.assertTrue(encoded.regions)
             self.assertTrue(all(box.color_text is regions._ColorTextMode.BINARY
                                 and box.outline == regions.TEXT_OUTLINE for box in encoded.regions))
             self.assertFalse(encoded.layers)
             with pymupdf.open(stream=regions._assemble(encoded), filetype="pdf") as doc:
                 (info,) = doc[0].get_images()
-                self.assertEqual(info[2:5], (2400, 720, 1))
+                self.assertEqual(info[2:5], (600, 180, 1))
                 pix = pymupdf.Pixmap(doc, info[0])
                 self.assertEqual(set(pix.samples), {0, 255})
 
@@ -209,11 +209,11 @@ class ScanRegionsTests(unittest.TestCase):
                 with patch.object(raster, "_MAX_ENLARGED_CROP_PIXELS", 80 * 60 * 4):
                     with raster._enhance_crop(soft, photo, 4) as limited:
                         self.assertEqual(limited.size, (160, 120))
-                result = raster._encode_page(soft.copy(), 72, 180, engine_settings._Processing(upscale=4),
+                result = raster._encode_page(soft.copy(), 72, 180, engine_settings._Processing(supersampling=4),
                                              (photo, label))
                 (layer,) = result.layers
-                self.assertEqual((layer.width, layer.height), (320, 120))
-                self.assertEqual(layer.box, (0, 0, 320, 120))
+                self.assertEqual((layer.width, layer.height), (160, 60))
+                self.assertEqual(layer.box, (0, 0, 80, 30))
 
     def test_preview_skips_predictor_search_with_identical_decoded_pixels(self) -> None:
         samples = np.random.default_rng(2).integers(0, 256, (41, 67, 3), dtype=np.uint8)
@@ -221,7 +221,7 @@ class ScanRegionsTests(unittest.TestCase):
             for mode in (regions._Mode.GRAY2, regions._Mode.COLOR4, regions._Mode.COLOR8):
                 with self.subTest(mode=mode), patch.object(regions, "_deflate", wraps=regions._deflate) as search:
                     boxes = (regions._Region((0, 0, 1, 1), mode=mode, enlarge=True, sharpen=110),)
-                    settings = engine_settings._Processing(upscale=3)
+                    settings = engine_settings._Processing(supersampling=3)
                     preview = raster._encode_page(image.copy(), 72, 180, settings, boxes, optimize_crops=False)
                     search.assert_not_called()
                     saved = raster._encode_page(image.copy(), 72, 180, settings, boxes)
@@ -751,7 +751,7 @@ class ScanRegionsTests(unittest.TestCase):
         path = self.config({str(n): [{"rect": [.1, .1, .7, .6], "mode": "color2", "dither": "diffusion"}]
                             for n in (1, 2, 3)})
         settings = regions._Settings(input=path, denoise=True)
-        processing = engine_settings._Processing(upscale=2, regions=settings)
+        processing = engine_settings._Processing(supersampling=2, regions=settings)
         outputs: list[Path] = []
         main_thread = threading.get_ident()
         assemble = regions._assemble
@@ -836,7 +836,7 @@ class ScanRegionsTests(unittest.TestCase):
             first = regions._Region((.1, .1, .7, .8), mode=regions._Mode.GRAY2)
             last = regions._Region((.3, .3, .9, .9), codec=regions._Codec.FLATE)
             encoded = raster._encode_page(image.copy(), 72, 180,
-                engine_settings._Processing(upscale=2, regions=regions._Settings(enabled=True)), (first, last))
+                engine_settings._Processing(supersampling=2, regions=regions._Settings(enabled=True)), (first, last))
             with pymupdf.open(stream=regions._assemble(encoded), filetype="pdf") as doc:
                 pix = doc[0].get_pixmap(dpi=72)
                 self.assertEqual(pix.pixel(40, 30), (120, 60, 20))

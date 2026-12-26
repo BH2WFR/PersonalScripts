@@ -64,10 +64,10 @@ class Config:
     def preview_key(self) -> "Config":
         """Ignore lossless encoder options when comparing visible page settings."""
         if (self.processing.binary_codec == BitonalCodec.SMALLEST
-                and self.processing.flate_level == DEFAULT_FLATE_LEVEL):
+                and self.processing.flate_level == DEFAULT_FLATE_LEVEL and not self.processing.try_jbig2):
             return self
         return replace(self, processing=replace(self.processing, binary_codec=BitonalCodec.SMALLEST,
-                                                flate_level=DEFAULT_FLATE_LEVEL))
+                                                flate_level=DEFAULT_FLATE_LEVEL, try_jbig2=False))
 
     def values(self) -> dict[str, Scalar]:
         """Return flat editable values, excluding task-level sidecar paths."""
@@ -167,6 +167,7 @@ class Project:
         """Only request overlays when this page can actually have regions."""
         identity = self.assignments[self.current_page]
         return (self.show_regions and identity != SKIP_ID
+                and not self.profiles[identity].config.processing.bitonal_only
                 and (self.output.region_input is not None or self.profiles[identity].config.processing.regions.active))
 
     @classmethod

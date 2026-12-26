@@ -435,16 +435,16 @@ class PdfBinarizeTests(unittest.TestCase):
         with Image.fromarray(pixels) as source:
             for scale in (1, 2, 4):
                 processing = engine_settings._Processing(mode=engine_settings._BinarizeMode.SAUVOLA,
-                    upscale=scale, levels=scale > 1, black_point=50, white_point=240, sharpen=scale == 4)
+                    supersampling=scale, levels=scale > 1, black_point=50, white_point=240, sharpen=scale == 4)
                 with self.subTest(scale=scale), raster._threshold_image(source, 180, processing) as output:
                     self.assertEqual(output.mode, "1")
                     white = np.asarray(output)
                     for x, y in ((90, 55), (208, 55), (80, 163), (230, 163), (338, 84)):
-                        center = white[(y - 7) * scale:(y + 7) * scale, (x - 7) * scale:(x + 7) * scale]
+                        center = white[y - 7:y + 7, x - 7:x + 7]
                         self.assertFalse(center.any(), (x, y))
-                    self.assertTrue(white[40 * scale:72 * scale, 148 * scale:166 * scale].all())
-                    self.assertTrue(white[159 * scale:169 * scale, 142 * scale:153 * scale].all())
-                    self.assertFalse(white[55 * scale, 20 * scale])
+                    self.assertTrue(white[40:72, 148:166].all())
+                    self.assertTrue(white[159:169, 142:153].all())
+                    self.assertFalse(white[55, 20])
 
     def test_sauvola_restores_faded_rules_by_contrast_with_the_paper(self) -> None:
         pixels = np.full((170, 240), 252, np.uint8)
@@ -493,16 +493,16 @@ class PdfBinarizeTests(unittest.TestCase):
     def test_preview_matches_full_conversion_and_renders_only_one_page(self) -> None:
         original = self.source.read_bytes()
         for mode in engine_settings._BinarizeMode:
-            for sharpen, upscale in ((False, 1), (True, 1), (False, 2), (True, 2)):
-                processing = engine_settings._Processing(mode=mode, sharpen=sharpen, upscale=upscale,
-                                             levels=upscale > 1, black_point=110, white_point=250)
-                full = self.folder / f"full-{mode}-{sharpen}-{upscale}.pdf"
+            for sharpen, supersampling in ((False, 1), (True, 1), (False, 2), (True, 2)):
+                processing = engine_settings._Processing(mode=mode, sharpen=sharpen, supersampling=supersampling,
+                                             levels=supersampling > 1, black_point=110, white_point=250)
+                full = self.folder / f"full-{mode}-{sharpen}-{supersampling}.pdf"
                 with contextlib.redirect_stdout(io.StringIO()):
                     workflow._binarize_pdf(self.source, full, 144, 180, 2, processing=processing)
                 for page_number, index in ((2, 1), (-1, 2)):
-                    preview = self.folder / f"preview-{mode}-{sharpen}-{upscale}-{index}.pdf"
+                    preview = self.folder / f"preview-{mode}-{sharpen}-{supersampling}-{index}.pdf"
                     with (
-                        self.subTest(mode=mode, sharpen=sharpen, upscale=upscale, page=page_number),
+                        self.subTest(mode=mode, sharpen=sharpen, supersampling=supersampling, page=page_number),
                         patch.object(objects, "_render_image", wraps=objects._render_image) as render,
                         contextlib.redirect_stdout(io.StringIO()),
                     ):
@@ -548,7 +548,7 @@ class PdfBinarizeTests(unittest.TestCase):
             engine_settings._Processing(sharpen_radius=0), engine_settings._Processing(sharpen_percent=0),
             engine_settings._Processing(black_point=-1), engine_settings._Processing(black_point=255),
             engine_settings._Processing(white_point=0), engine_settings._Processing(white_point=256),
-            engine_settings._Processing(upscale=0), engine_settings._Processing(upscale=5),
+            engine_settings._Processing(supersampling=0), engine_settings._Processing(supersampling=5),
         ]
         with patch.object(objects, "_render_image") as render:
             for processing in invalid:
@@ -559,7 +559,7 @@ class PdfBinarizeTests(unittest.TestCase):
 
     def test_sauvola_serial_parallel_results_match(self) -> None:
         processing = engine_settings._Processing(mode=engine_settings._BinarizeMode.SAUVOLA, sharpen=True,
-                                     levels=True, black_point=110, white_point=250, upscale=2)
+                                     levels=True, black_point=110, white_point=250, supersampling=2)
         second = self.folder / "parallel.pdf"
         with contextlib.redirect_stdout(io.StringIO()):
             workflow._binarize_pdf(self.source, self.output, 72, 180, 1, processing=processing)
@@ -586,14 +586,54 @@ class PdfBinarizeTests(unittest.TestCase):
                 self.assertEqual(result.convert("L").tobytes(), bytes([0] * 180 + [255] * 76))
             self.assertEqual(gray.tobytes(), original)
 
-    def test_upscale_keeps_encoded_pdf_size_and_scales_image(self) -> None:
+    def test_supersampling_votes_on_aligned_blocks_without_dithering(self) -> None:
+        values = np.random.default_rng(42).integers(0, 256, (23, 73), dtype=np.uint8)
+        with Image.fromarray(values) as image:
+            for n in (2, 3, 4):
+                config = engine_settings._Processing(supersampling=n)
+                with (self.subTest(factor=n),
+                      image.resize((73 * n, 23 * n), Image.Resampling.LANCZOS) as high,
+                      raster._threshold_image(image, 128, config) as low):
+                    votes = (np.asarray(high) >= 128).reshape(23, n, 73, n).sum(axis=(1, 3)) * 2
+                    expected = np.where(votes == n * n, values >= 128, votes > n * n)
+                    self.assertTrue(np.any(expected != (values >= 128)))
+                    self.assertEqual(low.mode, "1")
+                    np.testing.assert_array_equal(np.asarray(low), expected)
+
+    def test_texture_smoothing_protects_paper_and_dark_lines(self) -> None:
+        pixels = np.full((96, 200), 255, np.uint8)
+        pixels[:, :96] = np.random.default_rng(1).integers(132, 201, (96, 96), dtype=np.uint8)
+        pixels[:, 148] = 0
+        config = engine_settings._Processing(smooth_texture=True)
+        with Image.fromarray(pixels) as image, raster._threshold_image(image, 180, config) as result:
+            white = np.asarray(result)
+            self.assertLess(np.count_nonzero(white[:, :96]), np.count_nonzero(pixels[:, :96] >= 180) // 2)
+            np.testing.assert_array_equal(white[:, 96:], pixels[:, 96:] >= 180)
+        with (patch.object(raster, "_smooth_texture") as smooth, Image.fromarray(pixels) as image,
+              raster._threshold_image(image, 180, engine_settings._Processing(
+                  mode=engine_settings._BinarizeMode.SAUVOLA, smooth_texture=True))):
+            smooth.assert_not_called()
+
+    def test_lossless_comparison_only_runs_on_automatic_export(self) -> None:
+        config = engine_settings._Processing(try_jbig2=True)
+        with patch.object(raster.jbig2, "encode", return_value=None) as encode:
+            raster._encode_page(Image.new("L", (40, 40)), 72, 180, config, optimize_crops=False)
+            raster._encode_page(Image.new("L", (40, 40)), 72, 180, engine_settings._Processing(
+                try_jbig2=True, binary_codec=image_stream.BitonalCodec.FLATE))
+            encode.assert_not_called()
+            page = raster._encode_page(Image.new("L", (40, 40)), 72, 180, config)
+            encode.assert_called_once()
+            self.assertIsNone(page.candidate)
+            self.assertEqual(page.base.bits, 1)
+
+    def test_supersampling_keeps_page_and_output_grid(self) -> None:
         for scale in (1, 2, 3, 4):
             with self.subTest(scale=scale):
                 encoded = raster._encode_page(Image.new("L", (144, 72), 255), 72, 180,
-                                           engine_settings._Processing(upscale=scale))
+                                           engine_settings._Processing(supersampling=scale))
                 with pymupdf.open(stream=regions._assemble(encoded), filetype="pdf") as result:
                     self.assertEqual(result[0].rect, pymupdf.Rect(0, 0, 144, 72))
-                    self.assertEqual(page_image(result, 0).size, (144 * scale, 72 * scale))
+                    self.assertEqual(page_image(result, 0).size, (144, 72))
 
     def test_equal_or_reversed_levels_fail_before_rendering(self) -> None:
         with patch.object(objects, "_render_image") as render:

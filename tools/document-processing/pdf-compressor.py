@@ -13,14 +13,14 @@ from _pdf_tools import run_pdf_module  # noqa: E402
 
 HELP = """PDF COMPRESSOR
 
-Compress photos by target DPI and JPEG quality, optionally converting RGB
-images to grayscale. Batch processing preserves one-bit scans losslessly
-and shares duplicate images and font data. Only smaller copies are saved,
-without encryption or PDF/A identification.
+Downsample PDF images by target DPI while keeping binary scans one-bit.
+Optionally limit gray and color depth, dither reduced samples or convert
+RGB photos to grayscale. Only smaller copies are saved, without encryption
+or PDF/A identification.
 
 Requirements:
-  PySide6, PyMuPDF >= 1.28, Pillow, PyYAML.
-  Optional Pillow libtiff support enables Group 4.
+  PySide6, PyMuPDF >= 1.28, Pillow, NumPy, pypdf >= 6, PyYAML.
+  Optional Pillow codecs for TIFF and JPEG 2000, jbig2enc for JBIG2.
 
 Usage:
   python pdf-compressor.py [INPUT.pdf ...]
@@ -36,7 +36,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.pdf_tools_worker:
         return run_pdf_module("compressor.worker")
-    return run_pdf_module("compressor.app", ENTRY, args.sources, dependencies=("pymupdf", "PIL.Image", "yaml"))
+    return run_pdf_module("compressor.app", ENTRY, args.sources,
+                          dependencies=("pymupdf", "PIL.Image", "numpy", "pypdf", "yaml"))
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ and rendering on the main thread. Original streams/resources are never mutated.
 Each changed page/form receives private resources; skipped pages keep originals.
 """
 
-from collections import deque
+from collections import Counter, deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
@@ -15,11 +15,15 @@ from typing import cast
 from PIL import Image
 import numpy as np
 import pymupdf
-from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, IndirectObject, NameObject, NumberObject, PdfObject
+from pymupdf import mupdf
+from pypdf.generic import ArrayObject, FloatObject, IndirectObject, NameObject, NumberObject, PdfObject
 from utils import *
 
-from ..common.content_stream import parse_content, parse_operand, resource_entries, serialize
-from . import raster, regions
+from ..common.annotations import array_value, numbers
+from ..common.content_stream import inline_object, parse_content, parse_operand, resource_entries, serialize
+from ..common.image_stream import BitonalCodec, ImageStream
+from ..common.pdf_images import pdf_to_display
+from . import jbig2, raster, regions, smart_crop
 from .settings import _Processing
 
 _MAX_DEPTH = 32
@@ -29,9 +33,10 @@ _STROKE = {b"S", b"s", b"B", b"B*", b"b", b"b*"}
 _FILL = _PAINT - {b"S", b"s"}
 _PATH = {b"m", b"l", b"c", b"v", b"y", b"h", b"re"}
 _SPACES = {b"g": "/DeviceGray", b"rg": "/DeviceRGB", b"k": "/DeviceCMYK"}
+_DEVICE_NAMES = frozenset(space[1:] for space in _SPACES.values())
 type _Operands = list[PdfObject]
 type _Operation = tuple[_Operands, bytes]
-type _ImageKey = tuple[int, float, float, tuple[regions._Region, ...] | None]
+type _ImageKey = tuple[int, float, float, str, tuple[regions._Region, ...] | None, int, tuple[float, ...]]
 
 
 def _numeric_operands(operands: _Operands) -> list[float]:
@@ -123,8 +128,99 @@ def _install_image(document: pymupdf.Document, target: int, encoded: regions._Pa
         document.update_stream(target, page.read_contents())
 
 
+def _bind_image_colors(document: pymupdf.Document, image: int, resources: int,
+                       source: pymupdf.Document, source_resources: int) -> None:
+    """Bind named image palettes in the private render document, preserving lookup bytes."""
+    pdf = mupdf.pdf_document_from_fz_document(document.this)
+    obj = mupdf.pdf_new_indirect(pdf, image, 0)
+    owner = mupdf.pdf_new_indirect(pdf, resources, 0)
+    if source_resources:
+        original = mupdf.pdf_document_from_fz_document(source.this)
+        parent = mupdf.pdf_new_indirect(original, source_resources, 0)
+        # Graft only the color dictionary. Copying Resources would also bring
+        # every unrelated image, font and nested form into each render.
+        definition = mupdf.pdf_dict_gets(parent, "ColorSpace")
+        if not mupdf.pdf_is_null(definition):
+            mupdf.pdf_dict_puts(owner, "ColorSpace", mupdf.pdf_graft_object(pdf, definition))
+    spaces = mupdf.pdf_dict_gets(owner, "ColorSpace")
+
+    def resolve(space: mupdf.PdfObj, depth: int = 0) -> mupdf.PdfObj:
+        if depth > _MAX_DEPTH:
+            raise ValueError("Cyclic image color space.")
+        if mupdf.pdf_is_name(space):
+            name = mupdf.pdf_to_name(space)
+            if name in _DEVICE_NAMES:
+                return space
+            value = mupdf.pdf_dict_get(spaces, space)
+            if mupdf.pdf_is_null(value):
+                raise ValueError(f"Missing image color space /{name}.")
+            return resolve(value, depth + 1)
+        if mupdf.pdf_is_array(space):
+            # Resolve only color-space operands, never a spot name or lookup string.
+            family = mupdf.pdf_to_name(mupdf.pdf_array_get(space, 0))
+            index = {"Indexed": 1, "Separation": 2, "DeviceN": 2}.get(family)
+            if index is not None:
+                base = mupdf.pdf_array_get(space, index)
+                if mupdf.pdf_is_name(base) or mupdf.pdf_is_array(base):
+                    value = resolve(base, depth + 1)
+                    if mupdf.pdf_is_name(base) and mupdf.pdf_to_name(base) not in _DEVICE_NAMES:
+                        mupdf.pdf_array_put(space, index, value)
+        return space
+
+    space = mupdf.pdf_dict_gets(obj, "ColorSpace")
+    if not mupdf.pdf_is_null(space):
+        resolved = resolve(space)
+        if mupdf.pdf_is_name(space) and mupdf.pdf_to_name(space) not in _DEVICE_NAMES:
+            mupdf.pdf_dict_puts(obj, "ColorSpace", resolved)
+
+
+def _plain_bitonal(document: pymupdf.Document, xref: int, colors: str) -> bool:
+    """Recognize opaque black-and-white scan planes, excluding two-color artwork."""
+    if (document.xref_get_key(xref, "BitsPerComponent")[1] != "1"
+            or document.xref_get_key(xref, "ColorSpace")[1] != "/DeviceGray"
+            or "/DefaultGray" in colors):
+        return False
+    if (any(document.xref_get_key(xref, field)[0] != "null" for field in ("Mask", "SMask"))
+            or document.xref_get_key(xref, "SMaskInData")[1] not in ("null", "0")):
+        return False
+    # Custom Decode endpoints can turn the two levels into arbitrary grays.
+    return document.xref_get_key(xref, "Decode")[1] in ("null", "[0 1]", "[1 0]")
+
+
+def _native_size(document: pymupdf.Document, xref: int) -> tuple[int, int]:
+    """Resolve direct or indirect dimensions before decoding a possibly shared scan."""
+    pdf = mupdf.pdf_document_from_fz_document(document.this)
+    image = mupdf.pdf_new_indirect(pdf, xref, 0)
+    native_width = mupdf.pdf_to_int(mupdf.pdf_dict_gets(image, "Width"))
+    native_height = mupdf.pdf_to_int(mupdf.pdf_dict_gets(image, "Height"))
+    if min(native_width, native_height) <= 0:
+        raise ValueError(f"Invalid dimensions for PDF image {xref}.")
+    return native_width, native_height
+
+
+def _reduced_scan(document: pymupdf.Document, xref: int, size: tuple[int, int],
+                  settings: _Processing) -> tuple[Image.Image, int | None]:
+    """Decode once at native size. Compare the original stream on an unchanged grid."""
+    pix = pymupdf.Pixmap(document, xref)
+    if pix.n != 1 or pix.alpha:
+        raise ValueError(f"Expected one grayscale channel for PDF image {xref}.")
+    samples = np.frombuffer(pix.samples_mv, np.uint8).reshape(pix.height, pix.stride)[:, :pix.width]
+    binary = raster._reduce_bitonal(samples, size, settings.ink_coverage)
+    original = None
+    if size == (pix.width, pix.height) and settings.binary_codec is BitonalCodec.SMALLEST:
+        filters = document.xref_get_key(xref, "Filter")[1]
+        # MuPDF may fax-encode unfiltered one-bit streams during a deflated
+        # save. Their raw length cannot compete as a known output size.
+        if filters not in ("null", "[]"):
+            kind, length = document.xref_get_key(xref, "Length")
+            payload = int(length) if kind == "int" else len(document.xref_stream_raw(xref) or b"")
+            original = payload + ImageStream.filter_size(filters, document.xref_get_key(xref, "DecodeParms")[1])
+    return binary, original
+
+
 def _render_image(document: pymupdf.Document, xref: int, width: float, height: float,
-                  dpi: int | tuple[float, float], color: bool) -> tuple[Image.Image, Image.Image | None]:
+                  dpi: int | tuple[float, float], color: bool,
+                  resources: int = 0) -> tuple[Image.Image, Image.Image | None]:
     """Render only this image, preserving its Decode, color space and transparency.
 
     The image's on-page axis lengths determine base DPI. Rotation, shear and
@@ -135,18 +231,21 @@ def _render_image(document: pymupdf.Document, xref: int, width: float, height: f
         scale = pymupdf.Matrix(dpi_x / 72, dpi_y / 72)
         copied = Pdf.graft_object(isolated, document, xref)
         page = isolated.new_page(width=width, height=height)
-        isolated.xref_set_key(page.xref, "Resources", f"<< /XObject << /Image {copied} 0 R >> >>")
+        resource = Pdf.new_object(isolated, f"<< /XObject << /Image {copied} 0 R >> >>")
+        isolated.xref_set_key(page.xref, "Resources", f"{resource} 0 R")
+        _bind_image_colors(isolated, copied, resource, document, resources)
         content = Pdf.new_object(isolated, data=f"{width:.12g} 0 0 {height:.12g} 0 0 cm /Image Do".encode())
         page.set_contents(content)
-        pixmap = page.get_pixmap(matrix=scale, colorspace=pymupdf.csRGB if color else pymupdf.csGRAY, alpha=False)
-        image = Image.frombytes("RGB" if color else "L", (pixmap.width, pixmap.height), pixmap.samples)
-        mask = None
-        if (any(document.xref_get_key(xref, key)[0] != "null" for key in ("SMask", "Mask"))
-                or document.xref_get_key(xref, "SMaskInData")[1] not in ("null", "0")):
-            image.close()
-            rgba = page.get_pixmap(matrix=scale, colorspace=pymupdf.csRGB if color else pymupdf.csGRAY, alpha=True)
-            image, mask = _unpremultiply(rgba)
-        return image, mask
+        # MuPDF may recover from an invalid image by rendering blank paper.
+        # Ensure an image actually reached the display list before thresholding.
+        if not page.get_image_info():
+            raise ValueError(f"Cannot decode PDF image {xref}.")
+        alpha = (any(document.xref_get_key(xref, key)[0] != "null" for key in ("SMask", "Mask"))
+                 or document.xref_get_key(xref, "SMaskInData")[1] not in ("null", "0"))
+        pixmap = page.get_pixmap(matrix=scale, colorspace=pymupdf.csRGB if color else pymupdf.csGRAY, alpha=alpha)
+        if alpha:
+            return _unpremultiply(pixmap)
+        return Image.frombytes("RGB" if color else "L", (pixmap.width, pixmap.height), pixmap.samples), None
 
 
 def _unpremultiply(pixmap: pymupdf.Pixmap) -> tuple[Image.Image, Image.Image]:
@@ -220,6 +319,7 @@ class _Color:
 @dataclass
 class _State:
     ctm: pymupdf.Matrix = field(default_factory=lambda: pymupdf.Matrix(1, 1))
+    clip: pymupdf.Rect | None = None
     fill: _Color = field(default_factory=_Color)
     stroke: _Color = field(default_factory=_Color)
     lines: tuple[tuple[bytes, bytes], ...] = ()
@@ -235,6 +335,8 @@ class _Job:
     image: Image.Image
     mask: Image.Image | None
     key: _ImageKey
+    original_size: int | None = None
+    crop: smart_crop.Crop | None = None
 
 
 class _Engine:
@@ -247,15 +349,23 @@ class _Engine:
         processing: Immutable image settings and the vector-color toggle.
         workers: Maximum simultaneous Pillow encoders. MuPDF stays on this thread.
         optimize_crops: Compare lossless predictors for palette and packed gray crops.
+        crop_candidates: Single-use image references from the original document.
 
     close() must run even on cancellation to release workers and image buffers.
     """
 
     def __init__(self, document: pymupdf.Document, dpi: int, threshold: int,
-                 processing: _Processing, workers: int, *, optimize_crops: bool = True) -> None:
+                 processing: _Processing, workers: int, *, optimize_crops: bool = True,
+                 crop_candidates: frozenset[int] | None = None) -> None:
         self.document, self.dpi, self.threshold, self.processing = document, dpi, threshold, processing
+        if processing.bitonal_only:
+            self.processing = replace(processing, vectors=False)
         self.workers = workers
         self.optimize_crops = optimize_crops
+        self.crop_candidates: frozenset[int] = frozenset()
+        if processing.smart_crop:
+            self.crop_candidates = smart_crop.single_use(document) if crop_candidates is None else crop_candidates
+        self.cropped = 0
         self.executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="pdf-encode")
         self.pending: deque[_Job] = deque()
         self.cache: dict[_ImageKey, tuple[int, tuple[regions._Region, ...] | None]] = {}
@@ -294,9 +404,28 @@ class _Engine:
         job = self.pending.popleft()
         try:
             encoded = job.future.result()
+            candidate = encoded.candidate
+            if candidate and jbig2.matches(candidate, encoded.base.width, encoded.base.height):
+                base = replace(encoded.base, stream=candidate.stream)
+                boxes = list(encoded.regions)
+                for index in encoded.base_regions:
+                    boxes[index] = replace(boxes[index], output=raster._output(base))
+                encoded = replace(encoded, base=base, regions=tuple(boxes), candidate=None)
+            cost = encoded.base.stream.size + (smart_crop.FORM_OVERHEAD if job.crop else 0)
+            keep_source = job.original_size is not None and job.original_size <= cost
+            if (not keep_source and encoded.base.stream.filters == "/JBIG2Decode"
+                    and mupdf.pdf_version(mupdf.pdf_document_from_fz_document(self.document.this)) < 14):
+                self.document.xref_set_key(self.document.pdf_catalog(), "Version", "/1.4")
             # The target is a freshly allocated placeholder, never a source xref.
             oc = self.document.xref_get_key(job.target, "OC")[1]
-            if job.mask is None:
+            if keep_source:
+                self.document.xref_copy(job.key[0], job.target)
+            elif job.crop is not None:
+                image = Pdf.new_object(self.document)
+                _install_image(self.document, image, encoded)
+                job.crop.install(self.document, job.target, image)
+                self.cropped += 1
+            elif job.mask is None:
                 _install_image(self.document, job.target, encoded)
             else:
                 image = Pdf.new_object(self.document)
@@ -312,16 +441,47 @@ class _Engine:
             if job.mask is not None:
                 job.mask.close()
 
-    def _image(self, xref: int, matrix: pymupdf.Matrix) -> int:
+    def _image(self, xref: int, matrix: pymupdf.Matrix, resources: int = 0, colors: str = "<<>>",
+               clip: pymupdf.Rect | None = None) -> int:
         """Render/queue an ordinary image; leave already binary stencil masks alone."""
         document = self.document
         if document.xref_get_key(xref, "ImageMask")[1] == "true":
+            return xref
+        if self.processing.bitonal_only and not _plain_bitonal(document, xref, colors):
             return xref
         width, height = math.hypot(matrix.a, matrix.b), math.hypot(matrix.c, matrix.d)
         if min(width, height) < .001 or not math.isfinite(width + height):
             return xref
         overrides = None if self.overrides is None else self._mapped(self.overrides, matrix, inverse=True)
-        key = (xref, round(width, 8), round(height, 8), overrides)
+        if colors in ("<<>>", "<< >>") or (
+            "/Default" not in colors and document.xref_get_key(xref, "ColorSpace")[1] in _SPACES.values()
+        ):
+            resources, colors = 0, ""
+        # A split spread can have different crop boxes and deskew matrices on
+        # each page. Only the final pixel dimensions affect a bitonal resample.
+        if xref not in self.crop_candidates:
+            clip = None
+        placement = (*matrix, *clip) if clip is not None else ()
+        dpi = self.dpi
+        sampling: int | tuple[float, float] = dpi
+        grid = None
+        samples_x = width * dpi / _POINTS_PER_INCH
+        samples_y = height * dpi / _POINTS_PER_INCH
+        if self.processing.bitonal_only or self.processing.dpi_policy.value == "cap":
+            native_x, native_y = _native_size(document, xref)
+            samples_x, samples_y = min(samples_x, native_x), min(samples_y, native_y)
+            if not self.processing.bitonal_only:
+                sampling = (min(dpi, native_x * _POINTS_PER_INCH / width),
+                            min(dpi, native_y * _POINTS_PER_INCH / height))
+                dpi = max(1, math.floor(min(sampling) + 1e-6))
+        if self.processing.bitonal_only:
+            grid = max(1, round(samples_x)), max(1, round(samples_y))
+            key: _ImageKey = (xref, *grid, "", None, 0, placement)
+        else:
+            # Keep fractional render extents, color bindings and local edits
+            # distinct. Native-capped uses still share the same result.
+            key = (xref, samples_x, samples_y, colors, overrides,
+                   dpi if self.processing.regions.denoise else 0, placement)
         self.images += 1
         if key in self.cache:
             target, boxes = self.cache[key]
@@ -336,15 +496,24 @@ class _Engine:
         oc = document.xref_get_key(xref, "OC")[1]
         if oc != "null":
             document.xref_set_key(target, "OC", oc)
-        dpi = self.dpi
-        sampling: int | tuple[float, float] = dpi
-        if self.processing.dpi_policy.value == "cap":
-            pixels_x = int(document.xref_get_key(xref, "Width")[1])
-            pixels_y = int(document.xref_get_key(xref, "Height")[1])
-            sampling = min(dpi, pixels_x * 72 / width), min(dpi, pixels_y * 72 / height)
-            dpi = max(1, math.floor(min(sampling) + 1e-6))
-        image, mask = _render_image(document, xref, width, height, sampling, self.processing.regions.active)
+        original_size = None
+        if grid is not None:
+            image, original_size = _reduced_scan(document, xref, grid, self.processing)
+            mask = None
+        else:
+            image, mask = _render_image(document, xref, width, height, sampling,
+                                        self.processing.regions.active, resources)
+        crop = None
         try:
+            if clip is not None and mask is None:
+                crop = smart_crop.visible_crop(image.size, matrix, clip)
+                if crop is not None:
+                    trimmed = image.crop(crop.box)
+                    image.close()
+                    image = trimmed
+                    matrix = crop.placement * matrix
+                    if self.overrides is not None:
+                        overrides = self._mapped(self.overrides, matrix, inverse=True)
             future = self.executor.submit(raster._encode_page, image, dpi, self.threshold,
                                           self.processing, overrides, optimize_crops=self.optimize_crops)
         except BaseException:
@@ -353,35 +522,12 @@ class _Engine:
                 mask.close()
             raise
         self.cache[key] = target, None
-        self.pending.append(_Job(target, matrix, future, image, mask, key))
+        self.pending.append(_Job(target, matrix, future, image, mask, key, original_size, crop))
         return target
 
-    def _inline(self, inline: dict[str, object], resources: int) -> int:
+    def _inline(self, inline: dict[str, object]) -> int:
         """Promote an inline image to a private image object before processing."""
-        aliases = {"/W": "/Width", "/H": "/Height", "/BPC": "/BitsPerComponent",
-                   "/CS": "/ColorSpace", "/F": "/Filter", "/DP": "/DecodeParms",
-                   "/D": "/Decode", "/IM": "/ImageMask", "/I": "/Interpolate"}
-        values = {"/G": "/DeviceGray", "/RGB": "/DeviceRGB", "/CMYK": "/DeviceCMYK",
-                  "/AHx": "/ASCIIHexDecode", "/A85": "/ASCII85Decode", "/LZW": "/LZWDecode",
-                  "/Fl": "/FlateDecode", "/RL": "/RunLengthDecode", "/CCF": "/CCITTFaxDecode",
-                  "/DCT": "/DCTDecode"}
-        settings = cast(DictionaryObject, inline["settings"])
-        converted = DictionaryObject()
-        for key, value in settings.items():
-            converted[NameObject(aliases.get(str(key), str(key)))] = (
-                NameObject(values[str(value)]) if isinstance(value, NameObject) and str(value) in values else value)
-        converted[NameObject("/Type")] = NameObject("/XObject")
-        converted[NameObject("/Subtype")] = NameObject("/Image")
-        xref = Pdf.new_object(self.document)
-        self.document.update_stream(xref, cast(bytes, inline["data"]), compress=False)
-        # Retain original Filter/DecodeParms rather than decoding twice.
-        self.document.update_object(xref, serialize(converted))
-        space = str(converted.get("/ColorSpace", ""))
-        if space.startswith("/") and space not in _SPACES.values():
-            definition = _entry(self.document, resources, "ColorSpace", space[1:])
-            if definition != "null":
-                self.document.xref_set_key(xref, "ColorSpace", definition)
-        return xref
+        return inline_object(self.document, inline)
 
     def _color(self, state: _State, operands: _Operands, op: bytes, resources: int) -> None:
         """Track source colors without changing the original color operators."""
@@ -417,7 +563,7 @@ class _Engine:
             return None
         if target in ancestors:
             raise ValueError("Cyclic PDF pattern reference.")
-        initial = replace(state)
+        initial = replace(state, clip=None)
         kind, matrix = document.xref_get_key(target, "Matrix")
         if kind != "null":
             initial.ctm = pymupdf.Matrix(*(float(value) for value in matrix.strip("[]").split())) * state.ctm
@@ -528,8 +674,9 @@ class _Engine:
         document = self.document
         resource = Pdf.new_object(document, resources)
         originals = resource_entries(document, resource, "XObject")
-        for category in ("ColorSpace", "Pattern"):
-            document.xref_set_key(resource, category, Pdf.read_dictionary(document, resource, category))
+        colors = Pdf.read_dictionary(document, resource, "ColorSpace")
+        document.xref_set_key(resource, "ColorSpace", colors)
+        document.xref_set_key(resource, "Pattern", Pdf.read_dictionary(document, resource, "Pattern"))
         state, stack = replace(initial), []
         stream = parse_content(data)
         output: list[_Operation] = []
@@ -545,8 +692,23 @@ class _Engine:
             return name
 
         path: list[tuple[_Operands, bytes, pymupdf.Matrix]] = []
+        references = None
+        if initial.clip is not None:
+            references = Counter(args[0] for args, op in stream.operations if op == b"Do" and args)
+        clipping = False
         for raw_operands, op in stream.operations:
             operands: _Operands = cast(_Operands, raw_operands)
+            if op in (b"W", b"W*"):
+                clipping = True
+            elif clipping and (op == b"n" or op in _PAINT):
+                clipping = False
+                if state.clip is not None:
+                    if len(path) == 1 and path[0][1] == b"re":
+                        x, y, w, h = _numeric_operands(path[0][0])
+                        box = pymupdf.Rect(x, y, x + w, y + h).normalize()
+                        state.clip = state.clip & (box * path[0][2])
+                    else:
+                        state.clip = None
             if op == b"q":
                 stack.append(replace(state))
             elif op == b"Q":
@@ -563,7 +725,7 @@ class _Engine:
             elif op in (b"Do", b"INLINE IMAGE"):
                 reference = None
                 if op == b"INLINE IMAGE":
-                    target = self._inline(cast(dict[str, object], raw_operands), resource)
+                    target = self._inline(cast(dict[str, object], raw_operands))
                     name = None
                 else:
                     name = operands[0]
@@ -575,15 +737,22 @@ class _Engine:
                     target = reference.idnum
                 replacement = target
                 subtype = document.xref_get_key(target, "Subtype")[1]
+                clip = state.clip if references is not None and name is not None and references[name] == 1 else None
                 if subtype == "/Image":
-                    replacement = self._image(target, state.ctm)
+                    replacement = self._image(target, state.ctm, resource, colors, clip)
                 elif subtype == "/Form":
                     if target in ancestors:
                         raise ValueError("Cyclic PDF form reference.")
-                    form_state = replace(state)
-                    kind, matrix = document.xref_get_key(target, "Matrix")
-                    if kind != "null":
-                        form_state.ctm = pymupdf.Matrix(*(float(value) for value in matrix.strip("[]").split())) * state.ctm
+                    form_state = replace(state, clip=clip)
+                    matrix = numbers(array_value(document, target, "Matrix"))
+                    if matrix:
+                        if len(matrix) != 6:
+                            raise ValueError("Invalid PDF Form matrix.")
+                        form_state.ctm = pymupdf.Matrix(*matrix) * state.ctm
+                    if clip is not None:
+                        bbox = numbers(array_value(document, target, "BBox"))
+                        if len(bbox) == 4:
+                            form_state.clip = clip & (pymupdf.Rect(bbox).normalize() * form_state.ctm)
                     own = Pdf.read_dictionary(document, target, "Resources") if document.xref_get_key(target, "Resources")[0] != "null" else resources
                     form_data = document.xref_stream(target)
                     if form_data is None:
@@ -597,6 +766,9 @@ class _Engine:
                 # byte-for-byte intact. A second sampling size needs its own name.
                 if replacement != target:
                     changed = True
+                elif name is None and self.processing.bitonal_only:
+                    output.append((operands, op))
+                    continue
                 generation = reference.generation if reference is not None and replacement == target else 0
                 value = f"{replacement} {generation} R"
                 if name is None or used.setdefault(name, value) != value:
@@ -649,8 +821,9 @@ class _Engine:
     def page(self, index: int, overrides: tuple[regions._Region, ...] | None = None) -> tuple[regions._Region, ...]:
         """Process one page in place, retaining its dictionary, geometry and features."""
         page = self.document[index]
-        self.page_rect, self.overrides, self.boxes = page.rect, overrides, []
-        initial = _State(ctm=pymupdf.Matrix(page.transformation_matrix) * pymupdf.Matrix(page.rotation_matrix))
+        self.page_rect, self.boxes = page.rect, []
+        self.overrides = None if self.processing.bitonal_only else overrides
+        initial = _State(ctm=pdf_to_display(page), clip=page.rect if self.crop_candidates else None)
         original = page.read_contents()
         data, resource, changed = self.rewrite(original, Pdf.page_resources(page), initial)
         while self.pending:

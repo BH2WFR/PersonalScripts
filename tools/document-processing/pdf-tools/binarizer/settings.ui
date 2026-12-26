@@ -72,7 +72,7 @@
         <item row="0" column="0">
          <widget class="QLabel" name="dpi_label">
           <property name="text">
-           <string>Sampling target (DPI)</string>
+           <string>Target DPI</string>
           </property>
          </widget>
         </item>
@@ -90,14 +90,38 @@
          <widget class="NoWheelComboBox" name="dpi_policy_editor"/>
         </item>
         <item row="2" column="0">
-         <widget class="QLabel" name="upscale_label">
+         <widget class="QLabel" name="supersampling_label">
           <property name="text">
-           <string>Lanczos text enlargement</string>
+           <string>Lanczos supersampling</string>
           </property>
          </widget>
         </item>
         <item row="2" column="1">
-         <widget class="NoWheelSpinBox" name="upscale_editor"/>
+         <widget class="NoWheelSpinBox" name="supersampling_editor"/>
+        </item>
+        <item row="3" column="0" colspan="2">
+         <widget class="QCheckBox" name="bitonal_only_editor">
+          <property name="text">
+           <string>Recompress 1-bit only</string>
+          </property>
+         </widget>
+        </item>
+        <item row="4" column="0">
+         <widget class="QLabel" name="ink_coverage_label">
+          <property name="text">
+           <string>Ink coverage</string>
+          </property>
+         </widget>
+        </item>
+        <item row="4" column="1">
+         <widget class="NoWheelSpinBox" name="ink_coverage_editor"/>
+        </item>
+        <item row="5" column="0" colspan="2">
+         <widget class="QCheckBox" name="smart_crop_editor">
+          <property name="text">
+           <string>Smart crop</string>
+          </property>
+         </widget>
         </item>
        </layout>
       </widget>
@@ -217,6 +241,13 @@
         </item>
         <item row="5" column="1">
          <widget class="NoWheelSpinBox" name="flate_level_editor"/>
+        </item>
+        <item row="6" column="0" colspan="2">
+         <widget class="QCheckBox" name="try_jbig2_editor">
+          <property name="text">
+           <string>Try lossless JBIG2</string>
+          </property>
+         </widget>
         </item>
        </layout>
       </widget>
@@ -752,7 +783,7 @@ Reduced-color text uses lossless Flate.</string>
         <item row="1" column="0" colspan="2">
          <widget class="QCheckBox" name="regions_enlarge_editor">
           <property name="text">
-           <string>Enlarge images to match text</string>
+           <string>Enlarge pictures 2×</string>
           </property>
          </widget>
         </item>
@@ -1026,6 +1057,13 @@ Reduced-color text uses lossless Flate.</string>
      <property name="bottomMargin">
       <number>4</number>
      </property>
+     <item>
+      <widget class="QCheckBox" name="smooth_texture_editor">
+       <property name="text">
+        <string>Smooth dense halftones</string>
+       </property>
+      </widget>
+     </item>
      <item>
       <widget class="QGroupBox" name="regions_denoise_group">
        <property name="title">

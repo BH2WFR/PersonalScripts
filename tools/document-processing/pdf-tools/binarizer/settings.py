@@ -30,8 +30,8 @@ MAX_SHARPEN_RADIUS = 10.0
 MAX_SHARPEN_PERCENT = 500
 DEFAULT_BLACK_POINT = 0
 DEFAULT_WHITE_POINT = GRAY_LEVELS - 1
-DEFAULT_UPSCALE = 1
-MAX_UPSCALE = 4
+DEFAULT_SUPERSAMPLING = 1
+MAX_SUPERSAMPLING = 4
 _RegionSettings = regions._Settings
 
 
@@ -59,7 +59,12 @@ class _Processing:
     levels: bool = False
     black_point: int = DEFAULT_BLACK_POINT
     white_point: int = DEFAULT_WHITE_POINT
-    upscale: int = DEFAULT_UPSCALE
+    supersampling: int = DEFAULT_SUPERSAMPLING
+    bitonal_only: bool = False
+    smart_crop: bool = False
+    ink_coverage: int = 50
+    smooth_texture: bool = False
+    try_jbig2: bool = False
     vectors: bool = False
     regions: _RegionSettings = dataclasses.field(default_factory=_RegionSettings)
     binary_codec: BitonalCodec = BitonalCodec.SMALLEST
@@ -92,8 +97,16 @@ def _validate_settings(dpi: int, threshold: int, workers: int, processing: _Proc
         raise ValueError(f"Sharpening amount must be between 1 and {MAX_SHARPEN_PERCENT} percent.")
     if not 0 <= processing.black_point < processing.white_point < GRAY_LEVELS:
         raise ValueError("Levels must satisfy 0 <= black point < white point <= 255.")
-    if not isinstance(processing.upscale, int) or not 1 <= processing.upscale <= MAX_UPSCALE:
-        raise ValueError(f"Upscaling must be an integer from 1 to {MAX_UPSCALE}.")
+    if type(processing.smart_crop) is not bool:
+        raise ValueError("Smart crop must be on or off.")
+    if type(processing.bitonal_only) is not bool:
+        raise ValueError("One-bit recompression must be on or off.")
+    if type(processing.ink_coverage) is not int or not 1 <= processing.ink_coverage <= 99:
+        raise ValueError("Ink coverage must be an integer from 1 to 99 percent.")
+    if type(processing.smooth_texture) is not bool or type(processing.try_jbig2) is not bool:
+        raise ValueError("Smoothing and JBIG2 selection must be on or off.")
+    if type(processing.supersampling) is not int or not 1 <= processing.supersampling <= MAX_SUPERSAMPLING:
+        raise ValueError(f"Supersampling must be an integer from 1 to {MAX_SUPERSAMPLING}.")
     regions._validate(processing.regions)
 
 

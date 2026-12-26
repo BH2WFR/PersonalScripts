@@ -23,7 +23,8 @@ import pymupdf
 
 from utils import Pdf
 from ..common.image_stream import ImageStream, encode_bitonal
-from . import chromatic, shaded
+from ..common.quantization import ordered_values as _ordered_values, pack_rows as _pack
+from . import chromatic, jbig2, shaded
 
 
 _ANALYSIS_WIDTH = 1200
@@ -279,6 +280,8 @@ class _Page:
     layers: tuple[_Layer, ...]
     regions: tuple[_Region, ...]
     annotation: bytes | None = None
+    candidate: jbig2.Candidate | None = None
+    base_regions: tuple[int, ...] = ()
 
 
 def _validate(settings: _Settings) -> None:
@@ -890,15 +893,6 @@ def _resolve(image: Image.Image, settings: _Settings) -> tuple[_Region, ...]:
     return tuple(item for region in boxes for item in retained(region)) + tuple(region for _, region in panels)
 
 
-def _ordered_values(size: tuple[int, int]) -> NDArray[np.float32]:
-    matrix = np.array([[0, 2], [3, 1]], dtype=np.float32)
-    for _ in range(2):
-        matrix = np.block([[4 * matrix, 4 * matrix + 2], [4 * matrix + 3, 4 * matrix + 1]])
-    tile = np.asarray((matrix + .5) / matrix.size - .5, dtype=np.float32)
-    width, height = size
-    return np.tile(tile, ((height + 7) // 8, (width + 7) // 8))[:height, :width]
-
-
 def _quantize(image: Image.Image, bits: int, color: bool, dither: _Dither,
               *, preserve_white: bool = False) -> tuple[_Pixels, bytes | None]:
     """Return indices and optional RGB palette; gray samples use uniform levels."""
@@ -942,16 +936,6 @@ def _quantize(image: Image.Image, bits: int, color: bool, dither: _Dither,
                         if white_pixels is not None and white_index is not None:
                             indices[white_pixels] = white_index
                 return indices, palette if color else None
-
-
-def _pack(indices: _Pixels, bits: int) -> _Pixels:
-    """Pack each row independently, high bits first; pad odd widths with zero."""
-    count = 8 // bits
-    padded = np.pad(indices, ((0, 0), (0, (-indices.shape[1]) % count)))
-    packed = np.zeros((len(indices), padded.shape[1] // count), dtype=np.uint8)
-    for offset in range(count):
-        np.bitwise_or(packed, padded[:, offset::count] << (8 - bits * (offset + 1)), out=packed)
-    return packed
 
 
 def _deflate(rows: _Pixels) -> tuple[bytes, bool]:

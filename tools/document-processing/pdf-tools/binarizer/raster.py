@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 from PIL import Image, ImageFilter
 
 from ..common.image_stream import encode_bitonal
-from . import regions, shaded
+from . import jbig2, regions, shaded
 from .settings import *
 from .settings import _Processing, _BinarizeMode
 
@@ -144,14 +144,55 @@ def _restore_solid_rules(source: Image.Image, binary: Image.Image, window: int, 
             binary.paste(0, (left * scale, top * scale), ink)
 
 
-def _threshold_image(gray: Image.Image, threshold: int, processing: _Processing) -> Image.Image:
-    """Return an owned 1-bit image after levels, upscaling and optional sharpening.
+def _smooth_texture(gray: Image.Image, threshold: int) -> Image.Image:
+    """Smooth dense midtone screens, excluding paper, ink and narrow stroke bands."""
+    pixels = np.asarray(gray)
+    ink = (pixels < threshold).astype(np.uint8)
+    cross = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+    edges = cv2.morphologyEx(ink, cv2.MORPH_GRADIENT, cross)
+    # Broad concentrations of black/white transitions, not individual edges.
+    window = (19, 19)
+    dense = cv2.boxFilter(edges, cv2.CV_32F, window) > .43
+    mask = cv2.morphologyEx(dense.astype(np.uint8), cv2.MORPH_OPEN, np.ones((15, 15), np.uint8))
+    if not mask.any():
+        return gray.copy()
+    mask[cv2.boxFilter((pixels < 85).astype(np.uint8), cv2.CV_32F, window) > .04] = 0
+    mask[cv2.boxFilter((pixels > 221).astype(np.uint8), cv2.CV_32F, window) > .08] = 0
+    return Image.fromarray(np.where(mask, cv2.GaussianBlur(pixels, (5, 5), .9), pixels))
 
-    Retains the caller's grayscale image and closes intermediates on success or
-    failure. Output dimensions are multiplied by upscale. Window/radius settings
-    use base rendered pixels; both scale automatically, with the window rounded
-    up to odd. No dithering or temporary image files are used.
-    """
+
+def _threshold_image(gray: Image.Image, threshold: int, processing: _Processing) -> Image.Image:
+    """Vote in the output grid. Resolve 50% coverage at the native sample size."""
+    with ExitStack() as stack:
+        if processing.smooth_texture and processing.mode is _BinarizeMode.FIXED:
+            gray = stack.enter_context(_smooth_texture(gray, threshold))
+        scale = processing.supersampling
+        if scale == 1:
+            return _threshold_at_scale(gray, threshold, processing)
+        width, height = gray.size
+        coverage = np.empty((height, width), dtype=np.uint8)
+        with _threshold_at_scale(gray, threshold, processing) as enlarged:
+            # Convert aligned strips instead of expanding the entire bit plane to 8 bits.
+            rows = max(1, 4_000_000 // (width * scale * scale))
+            for y in range(0, height, rows):
+                end = min(height, y + rows)
+                box = (0, y * scale, enlarged.width, end * scale)
+                with enlarged.crop(box) as band, band.convert("L") as samples:
+                    cv2.resize(np.asarray(samples), (width, end - y), dst=coverage[y:end],
+                               interpolation=cv2.INTER_AREA)
+        # At the supported even factors (2 and 4), half white rounds to 128.
+        white = coverage >= 128
+        if scale % 2 == 0:
+            ties = coverage == 128
+            if ties.any():
+                direct = replace(processing, supersampling=1)
+                with _threshold_at_scale(gray, threshold, direct) as original:
+                    np.copyto(white, np.asarray(original), where=ties)
+        return Image.fromarray(white)
+
+
+def _threshold_at_scale(gray: Image.Image, threshold: int, processing: _Processing) -> Image.Image:
+    """Threshold an internal Lanczos grid with scaled sharpening and Sauvola windows."""
     with ExitStack() as images:
         working = gray
         if processing.levels:
@@ -161,8 +202,8 @@ def _threshold_image(gray: Image.Image, threshold: int, processing: _Processing)
                 for value in range(GRAY_LEVELS)]
             working = images.enter_context(working.point(levels_lut))
         sampled = working
-        scale = processing.upscale
-        if scale != DEFAULT_UPSCALE:
+        scale = processing.supersampling
+        if scale > 1:
             working = images.enter_context(working.resize(
                 (working.width * scale, working.height * scale), Image.Resampling.LANCZOS,
             ))
@@ -184,7 +225,7 @@ def _threshold_image(gray: Image.Image, threshold: int, processing: _Processing)
 
 def _output(layer: regions._Layer) -> str:
     """Report the filter selected by the encoder, including automatic compression."""
-    codec = {"/FlateDecode": "Flate", "/DCTDecode": "JPEG", "/CCITTFaxDecode": "CCITT Group 4",
+    codec = {"/JBIG2Decode": "JBIG2", "/FlateDecode": "Flate", "/DCTDecode": "JPEG", "/CCITTFaxDecode": "CCITT Group 4",
              "[/FlateDecode /CCITTFaxDecode]": "CCITT Group 4 + Flate"}.get(layer.stream.filters, layer.stream.filters)
     return f"{layer.bits}-bit · {codec}"
 
@@ -202,6 +243,30 @@ def _clean_shaded(crop: Image.Image, binary: Image.Image, target: regions._Box,
         return Image.fromarray(values).convert("1", dither=Image.Dither.NONE)
 
 
+def _reduce_bitonal(samples: NDArray[np.uint8], size: tuple[int, int], coverage: int) -> Image.Image:
+    """Reduce black/white samples by area and pack the result without dithering.
+
+    The source is a borrowed MuPDF buffer. Return an independent image before
+    the owning pixmap is released. A half-covered pixel counts as ink at 50%.
+    """
+    if samples.shape == (size[1], size[0]):
+        return Image.fromarray(samples > 127)
+    white = cv2.resize(samples, size, interpolation=cv2.INTER_AREA)
+    limit = (255 * (100 - coverage) + 50) // 100
+    return Image.fromarray(white > limit)
+
+
+def _background(binary: Image.Image, processing: _Processing,
+                optimize: bool) -> tuple[regions._Layer, jbig2.Candidate | None]:
+    """Share the same lossless encoder selection across both processing modes."""
+    encode = partial(encode_bitonal, codec=processing.binary_codec, flate_level=processing.flate_level)
+    base = regions._Layer.binary(binary, (0, 0, *binary.size), encode)
+    candidate = None
+    if optimize and processing.try_jbig2 and processing.binary_codec is BitonalCodec.SMALLEST:
+        candidate = jbig2.encode(binary, base.stream)
+    return base, candidate
+
+
 def _encode_page(
     rendered: Image.Image, dpi: int, threshold: int, processing: _Processing = DEFAULT_PROCESSING,
     overrides: tuple[regions._Region, ...] | None = None, *, optimize_crops: bool = True,
@@ -212,10 +277,13 @@ def _encode_page(
     objects enter worker threads.
     """
     settings = processing.regions
-    encode_binary = partial(encode_bitonal, codec=processing.binary_codec, flate_level=processing.flate_level)
     with rendered, ExitStack() as images:
+        if processing.bitonal_only:
+            base, candidate = _background(rendered, processing, optimize_crops)
+            return regions._Page(base, dpi, (), (), candidate=candidate)
+        encode_binary = partial(encode_bitonal, codec=processing.binary_codec, flate_level=processing.flate_level)
         boxes = overrides if overrides is not None else regions._resolve(rendered, settings)
-        output_size = (rendered.width * processing.upscale, rendered.height * processing.upscale)
+        output_size = rendered.size
         gray = images.enter_context(rendered.convert("L"))
         for region in boxes:
             if region.color_text is regions._ColorTextMode.BINARY:
@@ -240,16 +308,17 @@ def _encode_page(
                             continue
                         layer = regions._Layer.binary(cleaned, target, encode_binary)
                 else:
-                    with _enhance_crop(crop, region, processing.upscale) as prepared:
+                    with _enhance_crop(crop, region, 2) as prepared:
                         layer = regions._encode_crop(prepared, target, region, encode_binary,
                                                      optimize=optimize_crops)
                 layers.append(layer)
                 results.append(layer)
         if settings.denoise:
-            binary = images.enter_context(regions._denoise(binary, dpi * processing.upscale, settings))
+            binary = images.enter_context(regions._denoise(binary, dpi, settings))
         for layer in layers:
             binary.paste(1, layer.box)
-        base = regions._Layer.binary(binary, (0, 0, *output_size), encode_binary)
+        base, candidate = _background(binary, processing, optimize_crops)
         boxes = tuple(replace(region, output=_output(layer or base)) for region, layer in zip(boxes, results, strict=True))
         annotation = regions._annotation(rendered, boxes) if settings.preview_dir else None
-        return regions._Page(base, dpi * processing.upscale, tuple(layers), boxes, annotation)
+        base_regions = tuple(i for i, layer in enumerate(results) if layer is None) if candidate else ()
+        return regions._Page(base, dpi, tuple(layers), boxes, annotation, candidate, base_regions)

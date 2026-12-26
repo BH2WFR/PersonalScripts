@@ -3,7 +3,7 @@
 from enum import IntEnum
 from pathlib import Path
 
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 
 from ..common.batch_window import BatchWindow, show_batch
 from ..common.protocol import Json
@@ -30,11 +30,39 @@ class CompressorWindow(BatchWindow):
         self.ui.files.headerItem().setToolTip(Column.RATIO, "Compressed size as a percentage of the original size.")
         self.options = options = Ui_CompressionOptions()
         options.setupUi(self.ui.options_slot)
+        options.optionsPanel.installEventFilter(self)
+        options.optionsScroll.horizontalScrollBar().rangeChanged.connect(self._fit_options)
+        self._fit_options()
         options.dpi.setRange(1, 9600)
         options.dpi.setValue(200)
         options.quality.setRange(1, 100)
         options.quality.setValue(80)
         options.deduplicate.setChecked(True)
+        for combo in (options.gray_bits, options.color_bits):
+            combo.addItem("Keep", 0)
+            for bits in (8, 4, 2, 1):
+                combo.addItem(f"{bits} bit", bits)
+            combo.currentIndexChanged.connect(self._update_dither)
+        self._update_dither()
+
+    def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        """Recalculate the checkbox height after font or style changes."""
+        if event.type() == QtCore.QEvent.Type.LayoutRequest and watched is self.options.optionsPanel:
+            self._fit_options()
+        return super().eventFilter(watched, event)
+
+    def _fit_options(self) -> None:
+        """Leave room for every checkbox row when the horizontal bar appears."""
+        scroll = self.options.optionsScroll
+        bar = scroll.horizontalScrollBar()
+        height = self.options.optionsPanel.minimumSizeHint().height()
+        if bar.maximum() > bar.minimum():
+            height += bar.sizeHint().height()
+        scroll.setFixedHeight(height)
+
+    def _update_dither(self) -> None:
+        ui = self.options
+        ui.dither.setEnabled(bool(ui.gray_bits.currentData() or ui.color_bits.currentData()))
 
     def _initialize_row(self, row: QtWidgets.QTreeWidgetItem) -> None:
         row.setText(Column.DPI, "Not checked")
@@ -42,6 +70,8 @@ class CompressorWindow(BatchWindow):
     def _options(self) -> dict[str, Json]:
         ui = self.options
         return {"dpi": ui.dpi.value(), "quality": ui.quality.value(), "deduplicate": ui.deduplicate.isChecked(),
+                "gray_bits": ui.gray_bits.currentData(), "color_bits": ui.color_bits.currentData(),
+                "dither": bool(ui.gray_bits.currentData() or ui.color_bits.currentData()) and ui.dither.isChecked(),
                 "grayscale": ui.grayscale.isChecked(), "jpeg_for_lossless": ui.jpeg_for_lossless.isChecked(),
                 "compress_non_images": ui.compress_non_images.isChecked()}
 
@@ -53,9 +83,12 @@ class CompressorWindow(BatchWindow):
             size, output = reply["size"], reply["output_size"]
             assert isinstance(size, int) and isinstance(output, int)
             row.setText(Column.RATIO, f"{output / size:.1%}")
+        elif reply["kind"] == "unchanged":
+            row.setToolTip(self.status_column, str(reply.get("details", "")))
 
     def _output_tip(self, reply: dict[str, Json]) -> str:
-        return f"{reply['output']}\nImages rewritten: {reply['rewritten']} · Duplicates merged: {reply['merged']}"
+        tip = f"{reply['output']}\nImages rewritten: {reply['rewritten']} · Duplicates merged: {reply['merged']}"
+        return f"{tip}\n{reply['details']}" if reply.get("details") else tip
 
 
 def main(entry: Path, sources: list[Path]) -> int:

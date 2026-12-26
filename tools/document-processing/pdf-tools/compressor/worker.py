@@ -10,6 +10,7 @@ from ..common.protocol import Json
 from ..common.task_control import TaskControl, publish
 from ..common.worker_io import serve
 from .engine import compress_object_metadata, max_dpi, optimize
+from .samples import DepthOptions
 
 
 def run(request: dict[str, Json], progress: Callable[[dict[str, Json]], None]) -> dict[str, Json]:
@@ -33,18 +34,21 @@ def run(request: dict[str, Json], progress: Callable[[dict[str, Json]], None]) -
                 raise ValueError("DPI must be 1–9600 and JPEG quality must be 1–100.")
             result = optimize(doc, control, target, quality, request["deduplicate"] is True,
                               jpeg_for_lossless=request.get("jpeg_for_lossless", True) is True,
-                              grayscale=request.get("grayscale") is True)
+                              grayscale=request.get("grayscale") is True,
+                              depth=DepthOptions(cast(int, request.get("gray_bits", 0)),
+                                                 cast(int, request.get("color_bits", 0)),
+                                                 request.get("dither") is True))
             compress_non_images = request.get("compress_non_images", True) is True
-            skipped: dict[str, Json] = {"kind": "unchanged", "size": size, "reason": "No size reduction"}
+            skipped: dict[str, Json] = {"kind": "unchanged", "size": size, "reason": "No size reduction",
+                                       "details": result.details}
             control.checkpoint()
-            if compress_non_images:
-                compress_object_metadata(doc, control)
-            elif not (result.rewritten or result.merged):
+            other_changes = compress_non_images and compress_object_metadata(doc, control)
+            if not (result.rewritten or result.merged or other_changes):
                 return skipped
             with tempfile.TemporaryDirectory(prefix=".pdf-compressor-", dir=output.parent) as folder:
                 staged = Path(folder) / "result.pdf"
                 progress({"kind": "progress", "stage": "Writing PDF…", "indeterminate": True})
-                Pdf.save_new(doc, staged, compact=False, deflate=compress_non_images)
+                Pdf.save_new(doc, staged, compact=False, deflate=False)
                 control.checkpoint()
                 smaller = staged.stat().st_size
                 if smaller >= size:
@@ -56,7 +60,7 @@ def run(request: dict[str, Json], progress: Callable[[dict[str, Json]], None]) -
                         raise
                     return {"kind": "collision"}
             return {"kind": "exported", "size": size, "output_size": smaller, "output": str(output),
-                    "rewritten": result.rewritten, "merged": result.merged}
+                    "rewritten": result.rewritten, "merged": result.merged, "details": result.details}
     except PdfPasswordRequired:
         return {"kind": "password"}
 

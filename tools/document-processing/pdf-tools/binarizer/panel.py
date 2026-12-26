@@ -7,7 +7,7 @@ from utils.qt_styles import set_text_style
 
 from ..common.image_stream import BitonalCodec, MIN_FLATE_LEVEL, MAX_FLATE_LEVEL
 from ..common.protocol import Json
-from . import regions
+from . import jbig2, regions
 from .project import Config
 from .ui_settings import Ui_SettingsPanel
 
@@ -37,7 +37,8 @@ NUMBER_RANGES = {
     "regions.shaded_stroke": (-2, 2, 1),
     "regions.color_text_threshold": (0.1, 2, 0.05),
     "dpi": (36, 1200, 1),
-    "upscale": (1, 4, 1),
+    "supersampling": (1, 4, 1),
+    "ink_coverage": (1, 99, 1),
     "threshold": (1, 255, 1),
     "window": (3, 501, 2),
     "k": (0.01, 1, 0.01),
@@ -66,13 +67,18 @@ TIPS = {
     "regions.shaded_fallback": "Use this treatment for uncertain lettering, marked by dashed orange boxes. Gray4 preserves thin lines and light strokes using lossless Flate.",
     "regions.color_text_enabled": "Detect colored lettering independently of illustration protection. Leave off to use ordinary thresholding.",
     "regions.color_text_threshold": "Lower values accept smaller fragments of colored ink. Higher values reject more color noise.",
-    "dpi": "Target sampling resolution of embedded images, based on their size on the PDF page. Higher values retain small strokes but increase time and size. Start at 300; try 200–240 for larger text. Text/vector objects are retained separately.",
-    "dpi_policy": "Use native image DPI (default) caps sampling below the target for low-resolution images. Render at target DPI asks the PDF renderer to enlarge them, which may keep visible pixel steps. The Images tab shows each image's effective DPI. For smooth one-bit text, use native DPI and then the Lanczos enlargement below.",
-    "upscale": "After sampling, enlarge grayscale with Lanczos before binarization. A 96-DPI image at 3x produces roughly 288-DPI one-bit text. On low-resolution text, try 2x for smaller files or 3x for smoother zoomed edges. Pixel count grows by the factor squared; use a separate profile for high-resolution pages.",
+    "dpi": "Target output resolution of the 1-bit scan. Try 200 DPI for a compact copy, or 180 for larger print. Supersampling only affects processing. Text/vector objects are retained separately.",
+    "dpi_policy": "Use native image DPI (default) caps sampling below the target for low-resolution images. Render at target DPI asks the PDF renderer to enlarge them, which may keep visible pixel steps. The Images tab shows each image's effective DPI.",
+    "smart_crop": "Trim off-page pixels from single-use scans. Preserves page size, placement and OCR. Shared images, masks and complex clips are left intact. Cropped areas cannot be recovered from the output.",
+    "bitonal_only": "Reduce existing black-and-white scans to at most the target DPI. Keep lower-resolution pixels, color and gray layers, masks, OCR text and vectors. Text enhancements and region settings are bypassed.",
+    "ink_coverage": "Minimum black area for a reduced pixel to become black. Start at 50%. Lower it for faint strokes or raise it for clogged letters. Unchanged grids retain their pixels.",
+    "supersampling": "1× processes the sampled pixels directly. 3× thresholds nine internal samples per pixel and keeps the majority. Ties at 2× and 4× use the original-size decision. Higher factors need more time and memory. Output DPI stays the same.",
     "mode": "Fixed threshold suits evenly lit scans. Sauvola computes a local threshold and usually handles uneven gray backgrounds better. Compare a difficult page before exporting.",
     "threshold": "Pixels darker than this value become black (0=black, 255=white). Increase to retain faint strokes; decrease to remove gray noise. Start near 180 and check thin strokes and punctuation.",
     "window": "Size of the local Sauvola neighborhood in base-rendered pixels; must be odd. Larger windows include more surrounding background; very small windows may break strokes. Start at 31 and compare 21–61.",
     "k": "Sauvola sensitivity. Smaller values generally retain more black and faint strokes; larger values suppress more background but may erase weak text. Start at 0.20 and change by 0.02–0.05.",
+    "try_jbig2": "With Which is smallest, also compare lossless JBIG2 for the binary background on export. Requires jbig2enc on PATH. Uses a temporary PNG and verifies decoded pixels. Some older readers lack JBIG2 support.",
+    "smooth_texture": "For fixed thresholds only. Blur dense midtone patterns before thresholding to compress noisy illustrations. This can erase fine texture. Check the preview before export.",
     "binary_codec": "Which is smallest compares the available lossless methods for each binary image. Choose a specific method to use only that encoding. Protected color and grayscale images have separate settings.",
     "flate_level": "0 stores the data without compression. 1 favors speed and 9 favors smaller files. Applies to Flate and Group 4 + Flate, including automatic comparisons. The pixels stay identical.",
     "levels": "Stretch grayscale between the black and white points before thresholding. Helps faded scans; start off. Illustration detection uses the source image before this adjustment.",
@@ -92,7 +98,7 @@ TIPS = {
     "regions.whiten": "Turn near-white pixels in automatically protected illustrations into white before contrast and quantization. Colored text has its own whitening controls. Imported regions retain their explicit settings. The selected codec is retained: JPEG may reintroduce near-white values; Flate keeps cleaned pixels exactly white.",
     "regions.white_point": "A source pixel becomes white when all three RGB channels reach this value, before grayscale conversion or contrast. Start at 235; lower values remove more background but may erase pale details inside illustrations. 255 leaves the source unchanged.",
     "regions.color_text_mode": "Binarize with text applies the Text tab settings to colored lettering. Follow uses the image settings. Color4 and Color8 keep the lettering in 16 or 256 colors. Text inside a protected picture stays in the picture.",
-    "regions.enlarge": "Use the Lanczos enlargement factor from the Text tab for protected pictures. Improves low-resolution scans at the cost of larger output. Large crops are limited to 8 million pixels of enlarged content.",
+    "regions.enlarge": "Double the pixel dimensions of protected pictures independently of text supersampling. Crops exceeding 8 million pixels after enlargement stay at their sampled size.",
     "regions.sharpen": "Strengthen edges in protected pictures before compression. Start at 80–120% for soft scans. Higher values can emphasize JPEG noise. Zero disables sharpening.",
     "regions.color_text_contrast": "Contrast applied only to automatically detected text-like colored crops when Color4/Color8 is selected above. Start at 1.5 to strengthen pale lettering and simplify its background. Use 1 for no enhancement; higher values can clip colors and thin strokes.",
     "regions.color_text_whiten": "Turn near-white pixels in detected colored text crops into pure white before contrast and quantization. Works with Follow, Color4 and Color8. These crops use Flate and reserve pure white in their palette so compression cannot gray the cleaned pixels. Ordinary illustrations are unaffected.",
@@ -127,15 +133,23 @@ class SettingsPanel(QtWidgets.QTabWidget, Ui_SettingsPanel):
         self._loading = False
         self.editing = False
         self.setupUi(self)
+        self.supersampling_editor.setSuffix("×")
+        self.ink_coverage_editor.setSuffix("%")
+        self._jbig2_available = jbig2.executable() is not None
         self.editors: dict[str, Editor] = {
             "dpi": self.dpi_editor,
             "dpi_policy": self.dpi_policy_editor,
-            "upscale": self.upscale_editor,
+            "supersampling": self.supersampling_editor,
+            "bitonal_only": self.bitonal_only_editor,
+            "smart_crop": self.smart_crop_editor,
+            "ink_coverage": self.ink_coverage_editor,
             "mode": self.mode_editor,
             "threshold": self.threshold_editor,
             "window": self.window_editor,
             "k": self.k_editor,
             "binary_codec": self.binary_codec_editor,
+            "try_jbig2": self.try_jbig2_editor,
+            "smooth_texture": self.smooth_texture_editor,
             "flate_level": self.flate_level_editor,
             "levels": self.levels_editor,
             "black_point": self.black_point_editor,
@@ -176,7 +190,8 @@ class SettingsPanel(QtWidgets.QTabWidget, Ui_SettingsPanel):
         self.labels = {
             "dpi": self.dpi_label,
             "dpi_policy": self.dpi_policy_label,
-            "upscale": self.upscale_label,
+            "supersampling": self.supersampling_label,
+            "ink_coverage": self.ink_coverage_label,
             "mode": self.mode_label,
             "threshold": self.threshold_label,
             "window": self.window_label,
@@ -353,12 +368,24 @@ class SettingsPanel(QtWidgets.QTabWidget, Ui_SettingsPanel):
 
     def _availability(self) -> None:
         settings = self.config.processing
+        only = settings.bitonal_only
+        self.dpi_form.setRowVisible(self.ink_coverage_editor, only)
+        for row in (self.dpi_policy_editor, self.supersampling_editor):
+            self.dpi_form.setRowVisible(row, not only)
+        for row in (self.mode_editor, self.threshold_row, self.window_editor, self.k_editor):
+            self.mode_form.setRowVisible(row, not only)
+        for group in (self.levels_line, self.levels_group, self.sharpen_line, self.sharpen_group):
+            group.setVisible(not only)
+        for tab in (self.special_scroll, self.images_scroll, self.cleanup_scroll):
+            self.setTabEnabled(self.indexOf(tab), not only)
         image = settings.regions
         follow = image.color_text_enabled and image.color_text_mode is regions._ColorTextMode.FOLLOW
         active = image.enabled or follow or self.imported_regions
         preserve_text = image.color_text_enabled and image.color_text_mode is not regions._ColorTextMode.BINARY
         binary_panel = image.clean_background and (image.shaded_mode.binary or image.shaded_fallback.binary)
         enabled = {
+            "try_jbig2": self._jbig2_available and settings.binary_codec is BitonalCodec.SMALLEST,
+            "smooth_texture": settings.mode.value == "fixed",
             "flate_level": settings.binary_codec is not BitonalCodec.GROUP4,
             "threshold": settings.mode.value == "fixed", "window": settings.mode.value == "sauvola",
             "k": settings.mode.value == "sauvola", "black_point": settings.levels, "white_point": settings.levels,

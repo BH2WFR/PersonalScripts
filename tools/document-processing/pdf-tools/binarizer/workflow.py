@@ -10,7 +10,7 @@ from PIL import Image
 import pymupdf
 from tqdm import tqdm
 from utils import *
-from . import objects, regions
+from . import objects, regions, smart_crop
 from .settings import *
 from .settings import _Processing, _validate_settings
 
@@ -151,6 +151,7 @@ def _binarize_pdf(
         else:
             selection = Input.parse_index_ranges(skip_pages, item_count=page_count)
         skipped = set(selection or ())
+        crop_candidates = smart_crop.single_use(reader) if processing.smart_crop else None
         objects._isolate_skipped(reader, skipped)
         render_pages = [index for index in range(page_count) if index not in skipped]
         render_count = len(render_pages)
@@ -167,7 +168,8 @@ def _binarize_pdf(
                 )
             else:
                 print(f"{FLCyan}All pages skipped; rendering and binarization are unnecessary.{CRst}", flush=True)
-            with closing(objects._Engine(reader, dpi, threshold, processing, workers)) as engine, tqdm(
+            with closing(objects._Engine(reader, dpi, threshold, processing, workers,
+                                         crop_candidates=crop_candidates)) as engine, tqdm(
                 total=page_count, desc="Processing pages", unit="page",
                 file=sys.stdout, dynamic_ncols=True, disable=None, postfix={"skipped": len(skipped)},
             ) as progress:

@@ -1,10 +1,12 @@
 """Parse PDF operands and image content without opening a second document in pypdf."""
 
 from io import BytesIO
+from typing import cast
 
 import pymupdf
 from pypdf import PdfReader
-from pypdf.generic import ContentStream, DictionaryObject, IndirectObject, PdfObject, read_object
+from pypdf.generic import (ArrayObject, ContentStream, DictionaryObject, IndirectObject,
+                           NameObject, NumberObject, PdfObject, read_object)
 
 from utils import Pdf
 
@@ -48,3 +50,39 @@ def serialize(value: PdfObject) -> str:
     with BytesIO() as stream:
         value.write_to_stream(stream)
         return stream.getvalue().decode("latin1")
+
+
+def inline_object(document: pymupdf.Document, inline: dict[str, object]) -> int:
+    """Promote an inline image to a private image object before processing."""
+    aliases = {"/W": "/Width", "/H": "/Height", "/BPC": "/BitsPerComponent",
+               "/CS": "/ColorSpace", "/F": "/Filter", "/DP": "/DecodeParms",
+               "/D": "/Decode", "/IM": "/ImageMask", "/I": "/Interpolate"}
+    values = {"/G": "/DeviceGray", "/RGB": "/DeviceRGB", "/CMYK": "/DeviceCMYK",
+              "/AHx": "/ASCIIHexDecode", "/A85": "/ASCII85Decode", "/LZW": "/LZWDecode",
+              "/Fl": "/FlateDecode", "/RL": "/RunLengthDecode", "/CCF": "/CCITTFaxDecode",
+              "/DCT": "/DCTDecode"}
+    settings = cast(DictionaryObject, inline["settings"])
+    converted = DictionaryObject()
+    for key, value in settings.items():
+        field = NameObject(aliases.get(str(key), str(key)))
+        if isinstance(value, ArrayObject) and field in ("/ColorSpace", "/Filter"):
+            # /I is the inline abbreviation for Indexed inside a color-space array.
+            items = ArrayObject(value)
+            for i, item in enumerate(items):
+                if isinstance(item, NameObject):
+                    if field == "/ColorSpace" and i == 0 and item == "/I":
+                        items[i] = NameObject("/Indexed")
+                    elif field == "/Filter" or (i == 1 and items[0] == "/Indexed"):
+                        items[i] = NameObject(values.get(str(item), str(item)))
+            value = items
+        elif isinstance(value, NameObject) and field in ("/ColorSpace", "/Filter"):
+            value = NameObject(values.get(str(value), str(value)))
+        converted[field] = value
+    converted[NameObject("/Type")] = NameObject("/XObject")
+    converted[NameObject("/Subtype")] = NameObject("/Image")
+    xref = Pdf.new_object(document)
+    document.update_stream(xref, cast(bytes, inline["data"]), compress=False)
+    # Retain original Filter/DecodeParms rather than decoding twice.
+    converted[NameObject("/Length")] = NumberObject(len(cast(bytes, inline["data"])))
+    document.update_object(xref, serialize(converted))
+    return xref
