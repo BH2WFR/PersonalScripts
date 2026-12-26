@@ -30,7 +30,7 @@ display:
     test-header-color: "FLCyan"
     additional-header-color: "FLCyan"
 
-# GUI 启动器中，会将 FLYellow 显示为其他强调颜色
+# GUI 启动器用蓝色突出显示 FLYellow 匹配项。Launcher → Refresh 可在保留当前权限的情况下重新加载配置。
 script-name-highlight-pattern:
     FLYellow:
         - "\\bgit\\b"
@@ -153,7 +153,7 @@ gui-tools-list: # 下列程序在列出时会带上 `[GUI]` 的尾巴；linux-no
     - "qt-style-preview.py"
     - "filesystem/link-utils-gui.py"
 
-elevation-needed-list: # 下列程序，启动时需要提权，启动器中列出时会带上 `[SUDO]` 的尾巴
+elevation-needed-list: # GUI 启动器为匹配的脚本标注 [SUDO]，仅允许 Run Elevated
     all-platforms:
         - "filesystem/executable-bit-setter.sh"
         - "filesystem/link-creator.py"

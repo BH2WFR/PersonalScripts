@@ -21,6 +21,26 @@ Implementations: [qt_widgets.py](../qt_widgets.py) and [qt_images.py](../qt_imag
 | Use a monospaced UI font | `monospace_ui_font() -> QFont` uses the configured application size on macOS and the system fixed-font size on Windows and Linux. It prefers Consolas, then the platform fixed family, Menlo and DejaVu Sans Mono, with the shared regional glyph fallbacks. |
 | Qt inputs without wheel edits | Explicitly import `NoWheelComboBox`, `NoWheelSpinBox`, `NoWheelDoubleSpinBox`, `install_no_wheel_controls` from `utils.qt_widgets`; subclasses ignore wheel edits even with focus; idempotent `install_no_wheel_controls(application)` also protects native dialog editors without blocking popup-list scrolling |
 
+## Desktop sessions
+
+Use `with desktop_session(prefix) as owner` from [qt_session.py](../qt_session.py)
+after creating the Qt application. If `owner` is `None`, the running instance
+has acknowledged this launch. Exit without creating another window. Otherwise
+register `owner.listen(callback)` and keep the context open through the event
+loop. The callback takes no arguments and runs on the GUI thread.
+
+The prefix identifies one instance per user and desktop session. The launcher
+uses separate prefixes for standard and elevated windows and passes
+`foreground=True` to let the second Windows process grant the owner permission
+to take focus. The owner calls `show_foreground_tool()` to restore its window.
+Screen Mask uses one prefix and separate `suffix` values on `desktop_session()`
+and `listen()` to route solid and hollow requests to the same process.
+
+Only the process holding the lock may replace a stale local socket. The lock
+defaults to Qt's temporary directory. Pass an existing `lock_directory` to keep
+an established lock location. Lock failures and unacknowledged requests raise
+an error. Closing the context releases all listeners before unlocking.
+
 ## Taskbar progress
 
 Call `TaskbarProgress.for_window(window)` from `utils.qt_taskbar` on the GUI thread

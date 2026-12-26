@@ -1,24 +1,33 @@
 """Desktop tool list and launcher actions."""
 
-from pathlib import Path
 import os
 import re
 import sys
+from collections.abc import Iterable
+from pathlib import Path
+from uuid import uuid4
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtNetwork import QHostAddress, QUdpSocket
 from PySide6.QtUiTools import QUiLoader
 
-from utils import ConfigStore, Environment, FLYellow
+from utils import ConfigStore, Environment, FLYellow, System
 from utils.qt_button_icons import ButtonIcon
 from utils.gui_colors import TextColor
-from utils.qt_styles import fluorescent_highlight_format, on_theme_change, set_button_style, theme_text_color
+from utils.qt_styles import (
+    fluorescent_highlight_format, on_theme_change, set_button_style, set_text_style, theme_text_color,
+)
 from utils.qt_widgets import monospace_ui_font, set_bold
-from launcher.catalog import LAUNCHER_CONFIG, Tool, _load_launcher_config, _resolve_additional_directories, discover_tools
-from launcher.process import ROOT, launch_tool, split_arguments
+from launcher.catalog import (
+    CONFIG_FILE_NAME, LAUNCHER_CONFIG, Tool, _load_launcher_config, _resolve_additional_directories, discover_tools,
+)
+from launcher.process import ROOT, LaunchMode, ReloadRequest, launch_tool, split_arguments
 from launcher.shortcuts import install_shortcut
+from launcher.tree import DirectoryTree, ENTRY_ROLE, ToolRow
 
 
 PLATFORM_TAB = "platform-specified"
+RELOAD_TIMEOUT_MS = 90_000
 CATEGORY_COLORS: tuple[TextColor, ...] = ("cyan", "magenta", "blue", "orange", "green", "brown")
 FOLDER_TITLES = {
     "windows": PLATFORM_TAB,
@@ -61,21 +70,49 @@ class CategoryBar(QtWidgets.QWidget):
 
     def __init__(self, pages: QtWidgets.QTabWidget) -> None:
         super().__init__()
+        self.pages = pages
         self.group = QtWidgets.QButtonGroup(self)
         self.buttons: list[CategoryTab] = []
         for index in range(pages.count()):
-            button = CategoryTab(pages.tabText(index), self)
-            button.setCheckable(True)
-            if index == 0:
-                set_bold(button)
-            self.group.addButton(button, index)
-            self.buttons.append(button)
+            self._add_button(pages.tabText(index))
+        set_bold(self.buttons[0])
         self.buttons[pages.currentIndex()].setChecked(True)
         self.group.idClicked.connect(pages.setCurrentIndex)
         pages.currentChanged.connect(lambda index: self.buttons[index].setChecked(True))
         policy = QtWidgets.QSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Preferred)
         policy.setHeightForWidth(True)
         self.setSizePolicy(policy)
+
+    def _add_button(self, title: str) -> None:
+        button = CategoryTab(title, self)
+        button.setCheckable(True)
+        self.group.addButton(button, len(self.buttons))
+        self.buttons.append(button)
+        button.show()
+
+    def set_categories(self, titles: list[str]) -> None:
+        """Update the category pages and buttons after returning the table to All."""
+        for index, title in enumerate(titles, 1):
+            if index == self.pages.count():
+                page = QtWidgets.QWidget()
+                QtWidgets.QVBoxLayout(page)
+                self.pages.addTab(page, title)
+                self._add_button(title)
+            elif self.pages.tabText(index) != title:
+                self.pages.setTabText(index, title)
+                self.buttons[index].setText(title)
+        while self.pages.count() > len(titles) + 1:
+            index = self.pages.count() - 1
+            page = self.pages.widget(index)
+            self.pages.removeTab(index)
+            if page is not None:
+                page.deleteLater()
+            button = self.buttons.pop()
+            self.group.removeButton(button)
+            button.hide()
+            button.deleteLater()
+        self.updateGeometry()
+        self._arrange(self.width(), position=True)
 
     def _arrange(self, width: int, *, position: bool) -> int:
         x = y = row_height = 0
@@ -107,10 +144,10 @@ class CategoryBar(QtWidgets.QWidget):
 class FilenameDelegate(QtWidgets.QStyledItemDelegate):
     """Paint filename accents and overlay search hits on enabled tools."""
 
-    def __init__(self, table: QtWidgets.QTableWidget, patterns: tuple[re.Pattern[str], ...]) -> None:
+    def __init__(self, table: QtWidgets.QAbstractItemView) -> None:
         super().__init__(table)
         self.table = table
-        self.patterns = patterns
+        self.patterns: tuple[re.Pattern[str], ...] = ()
         self.marker = fluorescent_highlight_format()
         self.search_pattern: re.Pattern[str] | None = None
 
@@ -130,7 +167,9 @@ class FilenameDelegate(QtWidgets.QStyledItemDelegate):
 
     def paint(self, painter: QtGui.QPainter, option: QtWidgets.QStyleOptionViewItem,
               index: QtCore.QModelIndex | QtCore.QPersistentModelIndex) -> None:
-        if option.state & QtWidgets.QStyle.StateFlag.State_Selected or not index.flags() & QtCore.Qt.ItemFlag.ItemIsEnabled:
+        if (option.state & QtWidgets.QStyle.StateFlag.State_Selected
+                or not index.flags() & QtCore.Qt.ItemFlag.ItemIsEnabled
+                or (index.column() == 0 and index.data(ENTRY_ROLE) is None)):
             super().paint(painter, option, index)
             return
 
@@ -182,6 +221,10 @@ class Launcher:
         if not isinstance(window, QtWidgets.QMainWindow):
             raise RuntimeError("window.ui must define a QMainWindow.")
         self.window = window
+        self.elevated = System.is_elevated()
+        if self.elevated:
+            marker = "[ELEVATED]" if os.name == "nt" else "[SUDO]"
+            window.setWindowTitle(f"{window.windowTitle()} {marker}")
 
         def required[T: QtCore.QObject](kind: type[T], name: str) -> T:
             child = window.findChild(kind, name)
@@ -191,22 +234,39 @@ class Launcher:
 
         main_layout = required(QtWidgets.QVBoxLayout, "mainLayout")
         self.table = required(QtWidgets.QTableWidget, "tools")
+        self.tree = required(QtWidgets.QTreeWidget, "toolTree")
+        self.directories = DirectoryTree(self.tree)
+        self.table.hide()
         self.tabs = required(QtWidgets.QTabWidget, "categories")
         self.tab_rows: dict[str, set[int]] = {}
         toolbar = required(QtWidgets.QToolBar, "launcherToolbar")
+        menu_button = QtWidgets.QToolButton(toolbar)
+        menu_button.setText("Launcher")
+        menu_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QtWidgets.QMenu(menu_button)
+        self.refresh_action = required(QtGui.QAction, "refresh")
+        self.refresh_action.setIcon(window.style().standardIcon(QtWidgets.QStyle.StandardPixmap.SP_BrowserReload))
+        self.refresh_action.triggered.connect(self.refresh)
+        menu.addAction(self.refresh_action)
+        self.reload_action = required(QtGui.QAction, "reload")
+        if self.elevated:
+            self.reload_action.setText("Reload Unelevated")
+        self.reload_action.triggered.connect(self.reload)
+        menu.addAction(self.reload_action)
+        self._pending_reload: ReloadRequest | None = None
+        self._reload_socket = QUdpSocket(window)
+        self._reload_socket.readyRead.connect(self._reload_reply)
+        self._reload_timer = QtCore.QTimer(window, singleShot=True)
+        self._reload_timer.timeout.connect(self._reload_timeout)
         self.terminal = required(QtGui.QAction, "terminal")
         self.terminal.setVisible(os.name == "nt")
         if os.name == "nt" or sys.platform == "darwin":
-            menu_button = QtWidgets.QToolButton(toolbar)
-            menu_button.setText("Launcher")
-            menu_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
-            menu = QtWidgets.QMenu(menu_button)
             install = required(QtGui.QAction, "installShortcut")
             install.triggered.connect(self.install)
             menu.addAction(install)
             menu.addAction(self.terminal)
-            menu_button.setMenu(menu)
-            toolbar.addWidget(menu_button)
+        menu_button.setMenu(menu)
+        toolbar.addWidget(menu_button)
         policy = QtWidgets.QSizePolicy.Policy
         spacer = QtWidgets.QWidget(toolbar)
         spacer.setSizePolicy(policy.Expanding, policy.Preferred)
@@ -232,39 +292,114 @@ class Launcher:
         set_button_style(exit_button, "red")
         exit_button.clicked.connect(self.window.close)
         self.run = required(QtWidgets.QPushButton, "run")
-        self.unelevated = required(QtWidgets.QPushButton, "unelevated")
-        ButtonIcon.RUN.apply_to(self.run, self.unelevated)
-        self.entries: list[tuple[Path, Tool]] = []
+        self.alternate = required(QtWidgets.QPushButton, "runAlternate")
+        if self.elevated:
+            self.run.setText("Run Elevated")
+            self.alternate.setText("Run Unelevated")
+        ButtonIcon.RUN.apply_to(self.run, self.alternate)
+        self.entries: list[ToolRow] = []
+        self._category_colors: dict[str, TextColor] = {}
+        self._initial_path = os.environ.get("PATH")
+        self.filename_delegate = FilenameDelegate(self.table)
+        self.table.setItemDelegateForColumn(1, self.filename_delegate)
+        self.tree_delegate = FilenameDelegate(self.tree)
+        self.tree.setItemDelegateForColumn(0, self.tree_delegate)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
         set_button_style(self.run, "blue")
+        self._elevation_only = False
         self.terminal.setChecked(self.store.load().get("prefer-windows-terminal", True) is True)
         self.terminal.toggled.connect(self.save_terminal)
-        self.table.itemSelectionChanged.connect(self.selection_changed)
-        self.table.itemDoubleClicked.connect(lambda _: self.start(False))
+        for view in (self.tree, self.table):
+            view.itemSelectionChanged.connect(self.selection_changed)
+            view.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
+            view.customContextMenuRequested.connect(self.show_context_menu)
+            shortcut = QtGui.QShortcut(view)
+            shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
+            shortcut.setAutoRepeat(False)
+            shortcut.setKeys([QtGui.QKeySequence(QtCore.Qt.Key.Key_Return),
+                              QtGui.QKeySequence(QtCore.Qt.Key.Key_Enter)])
+            shortcut.activated.connect(self._run_default)
+        self.tree.itemDoubleClicked.connect(self._open_tree_item)
+        self.tree.itemCollapsed.connect(self._folder_collapsed)
+        self.table.itemDoubleClicked.connect(self._open_table_item)
         self.run.clicked.connect(lambda: self.start(False))
-        self.unelevated.clicked.connect(lambda: self.start(True))
-        self.populate()
-        for title in sorted(self.tab_rows, key=lambda name: (name == PLATFORM_TAB, name.casefold())):
-            page = QtWidgets.QWidget()
-            QtWidgets.QVBoxLayout(page)
-            self.tabs.addTab(page, title)
-        self.tabs.currentChanged.connect(self.show_category)
+        self.alternate.clicked.connect(lambda: self.start(True))
         self.tabs.tabBar().hide()
         self.category_bar = CategoryBar(self.tabs)
         main_layout.insertWidget(0, self.category_bar)
-        self.refresh_colors()
+        self.tabs.currentChanged.connect(self.show_category)
+        self.populate()
         on_theme_change(self.table, self.refresh_colors)
-        self.selection_changed()
+        on_theme_change(self.tree, self.directories.refresh_colors)
+
+    def reload(self) -> None:
+        """Switch launcher privileges without closing the current window during authorization."""
+        if self._pending_reload is not None:
+            return
+        self.reload_action.setEnabled(False)
+        try:
+            if not self._reload_socket.bind(QHostAddress.SpecialAddress.LocalHost, 0):
+                raise OSError(self._reload_socket.errorString())
+            request = ReloadRequest(not self.elevated, self._reload_socket.localPort(), uuid4())
+            self._pending_reload = request
+            request.start()
+            if self._pending_reload is request:
+                self._reload_timer.start(RELOAD_TIMEOUT_MS)
+        except Exception as exc:
+            self._finish_reload()
+            QtWidgets.QMessageBox.warning(self.window, "Cannot reload launcher", str(exc) or type(exc).__name__)
+
+    def _reload_reply(self) -> None:
+        request = self._pending_reload
+        while self._reload_socket.hasPendingDatagrams():
+            message = self._reload_socket.receiveDatagram().data()
+            if request is None:
+                continue
+            ready = message == request.reply(True)
+            if not ready and message != request.reply(False):
+                continue
+            self._finish_reload()
+            if ready:
+                self.window.close()
+            return
+
+    def _finish_reload(self) -> None:
+        self._reload_timer.stop()
+        self._reload_socket.close()
+        self._pending_reload = None
+        self.reload_action.setEnabled(True)
+
+    def _reload_timeout(self) -> None:
+        self._finish_reload()
+        QtWidgets.QMessageBox.warning(self.window, "Cannot reload launcher",
+                                     "The new launcher did not confirm startup. This window will stay open.")
+
+    def refresh(self) -> None:
+        """Reload the catalog, closing the launcher after a fatal error is acknowledged."""
+        try:
+            self.populate()
+        except Exception as exc:
+            QtWidgets.QMessageBox.critical(self.window, "Cannot refresh PersonalScripts Launcher",
+                                          str(exc) or type(exc).__name__)
+            self.window.close()
+            QtWidgets.QApplication.exit(1)
 
     def populate(self) -> None:
         """Load all configured public entries, marking unavailable items as disabled."""
-        config = _load_launcher_config(str(ROOT))
-        patterns = tuple(rule.pattern for rule in config.script_name_rules if rule.color == FLYellow)
-        self.filename_delegate = FilenameDelegate(self.table, patterns)
-        self.table.setItemDelegateForColumn(1, self.filename_delegate)
+        try:
+            config = _load_launcher_config(str(ROOT))
+        except ValueError as exc:
+            if CONFIG_FILE_NAME in str(exc):
+                raise
+            raise ValueError(f"Cannot load {CONFIG_FILE_NAME}: {exc}") from exc
+        # Reapply only this configuration's paths, even after repeated refreshes.
+        if self._initial_path is None:
+            os.environ.pop("PATH", None)
+        else:
+            os.environ["PATH"] = self._initial_path
         Environment.prepend_path(config.extra_env_paths)
         roots = [("", config.script_root)]
         if config.test_enabled and config.test_root:
@@ -272,44 +407,108 @@ class Launcher:
         extra = _resolve_additional_directories(str(ROOT), config)
         for i, root in enumerate(extra, 1):
             roots.append((f"Additional [{i}]", root))
+        entries: list[ToolRow] = []
+        tab_rows: dict[str, set[int]] = {}
+        category_colors: dict[str, TextColor] = {}
+
+        def scan_failed(error: OSError) -> None:
+            raise error
+
         for group, root in roots:
-            if not Path(root).is_dir():
+            directory = Path(root)
+            if not directory.is_dir():
                 raise FileNotFoundError(f"Script directory not found: {root}")
             aliases: dict[str, set[int]] = {}
             folder_tabs: set[str] = set()
-            for tool in discover_tools(root, config):
-                path = Path(root, tool.relative_path)
-                category = Path(tool.relative_path).parent.as_posix()
+            for tool in discover_tools(root, config, on_error=scan_failed):
+                relative = Path(tool.relative_path)
+                category = relative.parent.as_posix()
                 if group:
                     category = group if category == "." else f"{group} / {category}"
-                row = len(self.entries)
-                relative = Path(tool.relative_path)
+                if not tool.unavailable and category not in category_colors:
+                    category_colors[category] = CATEGORY_COLORS[len(category_colors) % len(CATEGORY_COLORS)]
+                row = len(entries)
                 folder = relative.parts[0] if len(relative.parts) > 1 else "General"
                 title = FOLDER_TITLES.get(folder, folder.replace("-", " ").title())
-                self.tab_rows.setdefault(group or title, set()).add(row)
+                tab_rows.setdefault(group or title, set()).add(row)
                 if not group:
                     if len(relative.parts) > 1:
                         folder_tabs.add(title)
                     for alias in config.category_aliases.get(relative.as_posix(), []):
                         aliases.setdefault(alias, set()).add(row)
-                self.entries.append((path, tool))
-                self.table.insertRow(row)
-                for column, value in enumerate((category, path.name, "[GUI]" if tool.gui else "",
-                                                "[SUDO]" if tool.elevated else "")):
-                    item = QtWidgets.QTableWidgetItem(value)
-                    item.setToolTip(tool.unavailable or str(path))
-                    if column == 1 or (column == 3 and tool.elevated):
-                        font = self.table.font()
-                        font.setBold(True)
-                        item.setFont(font)
-                    if tool.unavailable:
-                        item.setFlags(QtCore.Qt.ItemFlag.NoItemFlags)
-                    self.table.setItem(row, column, item)
+                folders = relative.parts[:-1]
+                if group:
+                    folders = (group, *folders)
+                entries.append(ToolRow(directory / relative, tool, category, folders or ("General",)))
             for title in folder_tabs.intersection(aliases):
-                self.tab_rows[title].update(aliases[title])
+                tab_rows[title].update(aliases[title])
+
+        # Reset the query first so clear() updates the built-in clear button without filtering old rows.
+        self.search_query = ""
+        self.filename_delegate.search_pattern = None
+        self.search_text.clear()
+        self.filename_delegate.patterns = tuple(
+            rule.pattern for rule in config.script_name_rules if rule.color == FLYellow
+        )
+        self.tree_delegate.patterns = self.filename_delegate.patterns
+        categories_changed = self.tab_rows.keys() != tab_rows.keys()
+        self.tab_rows = tab_rows
+        with QtCore.QSignalBlocker(self.table), QtCore.QSignalBlocker(self.tree):
+            self.tree.selectionModel().clear()
+            self.table.setCurrentCell(-1, -1)
+            self._update_rows(entries, category_colors)
+            if self.tabs.currentIndex():
+                self.tabs.setCurrentIndex(0)
+            else:
+                self._show_results()
+            self.tree.scrollToTop()
+        if categories_changed:
+            titles = sorted(tab_rows, key=lambda name: (name == PLATFORM_TAB, name.casefold()))
+            self.category_bar.set_categories(titles)
+        self.tree.viewport().update()
+
+    def _update_rows(self, entries: list[ToolRow], category_colors: dict[str, TextColor]) -> None:
+        """Resize in one batch before the unchanged suffix and replace only changed rows."""
+        old_end, new_end = len(self.entries), len(entries)
+        if old_end != new_end:
+            while old_end and new_end and self.entries[old_end - 1] == entries[new_end - 1]:
+                old_end -= 1
+                new_end -= 1
+            if new_end > old_end:
+                self.table.model().insertRows(old_end, new_end - old_end)
+            else:
+                self.table.model().removeRows(new_end, old_end - new_end)
+
+        changed: list[int] = []
+        bold = self.table.font()
+        bold.setBold(True)
+        for row in range(new_end):
+            entry = entries[row]
+            if row < old_end and self.entries[row] == entry:
+                continue
+            changed.append(row)
+            tool = entry.tool
+            tooltip = tool.unavailable or str(entry.path)
+            for column, value in enumerate((entry.category, entry.path.name, "[GUI]" if tool.gui else "",
+                                            "[SUDO]" if tool.elevated else "")):
+                item = QtWidgets.QTableWidgetItem(value)
+                item.setToolTip(tooltip)
+                if column == 1 or (column == 3 and tool.elevated):
+                    item.setFont(bold)
+                if tool.unavailable:
+                    item.setFlags(QtCore.Qt.ItemFlag.NoItemFlags)
+                self.table.setItem(row, column, item)
+        if changed or len(self.entries) != len(entries):
+            self.directories.sync(entries)
+        self.entries = entries
+        # Removing an entire category can change the colors of surviving categories.
+        recolor = any(self._category_colors.get(name, color) != color for name, color in category_colors.items())
+        self._category_colors = category_colors
+        if changed or recolor:
+            self.refresh_colors(None if recolor else changed)
 
     def show_category(self, index: int) -> None:
-        """Move the shared list into the active tab and show only its members."""
+        """Use the directory tree for All and the shared flat list for categories and searches."""
         page = self.tabs.widget(index)
         if page is None:
             return
@@ -317,10 +516,25 @@ class Launcher:
         if layout is None:
             raise RuntimeError(f"Missing layout for category '{self.tabs.tabText(index)}'.")
         self.table.clearSelection()
+        self.tree.clearSelection()
         layout.addWidget(self.table)
-        self.filter_rows()
-        self.table.scrollToTop()
-        self.table.show()
+        self._show_results()
+
+    def _using_tree(self) -> bool:
+        return self.tabs.currentIndex() == 0 and not self.search_query
+
+    def _show_results(self) -> None:
+        tree = self._using_tree()
+        self.tree.setVisible(tree)
+        if tree:
+            self.table.hide()
+            if self.table.verticalHeader().hiddenSectionCount():
+                self.filter_rows()
+        else:
+            self.filter_rows()
+            self.table.show()
+            self.table.scrollToTop()
+        self.selection_changed()
 
     def reset_search_if_empty(self, text: str) -> None:
         if not text:
@@ -330,9 +544,15 @@ class Launcher:
         """Commit the search box contents on Enter, focus loss, button click or clearing."""
         query = self.search_text.text().strip()
         if query != self.search_query:
+            was_tree = self._using_tree()
             self.search_query = query
             self.filename_delegate.search_pattern = re.compile(re.escape(query), re.IGNORECASE) if query else None
-            self.filter_rows()
+            if was_tree != self._using_tree():
+                self.tree.clearSelection()
+                self.table.clearSelection()
+                self._show_results()
+            else:
+                self.filter_rows()
             self.table.viewport().update()
 
     def filter_rows(self) -> None:
@@ -340,28 +560,35 @@ class Launcher:
         index = self.tabs.currentIndex()
         members = self.tab_rows.get(self.tabs.tabText(index)) if index else None
         pattern = self.filename_delegate.search_pattern
-        for row, (path, _) in enumerate(self.entries):
-            in_tab = members is None or row in members
-            matches = pattern is None or pattern.search(path.name) is not None
-            hidden = not (in_tab and matches)
-            if hidden and self._cell(row, 0).isSelected():
-                self.table.clearSelection()
-            self.table.setRowHidden(row, hidden)
+        selection = self.table.selectionModel().selectedRows()
+        selected_row = selection[0].row() if selection else -1
+        # ResizeToContents otherwise remeasures all visible rows for each row shown.
+        header = self.table.verticalHeader()
+        mode = QtWidgets.QHeaderView.ResizeMode
+        header.setSectionResizeMode(mode.Fixed)
+        try:
+            for row, entry in enumerate(self.entries):
+                hidden = ((members is not None and row not in members)
+                          or (pattern is not None and pattern.search(entry.path.name) is None))
+                if hidden and row == selected_row:
+                    self.table.clearSelection()
+                self.table.setRowHidden(row, hidden)
+        finally:
+            header.setSectionResizeMode(mode.ResizeToContents)
 
-    def refresh_colors(self) -> None:
+    def refresh_colors(self, rows: Iterable[int] | None = None) -> None:
         """Refresh available entries while leaving disabled rows to the native palette."""
-        palette = [theme_text_color(color, self.table) for color in CATEGORY_COLORS]
-        category_colors: dict[str, QtGui.QColor] = {}
+        palette = {color: theme_text_color(color, self.table) for color in CATEGORY_COLORS}
         gui = theme_text_color("green", self.table)
         elevated = theme_text_color("red", self.table)
-        for row, (_, tool) in enumerate(self.entries):
+        if rows is None:
+            rows = range(len(self.entries))
+        for row in rows:
+            entry = self.entries[row]
+            tool = entry.tool
             if tool.unavailable:
                 continue
-            item = self._cell(row, 0)
-            category = item.text()
-            if category not in category_colors:
-                category_colors[category] = palette[len(category_colors) % len(palette)]
-            item.setForeground(category_colors[category])
+            self._cell(row, 0).setForeground(palette[self._category_colors[entry.category]])
             if tool.gui:
                 self._cell(row, 1).setForeground(gui)
                 self._cell(row, 2).setForeground(gui)
@@ -376,17 +603,114 @@ class Launcher:
         return item
 
     def selected(self) -> tuple[Path, Tool] | None:
+        """Return the active view's selected runnable leaf, ignoring folder selections."""
+        if self._using_tree():
+            items = self.tree.selectedItems()
+            entry = items[0].data(0, ENTRY_ROLE) if items else None
+            if isinstance(entry, ToolRow) and not entry.tool.unavailable:
+                return entry.path, entry.tool
+            return None
         rows = self.table.selectionModel().selectedRows()
         if rows:
             entry = self.entries[rows[0].row()]
-            if not entry[1].unavailable:
-                return entry
+            if not entry.tool.unavailable:
+                return entry.path, entry.tool
         return None
 
     def selection_changed(self) -> None:
         entry = self.selected()
-        self.run.setEnabled(entry is not None)
-        self.unelevated.setEnabled(entry is not None)
+        elevation_only = entry is not None and entry[1].elevated and not self.elevated
+        if elevation_only != self._elevation_only:
+            self._elevation_only = elevation_only
+            if elevation_only:
+                set_button_style(self.alternate, "blue")
+            else:
+                set_text_style(self.alternate, None)
+        self.run.setEnabled(entry is not None and not elevation_only)
+        self.alternate.setEnabled(entry is not None and not (self.elevated and entry[1].elevated))
+
+    def _run_default(self) -> None:
+        """Enter and double-click follow the highlighted action for the current selection."""
+        button = self.alternate if self._elevation_only else self.run
+        button.click()
+
+    def _open_table_item(self, item: QtWidgets.QTableWidgetItem) -> None:
+        if not self._using_tree() and not self.entries[item.row()].tool.unavailable:
+            self.table.selectRow(item.row())
+            self._run_default()
+
+    def _open_tree_item(self, item: QtWidgets.QTreeWidgetItem, column: int) -> None:
+        entry = item.data(0, ENTRY_ROLE)
+        if self._using_tree() and isinstance(entry, ToolRow) and not entry.tool.unavailable:
+            self.tree.setCurrentItem(item)
+            self._run_default()
+
+    def _folder_collapsed(self, folder: QtWidgets.QTreeWidgetItem) -> None:
+        """Avoid an active Run button for a tool hidden inside a collapsed folder."""
+        for item in self.tree.selectedItems():
+            parent = item.parent()
+            while parent is not None:
+                if parent is folder:
+                    self.tree.clearSelection()
+                    return
+                parent = parent.parent()
+
+    def _collapse_all(self) -> None:
+        self.tree.clearSelection()
+        self.tree.collapseAll()
+
+    def _context_menu(self, position: QtCore.QPoint) -> QtWidgets.QMenu:
+        """Target the clicked row, including unavailable tools for Copy Path."""
+        view = self.tree if self._using_tree() else self.table
+        index = view.indexAt(position)
+        folder = None
+        entry = None
+        if index.isValid():
+            if isinstance(view, QtWidgets.QTreeWidget):
+                item = view.itemAt(position)
+                if item is not None:
+                    entry = item.data(0, ENTRY_ROLE)
+                    if entry is None:
+                        folder = item
+            else:
+                entry = self.entries[index.row()]
+        if index.flags() & QtCore.Qt.ItemFlag.ItemIsEnabled:
+            select = QtCore.QItemSelectionModel.SelectionFlag
+            view.selectionModel().setCurrentIndex(index, select.ClearAndSelect | select.Rows)
+        else:
+            view.clearSelection()
+
+        menu = QtWidgets.QMenu(view)
+        for button in (self.run, self.alternate):
+            action = menu.addAction(button.icon(), button.text())
+            action.setEnabled(button.isEnabled())
+            action.triggered.connect(button.click)
+        menu.addSeparator()
+        path = entry.path if isinstance(entry, ToolRow) else None
+        if folder is not None:
+            path = self.directories.folder_path(folder)
+        copy = menu.addAction("Copy Path")
+        copy.setEnabled(path is not None)
+        if path is not None:
+            copy.triggered.connect(lambda: QtWidgets.QApplication.clipboard().setText(str(path)))
+        menu.addAction(self.refresh_action)
+        if self._using_tree():
+            menu.addSeparator()
+            if folder is not None:
+                toggle = menu.addAction("Collapse" if folder.isExpanded() else "Expand")
+                toggle.triggered.connect(lambda: folder.setExpanded(not folder.isExpanded()))
+            menu.addAction("Expand All", self.tree.expandAll).setEnabled(bool(self.entries))
+            menu.addAction("Collapse All", self._collapse_all).setEnabled(bool(self.entries))
+        return menu
+
+    def show_context_menu(self, position: QtCore.QPoint) -> None:
+        """Open the active list or tree menu at a viewport-relative position."""
+        view = self.tree if self._using_tree() else self.table
+        menu = self._context_menu(position)
+        try:
+            menu.exec(view.viewport().mapToGlobal(position))
+        finally:
+            menu.deleteLater()
 
     def save_terminal(self, checked: bool) -> None:
         try:
@@ -396,14 +720,21 @@ class Launcher:
                 self.terminal.setChecked(not checked)
             QtWidgets.QMessageBox.warning(self.window, "Cannot save preference", str(exc))
 
-    def start(self, unelevated: bool) -> None:
+    def start(self, alternate: bool) -> None:
+        """Run with the primary or alternate privileges shown on the buttons."""
         entry = self.selected()
         if entry is None:
             return
         path, tool = entry
+        if self.elevated:
+            if alternate and tool.elevated:
+                return
+            mode = LaunchMode.UNELEVATED if alternate else LaunchMode.INHERIT
+        else:
+            mode = LaunchMode.ELEVATED if alternate or tool.elevated else LaunchMode.INHERIT
         try:
             launch_tool(path, split_arguments(self.arguments.text()), gui=tool.gui,
-                        unelevated=unelevated, prefer_terminal=self.terminal.isChecked(),
+                        mode=mode, prefer_terminal=self.terminal.isChecked(),
                         keep_terminal_after_exit=tool.keep_terminal_after_exit)
         except Exception as exc:
             # Qt slots have no caller to report native shell or process errors to.

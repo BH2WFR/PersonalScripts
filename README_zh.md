@@ -201,11 +201,7 @@ Windows、macOS 和 Linux 均提供[图形和命令行启动器](#如何使用�
 
 #### GUI 启动器 `run-script-gui.py`
 
-在 **All** 中可以浏览全部工具，也可以切换分类标签。最后一个 **platform-specified** 标签汇总 Windows、Linux 和 macOS 的专用工具。**Category** 列始终显示原分组。例如，`macos/ntfs-3g-mount-manager.py` 也能在 **Filesystem** 标签下找到，其 Category 仍为 `macos`。当前环境无法启动的工具整行灰显，悬停可查看原因。`[GUI]` 表示图形工具，`[SUDO]` 表示该工具在当前平台需要提权。
-
-双击工具或选中后点击 **Run**，会以启动器当前的权限在新进程中运行。**Run Unelevated** 以普通用户身份启动。如果工具需要管理员权限，仍会自行申请提权。需要传参时，在 **Arguments** 中输入参数，含空格的路径用双引号括起。启动成功后，参数框会自动清空。
-
-Windows 用户可以在 **Launcher → Prefer Windows Terminal** 中选择是否优先用 Windows Terminal 打开命令行工具，设置会自动保存。通过 **Launcher → Install Shortcut** 可以把 GUI 启动器添加到 Windows 当前用户的开始菜单，或 macOS 的 `~/Applications/`。
+双击脚本或选中后按 **Enter** 运行。提权运行请点 **Run Elevated**。参数填在 **Arguments** 中，含空格的路径用双引号括起。
 
 #### 命令行启动器 `run-script.py`
 

@@ -29,6 +29,40 @@
        </attribute>
        <layout class="QVBoxLayout" name="allLayout">
         <item>
+         <widget class="QTreeWidget" name="toolTree">
+          <property name="editTriggers">
+           <set>QAbstractItemView::EditTrigger::NoEditTriggers</set>
+          </property>
+          <property name="alternatingRowColors">
+           <bool>true</bool>
+          </property>
+          <property name="selectionMode">
+           <enum>QAbstractItemView::SelectionMode::SingleSelection</enum>
+          </property>
+          <property name="selectionBehavior">
+           <enum>QAbstractItemView::SelectionBehavior::SelectRows</enum>
+          </property>
+          <property name="uniformRowHeights">
+           <bool>true</bool>
+          </property>
+          <column>
+           <property name="text">
+            <string>Tool</string>
+           </property>
+          </column>
+          <column>
+           <property name="text">
+            <string>Type</string>
+           </property>
+          </column>
+          <column>
+           <property name="text">
+            <string>Elevation</string>
+           </property>
+          </column>
+         </widget>
+        </item>
+        <item>
          <widget class="QTableWidget" name="tools">
           <property name="editTriggers">
            <set>QAbstractItemView::EditTrigger::NoEditTriggers</set>
@@ -121,16 +155,16 @@
        </spacer>
       </item>
       <item>
-       <widget class="QPushButton" name="unelevated">
+       <widget class="QPushButton" name="run">
         <property name="text">
-         <string>Run Unelevated</string>
+         <string>Run</string>
         </property>
        </widget>
       </item>
       <item>
-       <widget class="QPushButton" name="run">
+       <widget class="QPushButton" name="runAlternate">
         <property name="text">
-         <string>Run</string>
+         <string>Run Elevated</string>
         </property>
        </widget>
       </item>
@@ -155,6 +189,16 @@
     <bool>false</bool>
    </attribute>
   </widget>
+  <action name="refresh">
+   <property name="text">
+    <string>Refresh</string>
+   </property>
+  </action>
+  <action name="reload">
+   <property name="text">
+    <string>Reload Elevated</string>
+   </property>
+  </action>
   <action name="installShortcut">
    <property name="text">
     <string>Install Shortcut</string>

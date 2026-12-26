@@ -34,6 +34,7 @@ ownership and public exports.
 | [Qt button icons](docs/qt.md#button-icons) | ButtonIcon | [qt_button_icons.py](qt_button_icons.py) |
 | [Qt taskbar progress](docs/qt.md#taskbar-progress) | TaskbarProgress | [qt_taskbar.py](qt_taskbar.py) |
 | [Qt application setup and controls](docs/qt.md) | configure_qt_application, on_layout_metrics_change, set_compact_table_rows, set_bold, monospace_ui_font, with_cjk_fallbacks, show_cursor_tooltip, show_foreground_tool, show_nonactivating_tool, NoWheelComboBox, NoWheelSpinBox, NoWheelDoubleSpinBox, install_no_wheel_controls | [qt_widgets.py](qt_widgets.py) |
+| [Qt desktop sessions](docs/qt.md#desktop-sessions) | desktop_session, DesktopSession.listen | [qt_session.py](qt_session.py) |
 | [Window picking and region selection](docs/window_selection.md) | WindowTarget, WindowLookup, window_lookup, WindowPicker, WindowOutline, RegionFrame (explicit imports) | [window_target.py](window_target.py), [qt_window_picker.py](qt_window_picker.py), [qt_region_frame.py](qt_region_frame.py) |
 | [macOS tool windows](docs/qt.md) | order_window_front, include_in_app_expose, nonactivating_qt_session | [macos_windows.py](macos_windows.py) |
 | [macOS privacy permissions](docs/macos_permissions.md) | MacAccess, has_access, require_access, request_microphone, ensure_usage_descriptions, check_automation_result | [macos_permissions.py](macos_permissions.py) |

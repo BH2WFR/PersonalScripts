@@ -4,6 +4,7 @@ import os
 import platform
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Optional, Protocol
 
@@ -487,8 +488,11 @@ class Tool:
     keep_terminal_after_exit: bool = False
 
 
-def discover_tools(script_dir: str, config: _LauncherConfig, *, include_unavailable: bool = True) -> list[Tool]:
-    """List public entries, retaining platform and interpreter exclusions as status."""
+def discover_tools(
+    script_dir: str, config: _LauncherConfig, *, include_unavailable: bool = True,
+    on_error: Callable[[OSError], None] | None = None,
+) -> list[Tool]:
+    """List public entries with availability status and pass scan errors to on_error when supplied."""
     missing: dict[str, str] = {}
     if Environment.find_bash() is None:
         missing[config.script_types["bash"].extension] = "Bash is unavailable."
@@ -496,7 +500,7 @@ def discover_tools(script_dir: str, config: _LauncherConfig, *, include_unavaila
         missing[config.script_types["powershell"].extension] = "PowerShell is unavailable."
     entries: list[Tool] = []
     directory_rules = config.structural_spec if include_unavailable else config.ignore_spec
-    for root, dirs, files in os.walk(script_dir):
+    for root, dirs, files in os.walk(script_dir, onerror=on_error):
         def relative(name: str) -> str:
             return os.path.relpath(os.path.join(root, name), script_dir)
 

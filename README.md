@@ -201,11 +201,7 @@ Use the commands or shortcuts below from the project directory or an extracted r
 
 #### GUI Launcher `run-script-gui.py`
 
-Browse every tool on the **All** tab or choose a category. The last tab, **platform-specified**, groups tools specific to Windows, Linux, or macOS. The **Category** column shows each tool’s original group. For example, `macos/ntfs-3g-mount-manager.py` also appears on the **Filesystem** tab, and its category is still `macos`. Hover over a grayed-out row to see why the tool is unavailable. `[GUI]` marks graphical tools, and `[SUDO]` marks tools that require elevated privileges on the current platform.
-
-Double-click a tool or select it and click **Run** to start it in a new process with the launcher’s current privileges. **Run Unelevated** starts the tool as a standard user. The tool can still request elevation if it needs administrator privileges. Enter any extra arguments in **Arguments**, enclosing paths that contain spaces in double quotes. The field clears after a successful launch.
-
-On Windows, **Launcher → Prefer Windows Terminal** sets a saved preference for opening command-line tools in Windows Terminal. Choose **Launcher → Install Shortcut** to add the GUI launcher to your Windows Start menu or to `~/Applications/` on macOS.
+Double-click a script or select it and press **Enter**. Choose **Run Elevated** to run as administrator. In **Arguments**, enclose paths containing spaces in double quotes.
 
 #### Command-Line Launcher `run-script.py`
 

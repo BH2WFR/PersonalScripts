@@ -9,7 +9,7 @@ import sys
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from utils import Console, Environment, Input, FLRed, CRst
+from utils import Console, Environment, Input, System, FLRed, CRst
 from launcher.catalog import _LauncherConfig, _get_project_dir, _load_launcher_config
 
 
@@ -120,6 +120,9 @@ if __name__ == "__main__":
         Console.initialize_ansi_output()
         if sys.argv[1:2] == ["--keep-terminal-after-exit"]:
             sys.exit(_run_with_terminal_open(sys.argv[2:]))
+        if sys.argv[1:2] == ["--elevated"]:
+            del sys.argv[1]
+            System.restart_elevated(entry=__file__, args=sys.argv[1:])
         config = _load_launcher_config(_get_project_dir())
         Environment.prepend_path(config.extra_env_paths)
         sys.exit(execute(sys.argv[1], sys.argv[2:], config))

@@ -1,15 +1,10 @@
 """Solid blocks and hollow reading frames in a per-user desktop session."""
 
-import hashlib
-import os
 import sys
-import time
 from functools import partial
 from typing import Literal
 
-from PySide6.QtCore import QLockFile
 from PySide6.QtGui import QCloseEvent, QColor, QContextMenuEvent, QCursor, QGuiApplication
-from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QApplication, QColorDialog, QGridLayout, QLabel, QMenu, QMessageBox, QPushButton,
     QWidget, QWidgetAction,
@@ -18,6 +13,7 @@ from PySide6.QtWidgets import (
 from utils import ConfigStore
 from utils.qt_button_icons import ButtonIcon
 from utils.qt_region_frame import RegionFrame
+from utils.qt_session import desktop_session
 from utils.qt_widgets import NoWheelSpinBox, configure_qt_application
 
 ColorKey = Literal["background_color", "border_color"]
@@ -159,7 +155,6 @@ class Session:
             self.colors[key] = color.toRgb() if color.isValid() else QColor(fallback)
             self.colors[key].setAlpha(255)
         self.blocks: set[Mask] = set()
-        self.servers: dict[bool, QLocalServer] = {}
 
     def add_block(self, *, hollow: bool = False) -> None:
         """Open a block on the pointer's display, offset from earlier blocks."""
@@ -175,57 +170,10 @@ class Session:
         self.blocks.add(block)
         block.show_frame()
 
-    def listen(self, name: str) -> None:
-        """Listen on the original solid endpoint and a separate hollow-frame endpoint."""
-        for hollow in (False, True):
-            endpoint = _launch_endpoint(name, hollow)
-            server = QLocalServer()
-            self.servers[hollow] = server
-            server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
-            server.newConnection.connect(partial(self.accept_launches, hollow))
-            # Only the owner of the common session lock cleans up stale endpoints.
-            QLocalServer.removeServer(endpoint)
-            if not server.listen(endpoint):
-                raise OSError(server.errorString())
-
-    def accept_launches(self, hollow: bool) -> None:
-        """Create and acknowledge one window of the requested mode per connection."""
-        server = self.servers[hollow]
-        while server.hasPendingConnections():
-            socket = server.nextPendingConnection()
-            if socket is None:
-                break
-            self.add_block(hollow=hollow)
-            socket.disconnected.connect(socket.deleteLater)
-            socket.write(b"1")
-            socket.disconnectFromServer()
-
     def close_all(self) -> None:
         """Close every block, exiting when the last one closes."""
         for block in tuple(self.blocks):
             block.close()
-
-
-def _server_name() -> str:
-    """Scope the local endpoint to the user's desktop session."""
-    identity = str(ConfigStore.directory())
-    if sys.platform == "win32":
-        import ctypes
-        from ctypes import wintypes
-
-        session_id = wintypes.DWORD()
-        if not ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session_id)):
-            raise ctypes.WinError()
-        identity += f":{session_id.value}"
-    elif sys.platform == "linux":
-        display = os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY", "")
-        identity += f":{os.uname().nodename}:{display}"
-    digest = hashlib.sha256(identity.encode()).hexdigest()[:20]
-    return f"personal-screen-mask-{digest}"
-
-
-def _launch_endpoint(name: str, hollow: bool) -> str:
-    return f"{name}-hollow" if hollow else name
 
 
 def run(*, hollow: bool = False) -> int:
@@ -242,35 +190,15 @@ def _run_session(hollow: bool) -> int:
     app = existing if isinstance(existing, QApplication) else QApplication(sys.argv[:1])
     if sys.platform == "linux":
         app.setDesktopFileName("screen-mask")
-    name = _server_name()
     directory = ConfigStore.directory()
     directory.mkdir(parents=True, exist_ok=True)
-    lock = QLockFile(str(directory / f"{name}.lock"))
-    lock.setStaleLockTime(0)
-    deadline = time.monotonic() + 5
-    while not lock.tryLock(0):
-        if lock.error() != QLockFile.LockError.LockFailedError:
-            raise OSError(f"Could not lock the Screen Mask session in {directory}.")
-        socket = QLocalSocket()
-        socket.connectToServer(_launch_endpoint(name, hollow))
-        if socket.waitForConnected(200):
-            if not socket.bytesAvailable():
-                socket.waitForReadyRead(5000)
-            if socket.readAll().data() != b"1":
-                raise RuntimeError("The running Screen Mask did not confirm the new block.")
+    suffix = "-hollow" if hollow else ""
+    with desktop_session("personal-screen-mask", suffix=suffix, lock_directory=directory) as owner:
+        if owner is None:
             return 0
-        if time.monotonic() >= deadline:
-            raise RuntimeError("Could not reach the running Screen Mask. Close all blocks and restart it.")
-        time.sleep(0.05)
-    try:
         configure_qt_application(app)
         session = Session(app, ConfigStore("screen-mask.yaml"))
-        try:
-            session.listen(name)
-            session.add_block(hollow=hollow)
-            return app.exec()
-        finally:
-            for server in session.servers.values():
-                server.close()
-    finally:
-        lock.unlock()
+        owner.listen(session.add_block)
+        owner.listen(partial(session.add_block, hollow=True), suffix="-hollow")
+        session.add_block(hollow=hollow)
+        return app.exec()
