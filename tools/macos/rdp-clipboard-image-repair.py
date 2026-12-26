@@ -19,9 +19,9 @@ from utils import *  # noqa: E402
 
 HELP = f"""{FLYellow}RDP CLIPBOARD IMAGE REPAIR{CRst}
 
-Re-encode clipboard images as PNG to repair Windows App / RDP image pasting.
-Replaces all clipboard representations with image items; non-image data is left
-unchanged, and concurrent clipboard changes abort the repair.
+Convert mislabeled Windows App / RDP clipboard images to PNG for pasting on macOS.
+Repair keeps only readable images and preserves existing PNGs byte for byte.
+A clipboard containing only valid PNGs is left unchanged.
 
 {FLYellow}Requirements:{CRst}
   macOS with built-in osascript and AppKit.
@@ -48,6 +48,27 @@ const MAX_ITEMS = 16;
 const MAX_TYPES = 64;
 const PNG_SIGNATURE = 'iVBORw0KGgo=';
 
+function hasPNGSignature(data) {
+    return Number(data.length) >= 8 && ObjC.unwrap(data.subdataWithRange(
+        $.NSMakeRange(0, 8)
+    ).base64EncodedStringWithOptions(0)) === PNG_SIGNATURE;
+}
+
+function encodePNG(bitmap, summary) {
+    const png = bitmap.representationUsingTypeProperties(
+        $.NSBitmapImageFileTypePNG, $.NSDictionary.dictionary
+    );
+    if (!png || png.isNil() || !hasPNGSignature(png)) {
+        throw new Error('PNG encoding failed; clipboard unchanged.');
+    }
+    const verified = $.NSBitmapImageRep.imageRepWithData(png);
+    if (!verified || verified.isNil() || Number(verified.pixelsWide) !== summary.width
+        || Number(verified.pixelsHigh) !== summary.height) {
+        throw new Error('PNG validation failed; clipboard unchanged.');
+    }
+    return png;
+}
+
 function run(argv) {
     const action = argv[0];
     if (action !== 'inspect' && action !== 'repair') throw new Error('Invalid action.');
@@ -65,6 +86,7 @@ function run(argv) {
     const formats = [];
     const images = [];
     const prepared = $.NSMutableArray.array;
+    let unchangedCount = 0;
 
     // Inspect every image item; prefer its PNG representation, even if mislabeled.
     for (let index = 0; index < count; index++) {
@@ -89,7 +111,7 @@ function run(argv) {
             const bitmap = $.NSBitmapImageRep.imageRepWithData(data);
             if (!bitmap || bitmap.isNil()) continue;
             entry.readable = true;
-            if (selected === null) selected = {bitmap, type};
+            if (selected === null) selected = {bitmap, type, data};
         }
         if (selected === null) continue;
         const bitmap = selected.bitmap;
@@ -98,24 +120,12 @@ function run(argv) {
             width: Number(bitmap.pixelsWide), height: Number(bitmap.pixelsHigh)
         };
         images.push(summary);
+        const isPNG = hasPNGSignature(selected.data);
+        if (isPNG && types.length === 1 && selected.type === 'public.png') unchangedCount++;
         if (action !== 'repair') continue;
 
-        // Prepare all output before clearing the clipboard, retaining alpha.
-        const png = bitmap.representationUsingTypeProperties(
-            $.NSBitmapImageFileTypePNG, $.NSDictionary.dictionary
-        );
-        if (!png || png.isNil() || Number(png.length) < 8) {
-            throw new Error('PNG encoding failed; clipboard unchanged.');
-        }
-        const signature = ObjC.unwrap(png.subdataWithRange(
-            $.NSMakeRange(0, 8)
-        ).base64EncodedStringWithOptions(0));
-        const verified = $.NSBitmapImageRep.imageRepWithData(png);
-        if (signature !== PNG_SIGNATURE || !verified || verified.isNil()
-            || Number(verified.pixelsWide) !== summary.width
-            || Number(verified.pixelsHigh) !== summary.height) {
-            throw new Error('PNG validation failed; clipboard unchanged.');
-        }
+        // AppKit can invert gAMA when a valid PNG is decoded and re-encoded.
+        const png = isPNG ? selected.data : encodePNG(bitmap, summary);
         const output = $.NSPasteboardItem.alloc.init;
         if (!output.setDataForType(png, $('public.png'))) {
             throw new Error('Cannot prepare PNG item; clipboard unchanged.');
@@ -125,7 +135,8 @@ function run(argv) {
     if (Number(pb.changeCount) !== before) {
         throw new Error('Clipboard changed during reading. Run the script again.');
     }
-    if (action === 'repair') {
+    const alreadyPNG = count > 0 && unchangedCount === count;
+    if (action === 'repair' && !alreadyPNG) {
         if (images.length === 0) throw new Error('Clipboard contains no readable bitmap image.');
         pb.clearContents;
         if (!pb.writeObjects(prepared)) {
@@ -147,13 +158,13 @@ function run(argv) {
             throw new Error('Clipboard changed during write verification.');
         }
     }
-    return JSON.stringify({change_count: Number(pb.changeCount), formats, images});
+    return JSON.stringify({change_count: Number(pb.changeCount), formats, images, already_png: alreadyPNG});
 }
 """
 
 
 class ClipboardAction(StrEnum):
-    """Supported native operations: read metadata or re-encode and replace images."""
+    """Supported native operations: inspect the clipboard or repair its images."""
 
     INSPECT = "inspect"
     REPAIR = "repair"
@@ -182,11 +193,12 @@ class ClipboardImage:
 
 @dataclass(frozen=True)
 class ClipboardSnapshot:
-    """Clipboard revision, representation metadata and selected bitmap images."""
+    """Clipboard revision, input formats, selected images and PNG-only status."""
 
     change_count: int
     formats: tuple[ImageFormat, ...]
     images: tuple[ClipboardImage, ...]
+    already_png: bool
 
 
 def _run_backend(
@@ -206,7 +218,7 @@ def _run_backend(
         ValueError: If repair is requested without an inspected revision.
 
     Side effects:
-        Starts osascript; REPAIR replaces clipboard contents with PNG images.
+        Starts osascript. REPAIR replaces clipboard contents only when needed.
     """
     if action == ClipboardAction.REPAIR and expected_change_count is None:
         raise ValueError("Repair requires an inspected clipboard revision.")
@@ -228,6 +240,7 @@ def _run_backend(
         report = json.loads(result.stdout)
         return ClipboardSnapshot(
             change_count=int(report["change_count"]),
+            already_png=bool(report["already_png"]),
             formats=tuple(ImageFormat(
                 item=int(entry["item"]), declared_type=str(entry["type"]),
                 size=int(entry["bytes"]),
@@ -305,6 +318,9 @@ def main() -> int:
         _show_snapshot(snapshot)
         if not snapshot.images:
             raise RuntimeError("Clipboard contains no readable bitmap image; clipboard unchanged.")
+        if snapshot.already_png:
+            print(f"\n{FLGreen}Already PNG. Clipboard unchanged.{CRst}")
+            return 0
         print(f"\nReplace clipboard contents with {len(snapshot.images)} PNG image item(s).")
         if "--force" not in arguments:
             answer = Input.prompt(f"{FLYellow}Proceed? [y/N]: {CRst}", default="n", transform=str.casefold)
