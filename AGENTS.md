@@ -281,7 +281,7 @@ can print `HELP` directly. Private implementation modules do not need a CLI.
   Prefer setting other font and style properties in code at startup. Configure
   widget behavior in code by default, including combo box items, spin box
   minimum and maximum values, and text input character limits.
-- After editing a `.ui` form under `tools/`, run `conda run -n base python _pyside6_uic.py`
+- After editing a `.ui` form under `launcher/` or `tools/`, run `conda run -n base python _pyside6_uic.py`
   from the repository root. It recursively generates `ui_<name>.py` beside each form.
   Commit the form and its generated module together.
 - For reusable composite widgets, custom controls or nested forms, a parent

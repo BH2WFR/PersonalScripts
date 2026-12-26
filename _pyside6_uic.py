@@ -9,7 +9,7 @@ from utils import CmdCheck, Console, Environment, Progress
 
 HELP = """COMPILE QT DESIGNER FORMS
 
-Compile every .ui form under tools/ into ui_<name>.py beside the form.
+Compile .ui forms under launcher/ and tools/ into ui_<name>.py beside each form.
 
 Requirements:
   PySide6 (pyside6-uic on PATH) and tqdm.
@@ -45,7 +45,7 @@ def _compile_form(compiler: str, form: Path) -> bool:
 
 
 def main() -> int:
-    """Regenerate tool forms and return a nonzero status if any failed."""
+    """Regenerate launcher and tool forms and return a nonzero status if any failed."""
     Console.initialize_ansi_output()
     Console.argument_parser(HELP).parse_args()
     compiler = CmdCheck("pyside6-uic", hints={"any": "Install PySide6 in the active Python environment."})
@@ -53,7 +53,7 @@ def main() -> int:
         return 1
 
     root = Path(__file__).resolve().parent
-    forms = sorted((root / "tools").rglob("*.ui"))
+    forms = sorted(form for directory in ("launcher", "tools") for form in (root / directory).rglob("*.ui"))
     updated = failed = 0
     for form in Progress.track(forms, "Compiling", "form", label=lambda path: path.name):
         try:

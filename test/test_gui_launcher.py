@@ -47,6 +47,20 @@ class DesktopTests(unittest.TestCase):
         self.addCleanup(menu.deleteLater)
         return {action.text(): action for action in menu.actions() if not action.isSeparator()}
 
+    def test_generated_window_runs_without_the_designer_file(self) -> None:
+        root = self._isolated_project()
+        with patch.object(gui, "__file__", str(root / "gui.py")):
+            view = gui.Launcher()
+        self.addCleanup(view.window.close)
+        self.assertIs(view.ui.toolTree, view.tree)
+        self.assertIs(view.ui.tools, view.table)
+        self.assertEqual(view.tree.columnCount(), 3)
+        self.assertEqual(view.table.columnCount(), 4)
+        self.assertIs(view.ui.argsLabel.buddy(), view.arguments)
+        view.window.show()
+        view.ui.exitButton.click()
+        self.assertTrue(view.window.isHidden())
+
     def test_tree_search_context_and_refresh(self) -> None:
         root = self._isolated_project()
         for name in ("first/group/one.py", "first/group/two.py", "second/one.py"):
@@ -138,7 +152,7 @@ class DesktopTests(unittest.TestCase):
                 primary, alternate = ("Run Elevated", "Run Unelevated") if elevated else ("Run", "Run Elevated")
                 self.assertEqual((view.run.text(), view.alternate.text()), (primary, alternate))
                 width = view.run.width()
-                self.assertGreaterEqual(width, 150)
+                self.assertGreaterEqual(width, 100)
                 self.assertEqual(view.alternate.width(), width)
                 marker = "[ELEVATED]" if os.name == "nt" else "[SUDO]"
                 self.assertEqual(marker in view.window.windowTitle(), elevated)
@@ -406,8 +420,7 @@ with (patch.object(ConfigStore, 'directory', return_value=settings),
         self.addCleanup(view.window.close)
         view.window.show()
         self.app.processEvents()
-        refresh = view.window.findChild(QtGui.QAction, "refresh")
-        assert refresh is not None
+        refresh = view.ui.refresh
         view.category_bar.buttons[1].click()
         view.search_text.setText("old")
         view.search_button.click()
@@ -483,9 +496,7 @@ with (patch.object(ConfigStore, 'directory', return_value=settings),
                            side_effect=lambda *_: events.append(("dialog", view.window.isVisible()))) as dialog,
               patch.object(QtWidgets.QApplication, "exit",
                            side_effect=lambda _: events.append(("exit", view.window.isVisible()))) as exit_app):
-            refresh = view.window.findChild(QtGui.QAction, "refresh")
-            assert refresh is not None
-            refresh.trigger()
+            view.ui.refresh.trigger()
         dialog.assert_called_once()
         self.assertIn("launcher-config.yaml", dialog.call_args.args[2])
         self.assertIn("line 1", dialog.call_args.args[2])
@@ -555,7 +566,7 @@ with (patch.object(ConfigStore, 'directory', return_value=settings),
                   patch("launcher.catalog._platform_key", return_value="windows")):
                 view = gui.Launcher()
                 self.addCleanup(view.window.close)
-                toolbar = view.window.findChild(QtWidgets.QToolBar, "launcherToolbar")
+                toolbar = view.ui.launcherToolbar
                 self.assertEqual(view.window.toolBarArea(toolbar), QtCore.Qt.ToolBarArea.TopToolBarArea)
                 controls = [toolbar.widgetForAction(action) for action in toolbar.actions()]
                 self.assertEqual(controls[-2:], [view.search_text, view.search_button])

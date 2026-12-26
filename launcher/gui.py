@@ -9,7 +9,6 @@ from uuid import uuid4
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtNetwork import QHostAddress, QUdpSocket
-from PySide6.QtUiTools import QUiLoader
 
 from utils import ConfigStore, Environment, FLYellow, System
 from utils.qt_button_icons import ButtonIcon
@@ -24,6 +23,7 @@ from launcher.catalog import (
 from launcher.process import ROOT, LaunchMode, ReloadRequest, launch_tool, split_arguments
 from launcher.shortcuts import install_shortcut
 from launcher.tree import DirectoryTree, ENTRY_ROLE, ToolRow
+from launcher.ui_window import Ui_LauncherWindow
 
 
 PLATFORM_TAB = "platform-specified"
@@ -218,25 +218,17 @@ class Launcher:
         self.store = ConfigStore(LAUNCHER_CONFIG)
         ConfigStore.initialize()
         self.store.ensure({"additional-paths": []})
-        window = QUiLoader().load(str(Path(__file__).with_name("window.ui")))
-        if not isinstance(window, QtWidgets.QMainWindow):
-            raise RuntimeError("window.ui must define a QMainWindow.")
-        self.window = window
+        self.window = window = QtWidgets.QMainWindow()
+        self.ui = ui = Ui_LauncherWindow()
+        ui.setupUi(window)
         self.elevated = System.is_elevated()
         if self.elevated:
             marker = "[ELEVATED]" if os.name == "nt" else "[SUDO]"
             window.setWindowTitle(f"{window.windowTitle()} {marker}")
 
-        def required[T: QtCore.QObject](kind: type[T], name: str) -> T:
-            child = window.findChild(kind, name)
-            if child is None:
-                raise RuntimeError(f"window.ui requires a {kind.__name__} named '{name}'.")
-            return child
-
-        main_layout = required(QtWidgets.QVBoxLayout, "mainLayout")
-        self.table = required(QtWidgets.QTableWidget, "tools")
-        self.tree = required(QtWidgets.QTreeWidget, "toolTree")
-        self.tabs = required(QtWidgets.QTabWidget, "categories")
+        self.table = ui.tools
+        self.tree = ui.toolTree
+        self.tabs = ui.categories
         # Both views inherit the page font, including when the table changes tabs.
         # Windows' default 9 pt text is smaller than the macOS list text.
         if sys.platform == "win32":
@@ -244,21 +236,21 @@ class Launcher:
             if 0 < font.pointSizeF() < WINDOWS_LIST_MIN_POINTS:
                 font.setPointSize(WINDOWS_LIST_MIN_POINTS)
                 self.tabs.setFont(font)
-                # Clear the form loader's explicit header font so it inherits the same size.
+                # Reset the table header's own font so it inherits the page size.
                 self.table.horizontalHeader().setFont(QtGui.QFont())
         self.directories = DirectoryTree(self.tree)
         self.table.hide()
         self.tab_rows: dict[str, set[int]] = {}
-        toolbar = required(QtWidgets.QToolBar, "launcherToolbar")
+        toolbar = ui.launcherToolbar
         menu_button = QtWidgets.QToolButton(toolbar)
         menu_button.setText("Launcher")
         menu_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QtWidgets.QMenu(menu_button)
-        self.refresh_action = required(QtGui.QAction, "refresh")
+        self.refresh_action = ui.refresh
         self.refresh_action.setIcon(window.style().standardIcon(QtWidgets.QStyle.StandardPixmap.SP_BrowserReload))
         self.refresh_action.triggered.connect(self.refresh)
         menu.addAction(self.refresh_action)
-        self.reload_action = required(QtGui.QAction, "reload")
+        self.reload_action = ui.reload
         if self.elevated:
             self.reload_action.setText("Reload Unelevated")
         self.reload_action.triggered.connect(self.reload)
@@ -268,12 +260,11 @@ class Launcher:
         self._reload_socket.readyRead.connect(self._reload_reply)
         self._reload_timer = QtCore.QTimer(window, singleShot=True)
         self._reload_timer.timeout.connect(self._reload_timeout)
-        self.terminal = required(QtGui.QAction, "terminal")
+        self.terminal = ui.terminal
         self.terminal.setVisible(os.name == "nt")
         if os.name == "nt" or sys.platform == "darwin":
-            install = required(QtGui.QAction, "installShortcut")
-            install.triggered.connect(self.install)
-            menu.addAction(install)
+            ui.installShortcut.triggered.connect(self.install)
+            menu.addAction(ui.installShortcut)
             menu.addAction(self.terminal)
         menu_button.setMenu(menu)
         toolbar.addWidget(menu_button)
@@ -295,14 +286,13 @@ class Launcher:
         self.search_text.editingFinished.connect(self.apply_search)
         self.search_text.textChanged.connect(self.reset_search_if_empty)
         self.search_button.clicked.connect(self.apply_search)
-        self.arguments = required(QtWidgets.QLineEdit, "arguments")
+        self.arguments = ui.arguments
         self.arguments.setFont(monospace_ui_font())
-        exit_button = required(QtWidgets.QPushButton, "exitButton")
-        ButtonIcon.EXIT.apply_to(exit_button)
-        set_button_style(exit_button, "red")
-        exit_button.clicked.connect(self.window.close)
-        self.run = required(QtWidgets.QPushButton, "run")
-        self.alternate = required(QtWidgets.QPushButton, "runAlternate")
+        ButtonIcon.EXIT.apply_to(ui.exitButton)
+        set_button_style(ui.exitButton, "red")
+        ui.exitButton.clicked.connect(window.close)
+        self.run = ui.run
+        self.alternate = ui.runAlternate
         if self.elevated:
             self.run.setText("Run Elevated")
             self.alternate.setText("Run Unelevated")
@@ -348,7 +338,7 @@ class Launcher:
         self.alternate.clicked.connect(lambda: self.start(True))
         self.tabs.tabBar().hide()
         self.category_bar = CategoryBar(self.tabs)
-        main_layout.insertWidget(0, self.category_bar)
+        ui.mainLayout.insertWidget(0, self.category_bar)
         self.tabs.currentChanged.connect(self.show_category)
         self.populate()
         on_theme_change(self.table, self.refresh_colors)
